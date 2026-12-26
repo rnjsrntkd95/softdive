@@ -603,6 +603,7 @@ export class TaskSession {
 
     const history: Content[] = [];
     let stepsDone = 0;
+    let verifiedByEscalation = false;
 
     try {
       console.log(`[Softdive] start task=${taskId} prompt="${prompt}"`);
@@ -707,6 +708,58 @@ export class TaskSession {
         if (this.aborted) break;
 
         if (stepOut.actions.length === 0) {
+          const shouldVerifyWithEscalation =
+            this.config.verifyWithEscalationModel &&
+            this.config.allowEscalation &&
+            !verifiedByEscalation &&
+            stepsDone > 0 &&
+            model !== this.config.escalationModel &&
+            step < this.config.maxStepsPerTask;
+
+          if (shouldVerifyWithEscalation) {
+            verifiedByEscalation = true;
+            currentShot = await this.captureScreenshot();
+            if (this.aborted) break;
+            const verifyPngB64 = await ensurePngBase64(
+              currentShot.base64Jpeg,
+              this.config.imageMaxWidth,
+            );
+            const verifyModel = this.router.forceEscalate();
+            console.log(
+              `[Softdive] verify-gate step=${step} ${shortModelName(model)} -> ${shortModelName(verifyModel)}`,
+            );
+            this.emitStatus(
+              "running",
+              verifyModel,
+              step,
+              `최종 검수 전환: ${shortModelName(model)} → ${shortModelName(verifyModel)}`,
+            );
+            if (stepOut.modelContent) {
+              history.push(stepOut.modelContent);
+            } else {
+              history.push({
+                role: "model",
+                parts: [{ text: stepOut.finalText ?? "작업을 완료했습니다." }],
+              });
+            }
+            history.push({
+              role: "user",
+              parts: [
+                {
+                  text: `[최종 검수 요청] 실행 모델이 작업 완료를 선언했습니다. 현재 스크린샷을 꼼꼼히 확인해 원래 요청("${prompt}")의 모든 조건이 100% 충족되었는지 검증하세요. 빠진 입력·오타·체크리스트 미통과(WAIT/FAIL)·잘못 선택된 항목이 보이면 즉시 수정 액션을 실행하고, 모든 조건이 완벽히 통과했을 때만 액션 없이 최종 완료 보고를 출력하세요.`,
+                },
+                {
+                  inlineData: {
+                    mimeType: "image/png",
+                    data: verifyPngB64,
+                  },
+                  ...(mediaResolution ? { mediaResolution } : {}),
+                },
+              ],
+            });
+            continue;
+          }
+
           this.send({ type: "overlay_clear" });
           const summary = stepOut.finalText ?? "작업을 완료했습니다.";
           this.send({
@@ -1189,6 +1242,7 @@ export class TaskSession {
         const nextModel = this.router.update({
           frameChanged,
           axMismatch: axMismatchThisStep,
+          forceEscalation: verifiedByEscalation,
         });
         if (nextModel !== model) {
           this.emitStatus(

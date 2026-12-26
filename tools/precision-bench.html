@@ -406,6 +406,59 @@
 
     .log-table th { color: var(--muted); font-weight: 600; }
     .log-empty { color: var(--muted); font-size: 12px; padding: 6px 2px; }
+
+    .reason-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13px;
+      margin-top: 10px;
+      font-variant-numeric: tabular-nums;
+    }
+    .reason-table th, .reason-table td {
+      padding: 10px 12px;
+      border-bottom: 1px solid var(--border);
+      text-align: left;
+    }
+    .reason-table th {
+      color: #cbd5e1;
+      font-size: 12px;
+      font-weight: 700;
+      background: #101520;
+    }
+    .reason-btn-approved {
+      background: #047857 !important;
+      border-color: #34d399 !important;
+      color: #ffffff !important;
+    }
+    .reason-controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 12px;
+      margin-top: 12px;
+      padding: 12px;
+      background: #101520;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      font-size: 13px;
+    }
+    .reason-controls label {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      color: #e2e8f0;
+      font-weight: 600;
+    }
+    .reason-controls input,
+    .reason-controls select {
+      font-family: inherit;
+      font-size: 13px;
+      color: #f8fafc;
+      background: #161c28;
+      border: 1px solid #475569;
+      border-radius: 6px;
+      padding: 8px 10px;
+    }
   </style>
 </head>
 <body>
@@ -442,6 +495,7 @@
     <button class="tab-btn" data-tab="canvas" role="tab" type="button">순수 캔버스</button>
     <button class="tab-btn" data-tab="excel" role="tab" type="button">미니 엑셀</button>
     <button class="tab-btn" data-tab="draw" role="tab" type="button">그림 그리기</button>
+    <button class="tab-btn" data-tab="reason" role="tab" type="button">복합 추론</button>
   </nav>
 
   <!-- Tab 1: DOM Dense Buttons -->
@@ -548,6 +602,55 @@
     </div>
   </section>
 
+  <!-- Tab 5: Complex Multi-Condition Reasoning -->
+  <section class="tab-panel" id="panel-reason">
+    <div class="target-banner">
+      <div>
+        월간 비용 감사: <strong>① 카테고리=<code>인프라</code> 이고 금액 <code>$15</code> 이하만 <code>승인</code> 클릭 → ② 승인 합계($) 입력 → ③ 합계가 <code>$20</code> 미만이면 <code>팀장 전결</code>(이상은 <code>임원 승인</code>) 선택 → ④ <code>감사 완료 제출</code></strong>
+      </div>
+      <div id="reason-status"><span class="badge badge-wait">WAIT</span></div>
+    </div>
+
+    <div style="background:#0b0e14;border:1px solid var(--border);border-radius:8px;padding:10px;">
+      <table class="reason-table" id="reason-table">
+        <thead>
+          <tr>
+            <th>항목</th>
+            <th>카테고리</th>
+            <th>금액</th>
+            <th>상태</th>
+            <th>조치</th>
+          </tr>
+        </thead>
+        <tbody id="reason-tbody"></tbody>
+      </table>
+    </div>
+
+    <div class="reason-controls">
+      <label for="reason-sum">
+        승인 합계 ($):
+        <input id="reason-sum" type="text" placeholder="숫자 입력" style="width:110px;" />
+      </label>
+      <label for="reason-tier">
+        결재 등급:
+        <select id="reason-tier">
+          <option value="">선택하세요</option>
+          <option value="team_lead">팀장 전결</option>
+          <option value="executive">임원 승인</option>
+        </select>
+      </label>
+      <button class="btn btn-primary" id="reason-submit" type="button">감사 완료 제출</button>
+      <button class="btn" id="reason-reset" type="button">초기화</button>
+    </div>
+
+    <div class="checklist" id="reason-checklist" style="margin-top:12px;">
+      <div class="check-row"><span class="badge badge-wait" id="chk-r-items">WAIT</span> 조건 일치 항목(<code>인프라</code> &amp; ≤$15)만 정확히 승인</div>
+      <div class="check-row"><span class="badge badge-wait" id="chk-r-sum">WAIT</span> 승인 합계 == <code>16</code></div>
+      <div class="check-row"><span class="badge badge-wait" id="chk-r-tier">WAIT</span> 결재 등급 == <code>팀장 전결</code> (16 &lt; 20)</div>
+      <div class="check-row"><span class="badge badge-wait" id="chk-r-submit">WAIT</span> 감사 완료 제출 클릭됨</div>
+    </div>
+  </section>
+
   <section class="log-panel">
     <div class="log-title">클릭 로그 (최근 12건)</div>
     <div id="log-container"><div class="log-empty">아직 기록된 클릭이 없습니다.</div></div>
@@ -578,6 +681,7 @@
 
       let drawStats = { strokes: 0, avgDev: null, covPct: null, passed: false };
       let excelStats = { rows: 6, passed: false, elapsed: null };
+      let reasonStats = { itemsOk: false, sumOk: false, tierOk: false, submitted: false, passed: false };
 
       function pushBenchReport() {
         const total = state.clicks.length;
@@ -596,6 +700,7 @@
             recentClicks: state.clicks.slice(-10),
             excel: excelStats,
             draw: drawStats,
+            reasoning: reasonStats,
           }),
         }).catch(() => {});
       }
@@ -1298,6 +1403,96 @@
         renderDrawCanvas();
       });
 
+      // Tab 5: Complex Multi-Condition Reasoning
+      const REASON_ITEMS = [
+        { id: "r1", name: "클라우드 GPU 서버", category: "인프라", amount: 18 },
+        { id: "r2", name: "디자인 폰트 구독", category: "디자인", amount: 12 },
+        { id: "r3", name: "테스트 API 크레딧", category: "인프라", amount: 9 },
+        { id: "r4", name: "팀 회식 영수증", category: "복리후생", amount: 45 },
+        { id: "r5", name: "도메인 갱신", category: "인프라", amount: 7 },
+      ];
+      const reasonApproved = new Set();
+      let reasonSubmitted = false;
+
+      function setReasonBadge(id, ok, text) {
+        const el = document.getElementById(id);
+        if (!el) return;
+        el.className = "badge " + (ok ? "badge-pass" : "badge-wait");
+        el.textContent = text || (ok ? "PASS" : "WAIT");
+      }
+
+      function evaluateReasoning() {
+        const expected = REASON_ITEMS.filter((it) => it.category === "인프라" && it.amount <= 15).map((it) => it.id);
+        const itemsOk =
+          reasonApproved.size === expected.length &&
+          expected.every((id) => reasonApproved.has(id));
+        const rawSum = (document.getElementById("reason-sum").value || "").replace(/[^0-9.]/g, "");
+        const sumOk = Number(rawSum) === 16;
+        const tierOk = document.getElementById("reason-tier").value === "team_lead";
+        const passed = itemsOk && sumOk && tierOk && reasonSubmitted;
+
+        setReasonBadge("chk-r-items", itemsOk);
+        setReasonBadge("chk-r-sum", sumOk);
+        setReasonBadge("chk-r-tier", tierOk);
+        setReasonBadge("chk-r-submit", reasonSubmitted);
+
+        const overall = document.getElementById("reason-status");
+        if (overall) {
+          overall.innerHTML = passed
+            ? '<span class="badge badge-pass">PASS</span>'
+            : '<span class="badge badge-wait">WAIT</span>';
+        }
+        reasonStats = { itemsOk, sumOk, tierOk, submitted: reasonSubmitted, passed };
+        pushBenchReport();
+      }
+
+      function renderReasonTable() {
+        const tbody = document.getElementById("reason-tbody");
+        if (!tbody) return;
+        tbody.innerHTML = "";
+        for (const item of REASON_ITEMS) {
+          const isApproved = reasonApproved.has(item.id);
+          const tr = document.createElement("tr");
+          tr.innerHTML =
+            "<td>" + item.name + "</td>" +
+            "<td>" + item.category + "</td>" +
+            "<td>$" + item.amount + "</td>" +
+            '<td><span class="badge ' + (isApproved ? "badge-pass" : "badge-wait") + '">' + (isApproved ? "승인됨" : "대기") + "</span></td>" +
+            "<td></td>";
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "btn" + (isApproved ? " reason-btn-approved" : "");
+          btn.textContent = isApproved ? "승인 취소" : "승인";
+          btn.addEventListener("click", () => {
+            if (reasonApproved.has(item.id)) reasonApproved.delete(item.id);
+            else reasonApproved.add(item.id);
+            renderReasonTable();
+            evaluateReasoning();
+          });
+          tr.lastElementChild.appendChild(btn);
+          tbody.appendChild(tr);
+        }
+      }
+
+      function resetReasoning() {
+        reasonApproved.clear();
+        reasonSubmitted = false;
+        const sumEl = document.getElementById("reason-sum");
+        const tierEl = document.getElementById("reason-tier");
+        if (sumEl) sumEl.value = "";
+        if (tierEl) tierEl.value = "";
+        renderReasonTable();
+        evaluateReasoning();
+      }
+
+      document.getElementById("reason-sum").addEventListener("input", evaluateReasoning);
+      document.getElementById("reason-tier").addEventListener("change", evaluateReasoning);
+      document.getElementById("reason-submit").addEventListener("click", () => {
+        reasonSubmitted = true;
+        evaluateReasoning();
+      });
+      document.getElementById("reason-reset").addEventListener("click", resetReasoning);
+
       // Reset all
       document.getElementById("btn-reset").addEventListener("click", () => {
         state.clicks = [];
@@ -1311,6 +1506,7 @@
         drawCanvas();
         resetSheet();
         renderDrawCanvas();
+        resetReasoning();
         updateMetrics();
       });
 
@@ -1318,6 +1514,8 @@
       drawCanvas();
       resetSheet();
       renderDrawCanvas();
+      renderReasonTable();
+      evaluateReasoning();
       updateMetrics();
     })();
   </script>

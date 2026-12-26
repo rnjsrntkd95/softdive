@@ -90,6 +90,7 @@ export interface SoftdiveConfig {
   imageMaxWidth: number;
   allowEscalation: boolean;
   escalationThreshold: number;
+  verifyWithEscalationModel: boolean;
   warnUsd: number;
   limitUsd: number;
   maxScreenshotsInContext: number;
@@ -175,6 +176,13 @@ export function loadConfig(overrides?: Partial<SoftdiveConfig>): SoftdiveConfig 
   const escalationThreshold =
     overrides?.escalationThreshold ??
     Math.max(2, Math.round(parseNumber(process.env.SOFTDIVE_ESCALATION_THRESHOLD, 2)));
+  const verifyWithEscalationModel =
+    overrides?.verifyWithEscalationModel ??
+    (process.env.SOFTDIVE_VERIFY_ESCALATION !== undefined
+      ? process.env.SOFTDIVE_VERIFY_ESCALATION === "1"
+      : allowEscalation &&
+        defaultModel !== escalationModel &&
+        !isPaidHeavyEscalation);
   const warnUsd = overrides?.warnUsd ?? parseNumber(process.env.SOFTDIVE_WARN_USD, 30);
   const limitUsd = overrides?.limitUsd ?? parseNumber(process.env.SOFTDIVE_LIMIT_USD, 35);
   const maxScreenshotsInContext = Math.min(
@@ -222,6 +230,7 @@ export function loadConfig(overrides?: Partial<SoftdiveConfig>): SoftdiveConfig 
     imageMaxWidth,
     allowEscalation,
     escalationThreshold,
+    verifyWithEscalationModel,
     warnUsd,
     limitUsd,
     maxScreenshotsInContext,

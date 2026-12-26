@@ -95,6 +95,7 @@ export function startSoftdiveServer(
           pruneKeepScreenshots: config.pruneKeepScreenshots,
           imageMaxWidth: config.imageMaxWidth,
           allowEscalation: config.allowEscalation,
+          verifyWithEscalationModel: config.verifyWithEscalationModel,
           monthlyUsd: budget.getMonthlyUsd(),
           warnUsd: config.warnUsd,
           limitUsd: config.limitUsd,

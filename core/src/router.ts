@@ -60,6 +60,13 @@ export class ModelRouter {
     this.consecutiveChangedFrames = 0;
   }
 
+  public forceEscalate(): string {
+    if (!this.allowEscalation) return this.currentModel;
+    this.currentModel = this.escalationModel;
+    this.consecutiveChangedFrames = 0;
+    return this.currentModel;
+  }
+
   public update(signal: RouterSignal): string {
     if (signal.forceEscalation) {
       this.currentModel = this.escalationModel;

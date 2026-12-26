@@ -69,11 +69,19 @@ describe("budget", () => {
       expect(def.defaultModel).toBe("gemini-3.5-flash-lite");
       expect(def.escalationModel).toBe("gemini-helium");
       expect(def.allowEscalation).toBe(true);
+      expect(def.verifyWithEscalationModel).toBe(true);
       expect(def.escalationThreshold).toBe(2);
       expect(shortModelName("gemini-3.5-flash-lite")).toBe("Flash-Lite");
 
+      const sameModel = loadConfig({
+        defaultModel: "gemini-helium",
+        escalationModel: "gemini-helium",
+      });
+      expect(sameModel.verifyWithEscalationModel).toBe(false);
+
       const neonCfg = loadConfig({ escalationModel: "gemini-4-neon" });
       expect(neonCfg.allowEscalation).toBe(false);
+      expect(neonCfg.verifyWithEscalationModel).toBe(false);
     } finally {
       for (const k of keys) {
         const val = saved.get(k);
@@ -631,6 +639,10 @@ describe("mock websocket integration", () => {
       expect(html).toContain("순수 캔버스");
       expect(html).toContain("미니 엑셀");
       expect(html).toContain("그림 그리기");
+      expect(html).toContain("복합 추론");
+      expect(html).toContain("panel-reason");
+      expect(html).toContain("reason-submit");
+      expect(html).toContain("팀장 전결");
       expect(html).toContain("pure-canvas");
       expect(html).toContain("draw-canvas");
     } finally {
@@ -969,6 +981,106 @@ describe("mock websocket integration", () => {
       expect(shotCount).toBe(2);
     } finally {
       srv.stop();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("escalates final completion check to escalationModel (verify gate) and lets it finish fixes", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "softdive-verify-gate-"));
+    try {
+      const modelsCalled: string[] = [];
+      let sawVerifyPrompt = false;
+      let finishStatus = "";
+      let finishSteps = 0;
+
+      const provider: ComputerUseProvider = {
+        async nextStep(input) {
+          modelsCalled.push(input.model);
+          if (input.step === 1) {
+            return {
+              actions: [{ id: "vg-1", name: "click", args: { x: 400, y: 300, intent: "첫 클릭" } }],
+              usage: { promptTokens: 100, cachedTokens: 0, outputTokens: 20, thinkingTokens: 0 },
+            };
+          }
+          if (input.step === 2) {
+            // Premature completion by Flash-Lite
+            return {
+              actions: [],
+              finalText: "완료했다고 생각합니다.",
+              usage: { promptTokens: 100, cachedTokens: 0, outputTokens: 15, thinkingTokens: 0 },
+            };
+          }
+          if (input.step === 3) {
+            const lastText = input.history[input.history.length - 1]?.parts?.[0]?.text ?? "";
+            sawVerifyPrompt = lastText.includes("[최종 검수 요청]");
+            return {
+              actions: [{ id: "vg-fix", name: "type", args: { text: "통과", intent: "누락된 값 보완" } }],
+              usage: { promptTokens: 120, cachedTokens: 0, outputTokens: 20, thinkingTokens: 0 },
+            };
+          }
+          return {
+            actions: [],
+            finalText: "최종 검수 통과",
+            usage: { promptTokens: 120, cachedTokens: 0, outputTokens: 15, thinkingTokens: 0 },
+          };
+        },
+      };
+
+      const budget = new BudgetTracker({
+        filePath: join(dir, "usage.json"),
+        warnUsd: 30,
+        limitUsd: 35,
+      });
+      const config = loadConfig({
+        defaultModel: "gemini-3.5-flash-lite",
+        escalationModel: "gemini-helium",
+        allowEscalation: true,
+        verifyWithEscalationModel: true,
+        disableAX: true,
+        mockMode: true,
+        usageFilePath: join(dir, "usage.json"),
+      });
+
+      const session = new TaskSession({
+        config,
+        provider,
+        budget,
+        send: (msg) => {
+          if (msg.type === "capture_screenshot") {
+            session.handleShellMessage({
+              type: "screenshot_result",
+              requestId: msg.requestId,
+              base64Jpeg: "ZmFrZQ==",
+              frameHash: `h-${modelsCalled.length}`,
+              activeApp: "Test",
+              windowId: "w1",
+              screenWidth: 1440,
+              screenHeight: 900,
+            });
+          } else if (msg.type === "execute_action") {
+            session.handleShellMessage({
+              type: "action_result",
+              requestId: msg.requestId,
+              ok: true,
+            });
+          } else if (msg.type === "task_finished") {
+            finishStatus = msg.status;
+            finishSteps = msg.steps;
+          }
+        },
+      });
+
+      await session.startTask("vg-task-1", "복합 작업 테스트");
+      expect(sawVerifyPrompt).toBe(true);
+      expect(modelsCalled).toEqual([
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite",
+        "gemini-helium",
+        "gemini-helium",
+      ]);
+      expect(finishStatus).toBe("completed");
+      expect(finishSteps).toBe(2);
+    } finally {
       rmSync(dir, { recursive: true, force: true });
     }
   });
