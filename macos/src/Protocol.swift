@@ -121,3 +121,95 @@ struct KillSwitchPayload: Encodable {
     let type = "kill_switch"
     let reason: String
 }
+
+// MARK: - Phase 3.5: Live Voice (/live) & REST Sync Protocol
+
+struct LiveServerMessage: Decodable {
+    let type: String
+    // live_status
+    let state: String?
+    let model: String?
+    let liveFreeTier: Bool?
+    let videoEnabled: Bool?
+    let keepAwakeEnabled: Bool?
+    let hybridDomEnabled: Bool?
+    let shellConnected: Bool?
+    let activeTaskRunning: Bool?
+    let idleRemainingSec: Int?
+    let sessionUsd: Double?
+    let monthlyUsd: Double?
+    let warnUsd: Double?
+    let limitUsd: Double?
+    let message: String?
+    // live_audio_out
+    let base64Pcm24k: String?
+    let mimeType: String?
+    // live_transcript
+    let role: String?
+    let text: String?
+    let final: Bool?
+    // live_tool_event
+    let name: String?
+    let status: String?
+    let detail: String?
+}
+
+struct LiveStartPayload: Encodable {
+    let type = "live_start"
+    let videoEnabled: Bool
+    let voiceName: String?
+}
+
+struct LiveStopPayload: Encodable {
+    let type = "live_stop"
+    let reason: String?
+}
+
+struct LiveAudioPayload: Encodable {
+    let type = "live_audio"
+    let base64Pcm16k: String
+}
+
+struct LiveAudioEndPayload: Encodable {
+    let type = "live_audio_end"
+}
+
+struct LiveTextPayload: Encodable {
+    let type = "live_text"
+    let text: String
+}
+
+struct LiveVideoTogglePayload: Encodable {
+    let type = "live_video_toggle"
+    let enabled: Bool
+}
+
+struct LiveKeepAwakeTogglePayload: Encodable {
+    let type = "live_keep_awake_toggle"
+    let enabled: Bool
+}
+
+struct LiveHybridDomTogglePayload: Encodable {
+    let type = "live_hybrid_dom_toggle"
+    let enabled: Bool
+}
+
+struct LiveTaskStopPayload: Encodable {
+    let type = "live_task_stop"
+}
+
+struct CoreHealthSnapshot: Decodable {
+    let ok: Bool
+    let connectedShell: Bool?
+    let defaultModel: String?
+    let liveFreeTier: Bool?
+    let keepAwakeEnabled: Bool?
+    let hybridDomEnabled: Bool?
+    let monthlyUsd: Double?
+    let limitUsd: Double?
+}
+
+struct CoreSettingsUpdatePayload: Encodable {
+    let keepAwakeEnabled: Bool?
+    let hybridDomEnabled: Bool?
+}

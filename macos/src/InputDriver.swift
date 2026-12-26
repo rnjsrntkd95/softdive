@@ -338,6 +338,7 @@ final class InputDriver {
         "return": 36, "l": 37, "j": 38, "'": 39, "k": 40, ";": 41, "\\": 42, ",": 43,
         "/": 44, "n": 45, "m": 46, ".": 47, "tab": 48, "space": 49, "`": 50,
         "backspace": 51, "delete": 51, "esc": 53, "escape": 53,
-        "left": 123, "right": 124, "down": 125, "up": 126
+        "left": 123, "right": 124, "down": 125, "up": 126,
+        "arrowleft": 123, "arrowright": 124, "arrowdown": 125, "arrowup": 126
     ]
 }

@@ -19,6 +19,8 @@ swiftc -O \
   -module-cache-path "${MODULE_CACHE}" \
   -framework AppKit \
   -framework ApplicationServices \
+  -framework AVFoundation \
+  -framework CoreAudio \
   -framework CoreGraphics \
   -framework Foundation \
   src/Protocol.swift \
@@ -27,7 +29,10 @@ swiftc -O \
   src/ScreenSensor.swift \
   src/KillSwitch.swift \
   src/InputDriver.swift \
+  src/AudioEngine.swift \
   src/CoreBridge.swift \
+  src/VoiceBridge.swift \
+  src/CommandPanel.swift \
   src/main.swift \
   -o "${MACOS_DIR}/${APP_NAME}"
 

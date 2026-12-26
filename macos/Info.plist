@@ -17,9 +17,9 @@
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleShortVersionString</key>
-  <string>0.1.0</string>
+  <string>0.3.5</string>
   <key>CFBundleVersion</key>
-  <string>1</string>
+  <string>35</string>
   <key>LSMinimumSystemVersion</key>
   <string>11.0</string>
   <key>LSUIElement</key>
@@ -29,6 +29,6 @@
   <key>NSScreenCaptureUsageDescription</key>
   <string>Softdive가 현재 화면을 확인하고 요청하신 작업을 정확하게 실행하기 위해 화면 기록 권한이 필요합니다.</string>
   <key>NSMicrophoneUsageDescription</key>
-  <string>Softdive에서 향후 실시간 한국어 음성 명령을 지원하기 위해 마이크 권한이 필요합니다.</string>
+  <string>Softdive에서 실시간 한국어 음성 명령(Push-to-Talk)을 지원하기 위해 마이크 권한이 필요합니다.</string>
 </dict>
 </plist>
