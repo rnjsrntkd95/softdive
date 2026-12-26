@@ -159,9 +159,13 @@ export class GeminiComputerUseProvider implements ComputerUseProvider {
 
   private resolveThinkingLevel(input: ProviderStepInput): ThinkingLevel {
     if (input.model.includes("neon") || input.model.includes("carbon")) {
-      return input.thinkingLevel === "LOW" ? ThinkingLevel.LOW : ThinkingLevel.MEDIUM;
+      if (input.thinkingLevel === "LOW") return ThinkingLevel.LOW;
+      if (input.thinkingLevel === "HIGH") return ThinkingLevel.HIGH;
+      return ThinkingLevel.MEDIUM;
     }
     switch (input.thinkingLevel) {
+      case "HIGH":
+        return ThinkingLevel.HIGH;
       case "MEDIUM":
         return ThinkingLevel.MEDIUM;
       case "LOW":

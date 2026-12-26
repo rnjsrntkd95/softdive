@@ -68,7 +68,7 @@ export const LIVE_MODEL_PRICING: Record<string, LiveModelPricing> = {
   },
 };
 
-export type ThinkingLevelSetting = "MINIMAL" | "LOW" | "MEDIUM";
+export type ThinkingLevelSetting = "MINIMAL" | "LOW" | "MEDIUM" | "HIGH";
 
 export type MediaResolutionSetting = "LOW" | "MEDIUM" | "HIGH" | "UNSPECIFIED";
 
@@ -147,14 +147,19 @@ export function loadConfig(overrides?: Partial<SoftdiveConfig>): SoftdiveConfig 
   const rawThinking = (
     overrides?.thinkingLevel ??
     process.env.SOFTDIVE_THINKING_LEVEL ??
-    "LOW"
+    "HIGH"
   ).toUpperCase();
   const thinkingLevel: ThinkingLevelSetting =
-    rawThinking === "MINIMAL" || rawThinking === "MEDIUM" ? rawThinking : "LOW";
+    rawThinking === "MINIMAL" ||
+    rawThinking === "LOW" ||
+    rawThinking === "MEDIUM" ||
+    rawThinking === "HIGH"
+      ? rawThinking
+      : "HIGH";
   const rawMediaRes = (
     overrides?.mediaResolution ??
     process.env.SOFTDIVE_MEDIA_RESOLUTION ??
-    "HIGH"
+    "MEDIUM"
   ).toUpperCase();
   const mediaResolution: MediaResolutionSetting =
     rawMediaRes === "LOW" ||
@@ -162,9 +167,16 @@ export function loadConfig(overrides?: Partial<SoftdiveConfig>): SoftdiveConfig 
     rawMediaRes === "HIGH" ||
     rawMediaRes === "UNSPECIFIED"
       ? rawMediaRes
-      : "HIGH";
+      : "MEDIUM";
+  const defaultStepTimeout =
+    thinkingLevel === "HIGH"
+      ? 35_000
+      : thinkingLevel === "MEDIUM"
+        ? 25_000
+        : 18_000;
   const stepTimeoutMs =
-    overrides?.stepTimeoutMs ?? parseNumber(process.env.SOFTDIVE_STEP_TIMEOUT_MS, 18_000);
+    overrides?.stepTimeoutMs ??
+    parseNumber(process.env.SOFTDIVE_STEP_TIMEOUT_MS, defaultStepTimeout);
   const rawMaxW = overrides?.imageMaxWidth ?? parseNumber(process.env.SOFTDIVE_IMAGE_MAX_WIDTH, 960);
   const imageMaxWidth = Math.min(1920, Math.max(480, Math.round(rawMaxW)));
   const isPaidHeavyEscalation =

@@ -52,10 +52,12 @@ describe("budget", () => {
     expect(flashLiteCost).toBeCloseTo(0.665, 5);
   });
 
-  test("defaults to Helium HIGH with cache-preserving window and warm session TTL", () => {
+  test("defaults to Helium thinking=HIGH (35s timeout) and res=MEDIUM with warm session TTL", () => {
     const keys = [
       "SOFTDIVE_DEFAULT_MODEL",
       "SOFTDIVE_ESCALATION_MODEL",
+      "SOFTDIVE_THINKING_LEVEL",
+      "SOFTDIVE_STEP_TIMEOUT_MS",
       "SOFTDIVE_MEDIA_RESOLUTION",
       "SOFTDIVE_ALLOW_ESCALATION",
       "SOFTDIVE_VERIFY_ESCALATION",
@@ -73,7 +75,9 @@ describe("budget", () => {
       const def = loadConfig();
       expect(def.defaultModel).toBe("gemini-helium");
       expect(def.escalationModel).toBe("gemini-helium");
-      expect(def.mediaResolution).toBe("HIGH");
+      expect(def.thinkingLevel).toBe("HIGH");
+      expect(def.stepTimeoutMs).toBe(35_000);
+      expect(def.mediaResolution).toBe("MEDIUM");
       expect(def.maxScreenshotsInContext).toBe(20);
       expect(def.pruneKeepScreenshots).toBe(4);
       expect(def.warmSessionTtlMs).toBe(240_000);
@@ -81,6 +85,9 @@ describe("budget", () => {
       expect(def.verifyWithEscalationModel).toBe(false);
       expect(def.escalationThreshold).toBe(2);
       expect(shortModelName("gemini-3.5-flash-lite")).toBe("Flash-Lite");
+
+      const lowCfg = loadConfig({ thinkingLevel: "LOW" });
+      expect(lowCfg.stepTimeoutMs).toBe(18_000);
 
       const twoTier = loadConfig({
         defaultModel: "gemini-3.5-flash-lite",
