@@ -107,6 +107,7 @@ export function startSoftdiveServer(
           verifyWithEscalationModel: config.verifyWithEscalationModel,
           keepAwakeEnabled: keepAwake.isEnabled(),
           keepAwakeActive: keepAwake.isActive(),
+          pendingApproval: latestSession?.getPendingApproval() ?? null,
           monthlyUsd: budget.getMonthlyUsd(),
           warnUsd: config.warnUsd,
           limitUsd: config.limitUsd,

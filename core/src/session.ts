@@ -104,6 +104,12 @@ export class TaskSession {
     string,
     PendingRequest<Extract<ShellToCoreMessage, { type: "approval_response" }>>
   >();
+  private activeApproval: {
+    requestId: string;
+    intent: string;
+    reason: string;
+    actionSummary: string;
+  } | null = null;
 
   constructor(options: {
     config: SoftdiveConfig;
@@ -135,6 +141,10 @@ export class TaskSession {
 
   public isRunning(): boolean {
     return this.activeTaskId !== null;
+  }
+
+  public getPendingApproval() {
+    return this.activeApproval;
   }
 
   public getActiveTaskInfo(): { taskId: string; prompt: string } | null {
@@ -389,6 +399,10 @@ export class TaskSession {
     actionSummary: string,
   ): Promise<boolean> {
     const requestId = this.nextRequestId("approve");
+    this.activeApproval = { requestId, intent, reason, actionSummary };
+    console.log(
+      `[Softdive] approval-wait req=${requestId} reason=${JSON.stringify(reason)} intent=${JSON.stringify(intent)}`,
+    );
     const promise = this.waitForResponse(
       this.pendingApprovals,
       requestId,
@@ -402,8 +416,17 @@ export class TaskSession {
       reason,
       actionSummary,
     });
-    const res = await promise;
-    return res.approved;
+    try {
+      const res = await promise;
+      console.log(
+        `[Softdive] approval-done req=${requestId} approved=${res.approved}`,
+      );
+      return res.approved;
+    } finally {
+      if (this.activeApproval?.requestId === requestId) {
+        this.activeApproval = null;
+      }
+    }
   }
 
   private async executeAction(action: ActionType, params: ActionParams) {
@@ -1019,7 +1042,7 @@ export class TaskSession {
                   : this.config.mockMode
                     ? 0
                     : subIdx < rawActions.length - 1
-                      ? 80
+                      ? 140
                       : 0;
               const delayMs = Math.min(2000, Math.max(0, Math.round(rawDelay)));
               if (delayMs > 0 && !this.aborted) {
@@ -1059,6 +1082,8 @@ export class TaskSession {
                       error: stoppedReason,
                       activeApp: currentShot.activeApp,
                       windowId: currentShot.windowId,
+                      verifyHint:
+                        "Inspect the attached post-batch screenshot carefully before finishing; if any click missed, a dropdown was not selected, or any checklist item still shows WAIT/FAIL, perform follow-up actions.",
                       ...(batchNeedsSafetyAck ? { safety_acknowledgement: "true" } : {}),
                     }
                   : {
@@ -1067,6 +1092,8 @@ export class TaskSession {
                       total: rawActions.length,
                       activeApp: currentShot.activeApp,
                       windowId: currentShot.windowId,
+                      verifyHint:
+                        "Inspect the attached post-batch screenshot carefully before finishing; if any click missed, a dropdown was not selected, or any checklist item still shows WAIT/FAIL, perform follow-up actions.",
                       ...(batchNeedsSafetyAck ? { safety_acknowledgement: "true" } : {}),
                     },
                 parts: [
