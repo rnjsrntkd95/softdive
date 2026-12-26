@@ -836,4 +836,209 @@ describe("TaskSession Stage 3 DOM hybrid integration", () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  test("executes Plan-and-Execute pipeline (goto -> wait_for -> fill -> press -> scroll_collect) and passes collectedText", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "softdive-dom-pne-"));
+    try {
+      const cfg = loadConfig({
+        hybridDomEnabled: true,
+        mockMode: true,
+        disableAX: true,
+        usageFilePath: join(dir, "usage.json"),
+      });
+      const budget = new BudgetTracker({ filePath: cfg.usageFilePath, warnUsd: 30, limitUsd: 35 });
+
+      const blankSnap = makeSampleSnapshot({
+        url: "about:blank",
+        title: "",
+        textSummary: "",
+        elements: [],
+        hasInteractiveCanvas: false,
+      });
+      const recordedOps: DomAction[] = [];
+      let sawCollectedText = "";
+
+      const bridge: DomBridge = {
+        async isAvailable() {
+          return true;
+        },
+        async captureSnapshot() {
+          return blankSnap;
+        },
+        async executeBatch(actions) {
+          recordedOps.push(...actions);
+          return {
+            ok: true,
+            executed: actions.length,
+            total: actions.length,
+            collectedText: "skydive 리뷰 A: 속도가 아주 빠름\nskydive 리뷰 B: 가격 대비 만족",
+            snapshot: makeSampleSnapshot({
+              url: "https://www.threads.com/search?q=skydive",
+              title: "검색 • Threads",
+              textSummary: "skydive 검색 결과",
+            }),
+          };
+        },
+      };
+
+      const provider: ComputerUseProvider = {
+        async nextStep() {
+          throw new Error("Should remain in DOM pipeline");
+        },
+        async nextDomStep(input) {
+          if (input.step === 2) {
+            const resp = input.history
+              .flatMap((c) => c.parts ?? [])
+              .find((p) => p.functionResponse)?.functionResponse?.response as
+              | { collectedText?: string }
+              | undefined;
+            sawCollectedText = resp?.collectedText ?? "";
+            return {
+              actions: [],
+              finalText: "요약 완료",
+              usage: { promptTokens: 300, cachedTokens: 0, outputTokens: 20, thinkingTokens: 10 },
+            };
+          }
+          return {
+            actions: [
+              {
+                id: "pne-1",
+                name: "dom_act_batch",
+                args: {
+                  intent: "스레드 이동 후 검색 및 리뷰 수집",
+                  actions: [
+                    { op: "goto", url: "https://www.threads.com", intent: "스레드 접속" },
+                    { op: "wait_for", match_role: "search", timeout_ms: 3500, intent: "검색창 대기" },
+                    { op: "fill", match_role: "search", value: "skydive", intent: "검색어 입력" },
+                    { op: "press", key: "Enter", intent: "검색 실행" },
+                    { op: "scroll_collect", times: 2, amount: 650, intent: "리뷰 2회 스크롤 수집" },
+                  ],
+                },
+              },
+            ],
+            usage: { promptTokens: 250, cachedTokens: 0, outputTokens: 60, thinkingTokens: 30 },
+          };
+        },
+      };
+
+      let session!: TaskSession;
+      session = new TaskSession({
+        config: cfg,
+        provider,
+        budget,
+        domBridge: bridge,
+        send: (msg) => {
+          if (msg.type === "capture_screenshot") {
+            queueMicrotask(() => {
+              session.handleShellMessage({
+                type: "screenshot_result",
+                requestId: msg.requestId,
+                base64Jpeg: "AAAA",
+                screenWidth: 1440,
+                screenHeight: 900,
+                activeApp: "ego lite",
+                windowId: "w1",
+                frameHash: "h1",
+              });
+            });
+          }
+        },
+      });
+
+      await session.startTask("dom-pne-1", "스레드 skydive 검색해서 리뷰 요약해줘");
+      expect(recordedOps.map((o) => o.op)).toEqual([
+        "goto",
+        "wait_for",
+        "fill",
+        "press",
+        "scroll_collect",
+      ]);
+      expect(recordedOps[1].matchRole).toBe("search");
+      expect(recordedOps[1].timeoutMs).toBe(3500);
+      expect(recordedOps[4].times).toBe(2);
+      expect(sawCollectedText).toContain("skydive 리뷰 A");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("enforces Safety Guard for semantic match_text clicks even without @eN ref", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "softdive-dom-sem-safe-"));
+    try {
+      const cfg = loadConfig({
+        hybridDomEnabled: true,
+        mockMode: true,
+        disableAX: true,
+        usageFilePath: join(dir, "usage.json"),
+      });
+      const budget = new BudgetTracker({ filePath: cfg.usageFilePath, warnUsd: 30, limitUsd: 35 });
+      const fake = createFakeBridge();
+      let sawApproval = false;
+
+      const provider: ComputerUseProvider = {
+        async nextStep() {
+          return {
+            actions: [],
+            usage: { promptTokens: 50, cachedTokens: 0, outputTokens: 5, thinkingTokens: 0 },
+          };
+        },
+        async nextDomStep() {
+          return {
+            actions: [
+              {
+                id: "sem-1",
+                name: "dom_act_batch",
+                args: {
+                  intent: "최종 처리",
+                  actions: [
+                    { op: "click", match_text: "감사 완료 제출", intent: "완료 버튼 누르기" },
+                  ],
+                },
+              },
+            ],
+            usage: { promptTokens: 150, cachedTokens: 0, outputTokens: 20, thinkingTokens: 10 },
+          };
+        },
+      };
+
+      let session!: TaskSession;
+      session = new TaskSession({
+        config: cfg,
+        provider,
+        budget,
+        domBridge: fake.bridge,
+        send: (msg) => {
+          if (msg.type === "capture_screenshot") {
+            queueMicrotask(() => {
+              session.handleShellMessage({
+                type: "screenshot_result",
+                requestId: msg.requestId,
+                base64Jpeg: "AAAA",
+                screenWidth: 1440,
+                screenHeight: 900,
+                activeApp: "ego lite",
+                windowId: "w1",
+                frameHash: "h1",
+              });
+            });
+          } else if (msg.type === "request_approval") {
+            sawApproval = true;
+            queueMicrotask(() => {
+              session.handleShellMessage({
+                type: "approval_response",
+                requestId: msg.requestId,
+                approved: false,
+              });
+            });
+          }
+        },
+      });
+
+      await session.startTask("dom-sem-safe-1", "제출 처리");
+      expect(sawApproval).toBe(true);
+      expect(fake.executedBatches.length).toBe(0);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

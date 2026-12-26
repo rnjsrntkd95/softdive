@@ -7,6 +7,7 @@ import {
   isVisualCanvasPrompt,
   type DomAction,
   type DomBridge,
+  type DomMatchRole,
 } from "./dom.ts";
 import {
   defaultStepTimeoutForThinking,
@@ -1827,7 +1828,9 @@ export class TaskSession {
               op !== "press" &&
               op !== "goto" &&
               op !== "scroll" &&
-              op !== "wait"
+              op !== "scroll_collect" &&
+              op !== "wait" &&
+              op !== "wait_for"
             ) {
               continue;
             }
@@ -1842,18 +1845,42 @@ export class TaskSession {
             const amount = typeof raw.amount === "number" ? raw.amount : undefined;
             const durationMs =
               typeof raw.duration_ms === "number" ? raw.duration_ms : undefined;
+            const matchText =
+              typeof raw.match_text === "string" && raw.match_text.trim().length > 0
+                ? raw.match_text.trim()
+                : undefined;
+            const rawRole = typeof raw.match_role === "string" ? raw.match_role.trim().toLowerCase() : "";
+            const matchRole: DomMatchRole | undefined =
+              rawRole === "input" ||
+              rawRole === "search" ||
+              rawRole === "button" ||
+              rawRole === "link" ||
+              rawRole === "select" ||
+              rawRole === "any"
+                ? rawRole
+                : undefined;
+            const times = typeof raw.times === "number" ? raw.times : undefined;
+            const timeoutMs =
+              typeof raw.timeout_ms === "number" ? raw.timeout_ms : undefined;
             const intent =
               typeof raw.intent === "string" && raw.intent.trim().length > 0
                 ? raw.intent.trim()
-                : `${op} ${url ?? ref ?? ""}`.trim();
+                : `${op} ${url ?? matchText ?? ref ?? ""}`.trim();
 
             const targetEl = ref ? snap.elements.find((e) => e.ref === ref) : undefined;
-            const safety = evaluateActionSafety(`dom_${op}`, {
-              intent,
-              text: value,
-              url,
-              description: targetEl?.text ?? "",
-            });
+            const isReadOnlyDomOp =
+              op === "scroll" ||
+              op === "scroll_collect" ||
+              op === "wait" ||
+              op === "wait_for";
+            const safety = isReadOnlyDomOp
+              ? { requiresApproval: false }
+              : evaluateActionSafety(`dom_${op}`, {
+                  intent,
+                  text: value,
+                  url,
+                  description: targetEl?.text || matchText || "",
+                });
             if (safety.requiresApproval) {
               if (actionsToRun.length > 0) {
                 const preRes = await this.domBridge.executeBatch(actionsToRun);
@@ -1913,7 +1940,21 @@ export class TaskSession {
               this.emitStatus("running", model, step, "승인됨 - DOM 작업 실행 중...");
             }
 
-            actionsToRun.push({ op, ref, value, key, url, direction, amount, durationMs, intent });
+            actionsToRun.push({
+              op,
+              ref,
+              value,
+              key,
+              url,
+              direction,
+              amount,
+              durationMs,
+              matchText,
+              matchRole,
+              times,
+              timeoutMs,
+              intent,
+            });
           }
 
           if (responseParts.length > 0) continue;
@@ -1961,7 +2002,13 @@ export class TaskSession {
                 output: batchRes.ok ? "ok" : "partial",
                 executed: batchRes.executed,
                 total: actionsToRun.length,
+                ...(batchRes.failedStepIndex !== undefined
+                  ? { failedStepIndex: batchRes.failedStepIndex }
+                  : {}),
                 ...(batchRes.error ? { error: batchRes.error } : {}),
+                ...(batchRes.collectedText
+                  ? { collectedText: batchRes.collectedText }
+                  : {}),
                 snapshot: formatDomSnapshotForPrompt(snap),
               },
             },

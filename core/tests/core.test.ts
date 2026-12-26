@@ -211,6 +211,16 @@ describe("safety", () => {
         text: "장보기 목록 작성",
       }).requiresApproval,
     ).toBe(false);
+    expect(
+      evaluateActionSafety("dom_scroll_collect", {
+        intent: "검색 결과를 아래로 2번 스크롤하며 게시글 수집",
+      }).requiresApproval,
+    ).toBe(false);
+    expect(
+      evaluateActionSafety("dom_click", {
+        description: "게시판 이동",
+      }).requiresApproval,
+    ).toBe(false);
   });
 
   test("handles Gemini safety_decision require_confirmation and regular flags", () => {

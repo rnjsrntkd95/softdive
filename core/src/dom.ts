@@ -28,8 +28,19 @@ export interface DomSnapshot {
   hasInteractiveCanvas: boolean;
 }
 
+export type DomMatchRole = "input" | "search" | "button" | "link" | "select" | "any";
+
 export interface DomAction {
-  op: "click" | "fill" | "select" | "press" | "goto" | "scroll" | "wait";
+  op:
+    | "click"
+    | "fill"
+    | "select"
+    | "press"
+    | "goto"
+    | "scroll"
+    | "scroll_collect"
+    | "wait"
+    | "wait_for";
   ref?: string;
   value?: string;
   key?: string;
@@ -37,6 +48,10 @@ export interface DomAction {
   direction?: "down" | "up";
   amount?: number;
   durationMs?: number;
+  matchText?: string;
+  matchRole?: DomMatchRole;
+  times?: number;
+  timeoutMs?: number;
   intent: string;
 }
 
@@ -44,7 +59,9 @@ export interface DomBatchResult {
   ok: boolean;
   executed: number;
   total: number;
+  failedStepIndex?: number;
   error?: string;
+  collectedText?: string;
   snapshot: DomSnapshot;
 }
 
@@ -415,6 +432,10 @@ console.log("__SD_JSON__:" + JSON.stringify(snap));
         direction: a.direction ?? "down",
         amount: typeof a.amount === "number" ? a.amount : 650,
         durationMs: typeof a.durationMs === "number" ? a.durationMs : 500,
+        matchText: a.matchText ?? "",
+        matchRole: a.matchRole ?? "any",
+        times: typeof a.times === "number" ? a.times : 2,
+        timeoutMs: typeof a.timeoutMs === "number" ? a.timeoutMs : 3500,
       };
     });
 
@@ -423,8 +444,94 @@ ${this.buildAcquireHeader()}
 const ACTIONS = ${JSON.stringify(resolved)};
 let executed = 0;
 let errMsg = null;
+const collectedLines = [];
+const collectedSet = new Set();
+
+function pushCollected(raw) {
+  const parts = String(raw || "")
+    .split(/\\n+/)
+    .map((s) => s.replace(/\\s+/g, " ").trim())
+    .filter((s) => s.length >= 6);
+  for (const p of parts) {
+    if (collectedSet.has(p)) continue;
+    collectedSet.add(p);
+    collectedLines.push(p);
+    if (collectedLines.join("\\n").length >= 2500) break;
+  }
+}
+
+async function resolveSemantic(matchText, matchRole) {
+  return await page.evaluate(({ mText, mRole }) => {
+    document.querySelectorAll("[data-sd-dyn]").forEach((n) => n.removeAttribute("data-sd-dyn"));
+
+    function isVis(el) {
+      const st = window.getComputedStyle(el);
+      if (st.display === "none" || st.visibility === "hidden" || Number(st.opacity) === 0) return false;
+      const r = el.getBoundingClientRect();
+      return r.width > 0 && r.height > 0;
+    }
+
+    function labelOf(el) {
+      return [
+        el.getAttribute("aria-label") || "",
+        el.getAttribute("placeholder") || "",
+        el.getAttribute("title") || "",
+        el.textContent || "",
+      ]
+        .join(" ")
+        .replace(/\\s+/g, " ")
+        .trim();
+    }
+
+    const q = mRole === "input"
+      ? 'input, textarea, [contenteditable="true"]'
+      : mRole === "button"
+        ? 'button, [role="button"], input[type="submit"], input[type="button"]'
+        : mRole === "link"
+          ? 'a[href]'
+          : mRole === "select"
+            ? 'select, [role="combobox"]'
+            : mRole === "search"
+              ? 'input[type="search"], input[name*="search" i], input[placeholder*="검색" i], input[placeholder*="search" i], input[aria-label*="검색" i], input[aria-label*="search" i], [role="search"] input, button[aria-label*="검색" i], button[aria-label*="search" i], a[aria-label*="검색" i], a[aria-label*="search" i], a[href*="/search"]'
+              : 'button, input, select, textarea, a[href], [role="button"], [role="tab"], [role="combobox"], [contenteditable="true"]';
+
+    let candidates = Array.from(document.querySelectorAll(q)).filter(isVis);
+    if (mRole === "search" && candidates.length === 0) {
+      candidates = Array.from(document.querySelectorAll('button, a[href], [role="button"], [role="link"]'))
+        .filter(isVis)
+        .filter((el) => /search|검색/i.test(labelOf(el)));
+    }
+    if (mRole === "search" && candidates.length > 0) {
+      const inputs = candidates.filter((el) => el.tagName.toLowerCase() === "input" || el.tagName.toLowerCase() === "textarea");
+      if (inputs.length > 0) candidates = inputs;
+    }
+
+    const needle = String(mText || "").trim().toLowerCase();
+    let hit = null;
+    if (needle) {
+      hit = candidates.find((el) => labelOf(el).toLowerCase() === needle) || null;
+      if (!hit) {
+        hit = candidates.find((el) => labelOf(el).toLowerCase().includes(needle)) || null;
+      }
+      if (!hit) {
+        const all = Array.from(document.querySelectorAll('button, input, select, textarea, a[href], [role="button"], [role="tab"]')).filter(isVis);
+        hit = all.find((el) => labelOf(el).toLowerCase().includes(needle)) || null;
+      }
+    } else if (candidates.length > 0) {
+      hit = candidates[0];
+    }
+
+    if (!hit) return null;
+    hit.setAttribute("data-sd-dyn", "1");
+    return '[data-sd-dyn="1"]';
+  }, { mText: matchText || "", mRole: matchRole || "any" });
+}
 
 async function resolveTarget(act) {
+  if (act.matchText || (act.matchRole && act.matchRole !== "any")) {
+    const sem = await resolveSemantic(act.matchText, act.matchRole);
+    if (sem) return sem;
+  }
   if (!act.ref && !act.selector) return null;
   const info = await page.evaluate(({ ref, selector }) => {
     const byRef = ref ? document.querySelector('[data-sd-ref="' + ref + '"]') : null;
@@ -449,15 +556,75 @@ for (const act of ACTIONS) {
       executed += 1;
       continue;
     }
-    if (act.op === "scroll") {
+    if (act.op === "wait_for") {
+      const timeoutMs = Math.min(5000, Math.max(300, Math.round(Number(act.timeoutMs) || 3500)));
+      const startWait = Date.now();
+      let found = false;
+      while (Date.now() - startWait <= timeoutMs) {
+        if (act.matchRole && act.matchRole !== "any") {
+          const sem = await resolveSemantic(act.matchText, act.matchRole);
+          if (sem) {
+            found = true;
+            break;
+          }
+        } else if (act.matchText) {
+          const sem = await resolveSemantic(act.matchText, "any");
+          const hasText = sem
+            ? true
+            : await page.evaluate((needle) => {
+                return String(document.body?.innerText || "").toLowerCase().includes(needle);
+              }, act.matchText.toLowerCase());
+          if (hasText) {
+            found = true;
+            break;
+          }
+        } else {
+          found = true;
+          break;
+        }
+        await new Promise((r) => setTimeout(r, 200));
+      }
+      if (!found) {
+        errMsg = "wait_for_timeout:" + (act.matchText || act.matchRole || "target");
+        break;
+      }
+      executed += 1;
+      continue;
+    }
+    if (act.op === "scroll" || act.op === "scroll_collect") {
       const dir = act.direction === "up" ? -1 : 1;
       const total = Math.max(120, Math.min(3000, Number(act.amount) || 650));
+      const cycles = act.op === "scroll_collect" ? Math.max(1, Math.min(5, Math.round(Number(act.times) || 2))) : 1;
+      const readVisible = async () => {
+        const text = await page.evaluate(() => {
+          const articles = Array.from(document.querySelectorAll('[role="article"], article'));
+          if (articles.length > 0) {
+            return articles
+              .slice(0, 15)
+              .map((a) => String(a.innerText || "").trim())
+              .filter(Boolean)
+              .join("\\n");
+          }
+          const main = document.querySelector("main") || document.querySelector(".tab-panel.active") || document.body;
+          return String(main?.innerText || "").slice(0, 2200);
+        });
+        pushCollected(text);
+      };
+      if (act.op === "scroll_collect") {
+        await readVisible();
+      }
       const chunk = Math.round((total * dir) / 3);
-      for (let i = 0; i < 3; i++) {
-        await page.evaluate((dy) => {
-          window.scrollBy({ top: dy, behavior: "smooth" });
-        }, chunk);
-        await new Promise((r) => setTimeout(r, 140));
+      for (let c = 0; c < cycles; c++) {
+        for (let i = 0; i < 3; i++) {
+          await page.evaluate((dy) => {
+            window.scrollBy({ top: dy, behavior: "smooth" });
+          }, chunk);
+          await new Promise((r) => setTimeout(r, 120));
+        }
+        if (act.op === "scroll_collect") {
+          await new Promise((r) => setTimeout(r, 220));
+          await readVisible();
+        }
       }
       executed += 1;
       continue;
@@ -491,12 +658,49 @@ for (const act of ACTIONS) {
     }
     const target = await resolveTarget(act);
     if (!target) {
-      errMsg = "element_not_found:" + (act.ref || act.selector);
+      errMsg = "element_not_found:" + (act.ref || act.matchText || act.matchRole || act.selector);
       break;
     }
     if (act.op === "click") {
       const beforeUrl = await page.evaluate(() => location.href);
-      await page.click(target);
+      try {
+        await page.click(target, { timeout: 1200 });
+      } catch (clickErr) {
+        const msg = clickErr instanceof Error ? clickErr.message : String(clickErr);
+        if (/intercepts pointer events|timed out/i.test(msg)) {
+          const fallback = await page.evaluate((sel) => {
+            const el = document.querySelector(sel);
+            if (!el) return { ok: false, reason: "missing" };
+            const rect = el.getBoundingClientRect();
+            const cx = rect.left + rect.width / 2;
+            const cy = rect.top + rect.height / 2;
+            const topEl = document.elementFromPoint(cx, cy);
+            if (topEl) {
+              const modal = topEl.closest('[role="dialog"], [aria-modal="true"], dialog[open]');
+              if (modal && !modal.contains(el)) {
+                return { ok: false, reason: "blocked_by_modal" };
+              }
+              const tr = topEl.getBoundingClientRect();
+              const isFullBackdrop =
+                tr.width >= window.innerWidth * 0.6 &&
+                tr.height >= window.innerHeight * 0.6 &&
+                !topEl.contains(el);
+              if (isFullBackdrop) {
+                return { ok: false, reason: "blocked_by_modal" };
+              }
+            }
+            const clickable = el.closest('a, button, [role="button"], [role="tab"]') || el;
+            clickable.click();
+            return { ok: true, reason: "js_click_fallback" };
+          }, target);
+          if (!fallback.ok) {
+            errMsg = fallback.reason + ":" + (act.ref || act.matchText || target);
+            break;
+          }
+        } else {
+          throw clickErr;
+        }
+      }
       const afterUrl = await page.evaluate(() => location.href);
       if (afterUrl !== beforeUrl) {
         await new Promise((r) => setTimeout(r, 350));
@@ -541,6 +745,7 @@ for (const act of ACTIONS) {
   }
 }
 
+const collectedText = collectedLines.join("\\n").slice(0, 2500);
 const snapshot = await page.evaluate(() => {
   ${CAPTURE_SNAPSHOT_FN}
   return __sdCaptureSnapshot();
@@ -549,12 +754,14 @@ console.log("__SD_JSON__:" + JSON.stringify({
   ok: errMsg === null,
   executed,
   total: ACTIONS.length,
+  failedStepIndex: errMsg ? executed : undefined,
   error: errMsg || undefined,
+  collectedText: collectedText || undefined,
   snapshot,
 }));
 `;
 
-    const res = await this.runEgoScript<DomBatchResult>(script, 20_000);
+    const res = await this.runEgoScript<DomBatchResult>(script, 30_000);
     this.rememberSnapshot(res.snapshot);
     return res;
   }

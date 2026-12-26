@@ -74,14 +74,13 @@ export interface ComputerUseProvider {
 /**
  * Concise system instruction for Stage 3 DOM Text-First Hybrid mode.
  */
-export const SOFTDIVE_DOM_SYSTEM_INSTRUCTION = `You are Softdive, a calm, safe, fast, accurate browser assistant operating in DOM text-first mode. Always include a short Korean \`intent\` explaining each action.
+export const SOFTDIVE_DOM_SYSTEM_INSTRUCTION = `You are Softdive, a calm, safe, fast, accurate browser assistant operating in Plan-and-Execute DOM mode. Always include a short Korean \`intent\` explaining each action.
 - Inspect the \`[DOM Snapshot]\` text and \`@eN\` interactive element refs.
-- Supported ops in \`dom_act_batch\`: \`goto(url)\`, \`click(ref)\`, \`fill(ref, value)\`, \`select(ref, value)\`, \`press(key)\`, \`scroll(direction, amount)\`, \`wait(duration_ms)\`.
-- Use \`goto(url)\` directly to navigate to a website (even from \`about:blank\`) without falling back to Vision!
-- Use \`scroll(direction="down", amount=650)\` to smoothly scroll feeds and read reviews. Avoid standalone \`wait\` turns unless a page clearly says "loading".
-- Batch deterministic sequences in ONE \`dom_act_batch\` call (e.g., \`fill\` search + \`press\` Enter, or multiple clicks + inputs). For \`<select>\`, pass option \`value\` or visible \`label\`.
-- Strictly evaluate multi-condition filters (exclude trap rows), double-check sums and branch thresholds (< vs <=).
-- After each batch, inspect the refreshed \`[DOM Snapshot]\` carefully. Never finish until every requested row, input value, select option, and checklist badge (\`PASS\`) is satisfied.
+- Supported ops in \`dom_act_batch\`: \`goto(url)\`, \`wait_for(match_role, match_text, timeout_ms)\`, \`click(ref | match_role | match_text)\`, \`fill(ref | match_role | match_text, value)\`, \`select(ref | match_text, value)\`, \`press(key)\`, \`scroll(direction, amount)\`, \`scroll_collect(times, amount, direction)\`, \`wait(duration_ms)\`.
+- Plan-and-Execute: chain cross-page workflows in ONE \`dom_act_batch\` whenever deterministic (0ms pause between steps!). Example: \`goto("https://site.com")\` -> \`wait_for(match_role="search")\` -> \`fill(match_role="search", value="query")\` -> \`press("Enter")\` -> \`scroll_collect(times=2)\`. If a direct search URL is obvious (e.g., \`https://www.threads.com/search?q=...\`), \`goto\` + \`wait_for\` + \`scroll_collect\` finishes in 1 batch!
+- Use \`scroll_collect\` instead of multiple separate \`scroll\` turns to gather feed/article text smoothly in one round. Avoid standalone \`wait\` turns.
+- If a batch stops early (\`blocked_by_modal\`, \`wait_for_timeout\`, \`element_not_found\`), inspect the returned fresh snapshot and recover cleanly. For \`<select>\`, pass option \`value\` or visible \`label\`.
+- Strictly evaluate multi-condition filters (exclude trap rows), double-check sums and branch thresholds (< vs <=). Never finish until every requested row, input value, select option, and checklist badge (\`PASS\`) is satisfied.
 - If a login wall or CAPTCHA blocks progress, stop immediately and report it without bypassing.
 - If a task requires drawing, visual canvas interaction, or targets missing from DOM, call \`fallback_to_vision\`.
 - For irreversible final actions (submit/delete/payment), still issue the click cleanly — Softdive's Safety Guard handles user confirmation automatically (do NOT ask in plain text instead of calling the action).`;
@@ -473,11 +472,20 @@ export class GeminiComputerUseProvider implements ComputerUseProvider {
                             properties: {
                               op: {
                                 type: Type.STRING,
-                                description: "One of: click, fill, select, press, goto, scroll, wait",
+                                description:
+                                  "One of: click, fill, select, press, goto, scroll, scroll_collect, wait, wait_for",
                               },
                               ref: {
                                 type: Type.STRING,
                                 description: "Element ref such as @e1 from the latest snapshot.",
+                              },
+                              match_text: {
+                                type: Type.STRING,
+                                description: "Semantic text/label matcher (used across navigations without @eN ref).",
+                              },
+                              match_role: {
+                                type: Type.STRING,
+                                description: "Semantic role matcher: input, search, button, link, select, any.",
                               },
                               value: {
                                 type: Type.STRING,
@@ -493,11 +501,19 @@ export class GeminiComputerUseProvider implements ComputerUseProvider {
                               },
                               direction: {
                                 type: Type.STRING,
-                                description: "down or up for scroll.",
+                                description: "down or up for scroll / scroll_collect.",
                               },
                               amount: {
                                 type: Type.NUMBER,
-                                description: "Scroll pixels (default 650).",
+                                description: "Scroll pixels per cycle (default 650).",
+                              },
+                              times: {
+                                type: Type.NUMBER,
+                                description: "Number of scroll cycles (1..5) for scroll_collect.",
+                              },
+                              timeout_ms: {
+                                type: Type.NUMBER,
+                                description: "Timeout in ms (300..5000) for wait_for.",
                               },
                               duration_ms: {
                                 type: Type.NUMBER,

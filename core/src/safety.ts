@@ -52,7 +52,7 @@ const SAFETY_RULES: SafetyRule[] = [
     patterns: [
       /전송/,
       /제출/,
-      /게시/,
+      /게시(?!글|물|판)/,
       /보내기/,
       /발송/,
       /\bsend\b/i,
