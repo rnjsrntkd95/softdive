@@ -2,6 +2,7 @@ import type { Content, Part } from "@google/genai";
 import type { KeepAwakeGuard } from "./awake.ts";
 import { BudgetTracker } from "./budget.ts";
 import {
+  computeDomFingerprint,
   formatDomSnapshotForPrompt,
   isVisualCanvasPrompt,
   type DomAction,
@@ -76,6 +77,7 @@ export class TaskSession {
   private readonly send: (msg: CoreToShellMessage) => void;
   private readonly keepAwake?: KeepAwakeGuard;
   private readonly domBridge?: DomBridge;
+  private readonly isHybridDomEnabled: () => boolean;
   private onTaskEvent?: (evt: TaskEvent) => void;
 
   private router: ModelRouter;
@@ -130,6 +132,7 @@ export class TaskSession {
     send: (msg: CoreToShellMessage) => void;
     keepAwake?: KeepAwakeGuard;
     domBridge?: DomBridge;
+    isHybridDomEnabled?: () => boolean;
     onTaskEvent?: (evt: TaskEvent) => void;
   }) {
     this.config = options.config;
@@ -138,6 +141,8 @@ export class TaskSession {
     this.send = options.send;
     this.keepAwake = options.keepAwake;
     this.domBridge = options.domBridge;
+    this.isHybridDomEnabled =
+      options.isHybridDomEnabled ?? (() => this.config.hybridDomEnabled);
     this.onTaskEvent = options.onTaskEvent;
     this.router = new ModelRouter(
       this.config.defaultModel,
@@ -709,7 +714,7 @@ export class TaskSession {
       }
 
       if (
-        this.config.hybridDomEnabled &&
+        this.isHybridDomEnabled() &&
         this.domBridge &&
         this.provider.nextDomStep &&
         !isVisualCanvasPrompt(prompt) &&
@@ -1538,6 +1543,7 @@ export class TaskSession {
         return "fallback";
       }
 
+      let prevDomFp = computeDomFingerprint(snap);
       domHistory.push({
         role: "user",
         parts: [
@@ -1698,13 +1704,10 @@ export class TaskSession {
                 : `${op} ${ref ?? ""}`.trim();
 
             const targetEl = ref ? snap.elements.find((e) => e.ref === ref) : undefined;
-            const description = [targetEl?.text, targetEl?.context]
-              .filter(Boolean)
-              .join(" ");
             const safety = evaluateActionSafety(`dom_${op}`, {
               intent,
               text: value,
-              description,
+              description: targetEl?.text ?? "",
             });
             if (safety.requiresApproval) {
               if (actionsToRun.length > 0) {
@@ -1786,8 +1789,11 @@ export class TaskSession {
             `[Softdive] dom-step=${step} model=${shortModelName(model)} thinking=${stepThinkingLevel} batch=${batchRes.executed}/${actionsToRun.length}${batchRes.error ? ` err=${batchRes.error}` : ""} in=${stepOut.usage.promptTokens} cached=${stepOut.usage.cachedTokens}(${formatCachePct(stepOut.usage.promptTokens, stepOut.usage.cachedTokens)}) out=${stepOut.usage.outputTokens} think=${stepOut.usage.thinkingTokens} api=${apiMs}ms act=${actMs}ms total=${stepMs}ms cost=$${usageRes.stepUsd.toFixed(4)}`,
           );
 
+          const nextDomFp = computeDomFingerprint(snap);
+          const domChanged = batchRes.ok && nextDomFp !== prevDomFp;
+          prevDomFp = nextDomFp;
           const thinkingUpdate = this.thinkingRouter.update({
-            frameChanged: batchRes.ok,
+            frameChanged: domChanged,
             axMismatch: false,
             batchStoppedEarly: !batchRes.ok,
           });

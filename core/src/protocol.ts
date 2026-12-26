@@ -212,6 +212,10 @@ export type LiveClientToCoreMessage =
       enabled: boolean;
     }
   | {
+      type: "live_hybrid_dom_toggle";
+      enabled: boolean;
+    }
+  | {
       type: "live_task_stop";
     };
 
@@ -223,6 +227,7 @@ export type LiveCoreToClientMessage =
       liveFreeTier: boolean;
       videoEnabled: boolean;
       keepAwakeEnabled: boolean;
+      hybridDomEnabled: boolean;
       shellConnected: boolean;
       activeTaskRunning: boolean;
       idleRemainingSec: number;

@@ -256,11 +256,11 @@ export function loadConfig(overrides?: Partial<SoftdiveConfig>): SoftdiveConfig 
   const mockMode = overrides?.mockMode ?? false;
   const disableAX = overrides?.disableAX ?? process.env.SOFTDIVE_DISABLE_AX === "1";
   const hybridDomEnabled =
-    overrides?.hybridDomEnabled ?? process.env.SOFTDIVE_HYBRID_DOM === "1";
+    overrides?.hybridDomEnabled ?? process.env.SOFTDIVE_HYBRID_DOM !== "0";
   const hybridDomSpace =
     overrides?.hybridDomSpace ??
     process.env.SOFTDIVE_DOM_SPACE ??
-    "softdive precision bench";
+    "auto";
 
   return {
     port,

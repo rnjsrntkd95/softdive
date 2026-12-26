@@ -167,6 +167,12 @@ describe("safety", () => {
       evaluateActionSafety("click_at", { intent: "파일 영구 삭제" }).requiresApproval,
     ).toBe(true);
     expect(
+      evaluateActionSafety("dom_click", { description: "감사 완료 제출" }).requiresApproval,
+    ).toBe(true);
+    expect(
+      evaluateActionSafety("dom_click", { description: "블로그 글 게시" }).requiresApproval,
+    ).toBe(true);
+    expect(
       evaluateActionSafety("type_text_at", { text: "sudo rm -rf /tmp/foo" }).requiresApproval,
     ).toBe(true);
     expect(
@@ -1441,34 +1447,64 @@ describe("keep-awake guard", () => {
     expect(starts).toBe(2);
   });
 
-  test("exposes POST /settings to toggle keepAwakeEnabled live", async () => {
+  test("exposes POST /settings to toggle keepAwakeEnabled and hybridDomEnabled live", async () => {
     const dir = mkdtempSync(join(tmpdir(), "softdive-settings-"));
     const srv = startSoftdiveServer({
       port: 0,
       mockMode: true,
       keepAwakeEnabled: true,
+      hybridDomEnabled: true,
       usageFilePath: join(dir, "usage.json"),
     });
     try {
       const h1 = (await (await fetch(`http://${srv.host}:${srv.port}/health`)).json()) as {
         keepAwakeEnabled: boolean;
+        hybridDomEnabled: boolean;
+        hybridDomSpace: string;
       };
       expect(h1.keepAwakeEnabled).toBe(true);
+      expect(h1.hybridDomEnabled).toBe(true);
+      expect(h1.hybridDomSpace).toBe("auto");
 
       const s1 = (await (
         await fetch(`http://${srv.host}:${srv.port}/settings`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ keepAwakeEnabled: false }),
+          body: JSON.stringify({
+            keepAwakeEnabled: false,
+            hybridDomEnabled: false,
+            hybridDomSpace: "my work space",
+          }),
         })
-      ).json()) as { ok: boolean; keepAwakeEnabled: boolean };
+      ).json()) as {
+        ok: boolean;
+        keepAwakeEnabled: boolean;
+        hybridDomEnabled: boolean;
+        hybridDomSpace: string;
+      };
       expect(s1.ok).toBe(true);
       expect(s1.keepAwakeEnabled).toBe(false);
+      expect(s1.hybridDomEnabled).toBe(false);
+      expect(s1.hybridDomSpace).toBe("my work space");
 
       const h2 = (await (await fetch(`http://${srv.host}:${srv.port}/health`)).json()) as {
         keepAwakeEnabled: boolean;
+        hybridDomEnabled: boolean;
+        hybridDomSpace: string;
       };
       expect(h2.keepAwakeEnabled).toBe(false);
+      expect(h2.hybridDomEnabled).toBe(false);
+      expect(h2.hybridDomSpace).toBe("my work space");
+
+      const s2 = (await (
+        await fetch(`http://${srv.host}:${srv.port}/settings`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ hybridDomEnabled: true }),
+        })
+      ).json()) as { ok: boolean; hybridDomEnabled: boolean };
+      expect(s2.ok).toBe(true);
+      expect(s2.hybridDomEnabled).toBe(true);
     } finally {
       srv.stop();
       rmSync(dir, { recursive: true, force: true });

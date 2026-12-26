@@ -2,7 +2,7 @@ import { resolve } from "node:path";
 import { KeepAwakeGuard } from "./awake.ts";
 import { BudgetTracker } from "./budget.ts";
 import { loadConfig, type SoftdiveConfig } from "./config.ts";
-import { EgoBrowserDomBridge, type DomBridge } from "./dom.ts";
+import { EgoBrowserDomBridge } from "./dom.ts";
 import {
   GeminiComputerUseProvider,
   MockComputerUseProvider,
@@ -71,10 +71,11 @@ export function startSoftdiveServer(
     enabled: config.keepAwakeEnabled,
   });
 
-  const domBridge: DomBridge | undefined =
-    config.hybridDomEnabled && !config.mockMode
-      ? new EgoBrowserDomBridge({ spaceName: config.hybridDomSpace })
-      : undefined;
+  let hybridDomEnabled = config.hybridDomEnabled;
+  let hybridDomSpace = config.hybridDomSpace;
+  const domBridge: EgoBrowserDomBridge | undefined = !config.mockMode
+    ? new EgoBrowserDomBridge({ spaceName: hybridDomSpace })
+    : undefined;
   const onExitCleanup = () => keepAwake.releaseAll();
   process.once("exit", onExitCleanup);
 
@@ -115,8 +116,8 @@ export function startSoftdiveServer(
           verifyWithEscalationModel: config.verifyWithEscalationModel,
           keepAwakeEnabled: keepAwake.isEnabled(),
           keepAwakeActive: keepAwake.isActive(),
-          hybridDomEnabled: config.hybridDomEnabled,
-          hybridDomSpace: config.hybridDomSpace,
+          hybridDomEnabled,
+          hybridDomSpace,
           pendingApproval: latestSession?.getPendingApproval() ?? null,
           monthlyUsd: budget.getMonthlyUsd(),
           warnUsd: config.warnUsd,
@@ -125,9 +126,17 @@ export function startSoftdiveServer(
       }
 
       if (url.pathname === "/settings" && req.method === "POST") {
-        let body: { keepAwakeEnabled?: boolean } = {};
+        let body: {
+          keepAwakeEnabled?: boolean;
+          hybridDomEnabled?: boolean;
+          hybridDomSpace?: string;
+        } = {};
         try {
-          body = (await req.json()) as { keepAwakeEnabled?: boolean };
+          body = (await req.json()) as {
+            keepAwakeEnabled?: boolean;
+            hybridDomEnabled?: boolean;
+            hybridDomSpace?: string;
+          };
         } catch {
           return Response.json(
             { ok: false, error: "invalid_json" },
@@ -137,10 +146,22 @@ export function startSoftdiveServer(
         if (typeof body.keepAwakeEnabled === "boolean") {
           keepAwake.setEnabled(body.keepAwakeEnabled);
         }
+        if (typeof body.hybridDomEnabled === "boolean") {
+          hybridDomEnabled = body.hybridDomEnabled;
+        }
+        if (typeof body.hybridDomSpace === "string") {
+          hybridDomSpace = body.hybridDomSpace.trim() || "auto";
+          domBridge?.setSpaceName(hybridDomSpace);
+        }
+        for (const lc of activeLiveControllers) {
+          lc.syncSettings();
+        }
         return Response.json({
           ok: true,
           keepAwakeEnabled: keepAwake.isEnabled(),
           keepAwakeActive: keepAwake.isActive(),
+          hybridDomEnabled,
+          hybridDomSpace,
         });
       }
 
@@ -225,6 +246,10 @@ export function startSoftdiveServer(
             getShellSession: () => latestSession,
             send: sendLive,
             keepAwake,
+            getHybridDomEnabled: () => hybridDomEnabled,
+            setHybridDomEnabled: (enabled) => {
+              hybridDomEnabled = enabled;
+            },
           });
           liveControllers.set(ws, controller);
           activeLiveControllers.add(controller);
@@ -245,6 +270,7 @@ export function startSoftdiveServer(
           send,
           keepAwake,
           domBridge,
+          isHybridDomEnabled: () => hybridDomEnabled,
           onTaskEvent: (evt) => {
             for (const lc of activeLiveControllers) {
               lc.notifyTaskEvent(evt);

@@ -51,6 +51,8 @@ const SAFETY_RULES: SafetyRule[] = [
     label: "외부 전송/제출 감지",
     patterns: [
       /전송/,
+      /제출/,
+      /게시/,
       /보내기/,
       /발송/,
       /\bsend\b/i,

@@ -342,6 +342,10 @@
           <input id="keep-awake-chk" type="checkbox" checked />
           작업 중 잠금 방지
         </label>
+        <label class="toggle" title="ego-browser 웹 작업 시 DOM 텍스트로 고속 처리합니다. 캔버스·네이티브 앱은 자동으로 Vision으로 전환됩니다.">
+          <input id="hybrid-dom-chk" type="checkbox" checked />
+          DOM 고속 모드 (Stage 3)
+        </label>
         <button id="stop-task-btn" class="danger">작업 즉시 중단</button>
       </div>
       <div id="status-note" class="status-note">WebSocket 연결 준비 중...</div>
@@ -379,6 +383,7 @@
     const handsfreeChk = document.getElementById("handsfree-chk");
     const videoChk = document.getElementById("video-chk");
     const keepAwakeChk = document.getElementById("keep-awake-chk");
+    const hybridDomChk = document.getElementById("hybrid-dom-chk");
     const stopTaskBtn = document.getElementById("stop-task-btn");
     const transcriptEl = document.getElementById("transcript");
     const textForm = document.getElementById("text-form");
@@ -573,6 +578,9 @@
       if (typeof msg.keepAwakeEnabled === "boolean") {
         keepAwakeChk.checked = msg.keepAwakeEnabled;
       }
+      if (typeof msg.hybridDomEnabled === "boolean") {
+        hybridDomChk.checked = msg.hybridDomEnabled;
+      }
 
       sessionUsdEl.textContent = msg.liveFreeTier
         ? "$0.0000 (무료)"
@@ -669,6 +677,10 @@
 
     keepAwakeChk.addEventListener("change", () => {
       sendMsg({ type: "live_keep_awake_toggle", enabled: keepAwakeChk.checked });
+    });
+
+    hybridDomChk.addEventListener("change", () => {
+      sendMsg({ type: "live_hybrid_dom_toggle", enabled: hybridDomChk.checked });
     });
 
     stopTaskBtn.addEventListener("click", () => {

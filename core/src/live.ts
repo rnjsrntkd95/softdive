@@ -542,6 +542,8 @@ export class LiveVoiceController {
   private readonly getShellSession: () => TaskSession | null;
   private readonly send: (msg: LiveCoreToClientMessage) => void;
   private readonly keepAwake?: KeepAwakeGuard;
+  private readonly getHybridDomEnabled?: () => boolean;
+  private readonly setHybridDomEnabled?: (enabled: boolean) => void;
   private readonly sessionId: string;
 
   private state: LiveSessionState = "disconnected";
@@ -563,6 +565,8 @@ export class LiveVoiceController {
     getShellSession: () => TaskSession | null;
     send: (msg: LiveCoreToClientMessage) => void;
     keepAwake?: KeepAwakeGuard;
+    getHybridDomEnabled?: () => boolean;
+    setHybridDomEnabled?: (enabled: boolean) => void;
   }) {
     this.config = options.config;
     this.provider = options.provider;
@@ -570,6 +574,8 @@ export class LiveVoiceController {
     this.getShellSession = options.getShellSession;
     this.send = options.send;
     this.keepAwake = options.keepAwake;
+    this.getHybridDomEnabled = options.getHybridDomEnabled;
+    this.setHybridDomEnabled = options.setHybridDomEnabled;
     this.videoEnabled = !options.config.liveFreeTier;
     this.voiceName = options.config.liveVoiceName;
     this.sessionId = `live-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
@@ -616,6 +622,14 @@ export class LiveVoiceController {
           msg.enabled
             ? "작업 중 화면 잠금 방지 켜짐"
             : "작업 중 화면 잠금 방지 꺼짐",
+        );
+        break;
+      case "live_hybrid_dom_toggle":
+        this.setHybridDomEnabled?.(msg.enabled);
+        this.emitStatus(
+          msg.enabled
+            ? "DOM 고속 모드(Stage 3) 켜짐"
+            : "DOM 고속 모드 꺼짐 (Vision 전용)",
         );
         break;
       case "live_task_stop": {
@@ -1090,6 +1104,11 @@ export class LiveVoiceController {
     }
   }
 
+  public syncSettings(message = "설정이 업데이트되었습니다."): void {
+    if (this.disposed) return;
+    this.emitStatus(message);
+  }
+
   private emitStatus(message: string): void {
     const shell = this.getShellSession();
     this.send({
@@ -1099,6 +1118,8 @@ export class LiveVoiceController {
       liveFreeTier: this.config.liveFreeTier,
       videoEnabled: this.videoEnabled,
       keepAwakeEnabled: this.keepAwake?.isEnabled() ?? this.config.keepAwakeEnabled,
+      hybridDomEnabled:
+        this.getHybridDomEnabled?.() ?? this.config.hybridDomEnabled,
       shellConnected: shell !== null,
       activeTaskRunning: shell?.isRunning() ?? false,
       idleRemainingSec: this.getIdleRemainingSec(),

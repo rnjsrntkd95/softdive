@@ -13,6 +13,7 @@ export interface DomElementSnapshot {
   name?: string;
   type?: string;
   value?: string;
+  checked?: boolean;
   context?: string;
   options?: DomSelectOption[];
   disabled?: boolean;
@@ -56,6 +57,14 @@ export function isVisualCanvasPrompt(prompt: string): boolean {
   );
 }
 
+export function computeDomFingerprint(snap: DomSnapshot): string {
+  const elParts = snap.elements.map(
+    (el) =>
+      `${el.ref}|${el.tag}|${el.text}|${el.value ?? ""}|${el.checked === undefined ? "" : el.checked ? "1" : "0"}|${el.disabled ? "1" : "0"}`,
+  );
+  return `${snap.url}\n${snap.textSummary}\n${elParts.join("\n")}`;
+}
+
 export function formatDomSnapshotForPrompt(snap: DomSnapshot): string {
   const lines: string[] = [];
   lines.push(`[DOM Snapshot] ${snap.title || "(untitled)"} (${snap.url})`);
@@ -76,6 +85,7 @@ export function formatDomSnapshotForPrompt(snap: DomSnapshot): string {
     if (el.text) parts.push(`"${el.text}"`);
     if (el.context) parts.push(`ctx="${el.context}"`);
     if (el.value !== undefined && el.value !== "") parts.push(`val="${el.value}"`);
+    if (el.checked !== undefined) parts.push(`checked=${el.checked ? "true" : "false"}`);
     if (el.disabled) parts.push("(disabled)");
     if (el.options && el.options.length > 0) {
       const optText = el.options
@@ -171,7 +181,7 @@ const CAPTURE_SNAPSHOT_FN = `function __sdCaptureSnapshot() {
     return "";
   }
 
-  const selectorQuery = 'button, input, select, textarea, a[href], [role="button"], [role="tab"]';
+  const selectorQuery = 'button, input, select, textarea, a[href], [role="button"], [role="tab"], [role="checkbox"], [role="radio"], [role="combobox"], [contenteditable="true"]';
   const nodes = Array.from(document.querySelectorAll(selectorQuery)).filter(isVisible).slice(0, 80);
   const elements = [];
 
@@ -185,11 +195,12 @@ const CAPTURE_SNAPSHOT_FN = `function __sdCaptureSnapshot() {
     const id = el.id || undefined;
     const name = el.getAttribute("name") || undefined;
     const disabled = Boolean(el.disabled);
+    const isContentEditable = el.getAttribute("contenteditable") === "true";
 
     let text = "";
     if (tag === "input" || tag === "textarea") {
       text = (el.getAttribute("aria-label") || el.getAttribute("placeholder") || "").trim();
-    } else if (tag === "select") {
+    } else if (tag === "select" || isContentEditable) {
       text = (el.getAttribute("aria-label") || "").trim();
     } else {
       text = (el.getAttribute("aria-label") || el.textContent || "").replace(/\\s+/g, " ").trim();
@@ -199,6 +210,15 @@ const CAPTURE_SNAPSHOT_FN = `function __sdCaptureSnapshot() {
     let value = undefined;
     if (tag === "input" || tag === "textarea" || tag === "select") {
       value = String(el.value ?? "").slice(0, 120);
+    } else if (isContentEditable) {
+      value = String(el.textContent || "").replace(/\\s+/g, " ").trim().slice(0, 120);
+    }
+
+    let checked = undefined;
+    if (tag === "input" && (type === "checkbox" || type === "radio")) {
+      checked = Boolean(el.checked);
+    } else if (role === "checkbox" || role === "radio") {
+      checked = el.getAttribute("aria-checked") === "true";
     }
 
     let options = undefined;
@@ -220,6 +240,7 @@ const CAPTURE_SNAPSHOT_FN = `function __sdCaptureSnapshot() {
       name,
       type,
       value,
+      checked,
       context,
       options,
       disabled,
@@ -227,7 +248,10 @@ const CAPTURE_SNAPSHOT_FN = `function __sdCaptureSnapshot() {
     });
   }
 
-  const activePanel = document.querySelector(".tab-panel.active") || document.body;
+  const activePanel =
+    document.querySelector(".tab-panel.active") ||
+    document.querySelector("main") ||
+    document.body;
   const textSummary = String(activePanel?.innerText || "")
     .replace(/[ \\t]+/g, " ")
     .replace(/\\n{3,}/g, "\\n\\n")
@@ -250,17 +274,24 @@ const CAPTURE_SNAPSHOT_FN = `function __sdCaptureSnapshot() {
 }`;
 
 export class EgoBrowserDomBridge implements DomBridge {
-  private readonly spaceName: string;
+  private spaceName: string;
   private readonly pageLabel: string;
   private lastRefMap = new Map<string, DomElementSnapshot>();
 
   constructor(options: { spaceName: string; pageLabel?: string }) {
-    this.spaceName = options.spaceName.trim();
+    this.spaceName = options.spaceName.trim() || "auto";
     this.pageLabel = options.pageLabel?.trim() || "p1";
   }
 
+  public setSpaceName(name: string): void {
+    this.spaceName = name.trim() || "auto";
+  }
+
+  public getSpaceName(): string {
+    return this.spaceName;
+  }
+
   public async isAvailable(activeApp: string): Promise<boolean> {
-    if (!this.spaceName) return false;
     return activeApp.toLowerCase().includes("ego");
   }
 
@@ -280,20 +311,32 @@ export class EgoBrowserDomBridge implements DomBridge {
 
   private buildAcquireHeader(): string {
     return `
-const SPACE_NAME = ${JSON.stringify(this.spaceName)};
+const REQUESTED_SPACE = ${JSON.stringify(this.spaceName)};
 const PAGE_LABEL = ${JSON.stringify(this.pageLabel)};
 const spaces = await listTaskSpaces();
-const existing = spaces.find((s) => s.name === SPACE_NAME);
-if (!existing) throw new Error("Task space not found: " + SPACE_NAME);
+let existing = null;
+if (REQUESTED_SPACE && REQUESTED_SPACE !== "auto") {
+  existing = spaces.find((s) => s.name === REQUESTED_SPACE) || null;
+}
+if (!existing) {
+  existing = spaces.find((s) => s.createdBy === "agent" && s.name && s.id !== 0) || null;
+}
+if (!existing) throw new Error("No eligible agent task space found for: " + (REQUESTED_SPACE || "auto"));
+const TARGET_SPACE = existing.name;
 let task;
 if (existing.ownership === "agentDelegatedToUser" || existing.ownership === "user") {
-  task = await takeOverTaskSpace(SPACE_NAME);
+  task = await takeOverTaskSpace(TARGET_SPACE);
 } else if (existing.state === "finished") {
-  task = await claimTaskSpace(SPACE_NAME);
+  task = await claimTaskSpace(TARGET_SPACE);
 } else {
-  task = await useTaskSpace(SPACE_NAME);
+  task = await useTaskSpace(TARGET_SPACE);
 }
-const page = task.page(PAGE_LABEL);
+const tabs = await task.tabs();
+const activeTab =
+  tabs.find((t) => t.active && t.label) ||
+  tabs.find((t) => t.label === PAGE_LABEL) ||
+  tabs.find((t) => t.label);
+const page = task.page(activeTab ? activeTab.label : PAGE_LABEL);
 `;
   }
 
@@ -400,7 +443,12 @@ for (const act of ACTIONS) {
     if (act.op === "click") {
       await page.click(target);
     } else if (act.op === "fill") {
-      await page.fill(target, act.value);
+      try {
+        await page.fill(target, act.value);
+      } catch {
+        await page.click(target);
+        await page.keyboard.paste(act.value);
+      }
     } else if (act.op === "select") {
       let selected = false;
       try {
@@ -454,12 +502,15 @@ console.log("__SD_JSON__:" + JSON.stringify({
 
   public async releaseControl(): Promise<void> {
     const script = `
-const SPACE_NAME = ${JSON.stringify(this.spaceName)};
+const REQUESTED_SPACE = ${JSON.stringify(this.spaceName)};
 try {
   const spaces = await listTaskSpaces();
-  const existing = spaces.find((s) => s.name === SPACE_NAME);
+  const existing =
+    REQUESTED_SPACE && REQUESTED_SPACE !== "auto"
+      ? spaces.find((s) => s.name === REQUESTED_SPACE)
+      : spaces.find((s) => s.createdBy === "agent" && s.name && s.id !== 0);
   if (existing && existing.ownership === "agent") {
-    const task = await useTaskSpace(SPACE_NAME);
+    const task = await useTaskSpace(existing.name);
     await task.handOff("Softdive DOM task complete");
   }
 } catch {

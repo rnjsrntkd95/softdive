@@ -5,13 +5,14 @@ import { join } from "node:path";
 import { BudgetTracker } from "../src/budget.ts";
 import { loadConfig } from "../src/config.ts";
 import {
+  computeDomFingerprint,
   formatDomSnapshotForPrompt,
   isVisualCanvasPrompt,
   type DomAction,
   type DomBridge,
   type DomSnapshot,
 } from "../src/dom.ts";
-import { MockComputerUseProvider } from "../src/gemini.ts";
+import { MockComputerUseProvider, type ComputerUseProvider } from "../src/gemini.ts";
 import type { CoreToShellMessage } from "../src/protocol.ts";
 import { TaskSession } from "../src/session.ts";
 
@@ -109,6 +110,37 @@ describe("Stage 3 DOM text-first helpers", () => {
     expect(isVisualCanvasPrompt("순수 캔버스 오밀조밀 버튼 클릭")).toBe(true);
     expect(isVisualCanvasPrompt("복합 추론 탭 월간 비용 감사 완료해줘")).toBe(false);
     expect(isVisualCanvasPrompt("인프라 항목 승인하고 합계 입력")).toBe(false);
+  });
+
+  test("formats checkbox state and detects DOM fingerprint changes", () => {
+    const s1 = makeSampleSnapshot({
+      elements: [
+        {
+          ref: "@e1",
+          tag: "input",
+          type: "checkbox",
+          text: "약관 동의",
+          checked: false,
+          selector: "#agree",
+        },
+      ],
+    });
+    const s2 = makeSampleSnapshot({
+      elements: [
+        {
+          ref: "@e1",
+          tag: "input",
+          type: "checkbox",
+          text: "약관 동의",
+          checked: true,
+          selector: "#agree",
+        },
+      ],
+    });
+    expect(formatDomSnapshotForPrompt(s1)).toContain("checked=false");
+    expect(formatDomSnapshotForPrompt(s2)).toContain("checked=true");
+    expect(computeDomFingerprint(s1)).not.toBe(computeDomFingerprint(s2));
+    expect(computeDomFingerprint(s1)).toBe(computeDomFingerprint(s1));
   });
 });
 
@@ -324,6 +356,264 @@ describe("TaskSession Stage 3 DOM hybrid integration", () => {
       await session2.startTask("dom-canvas-1", "캔버스에 집 그림 그려줘");
       expect(fake2.getCapturedCount()).toBe(0); // DOM skipped entirely
       expect(actionCount2).toBeGreaterThan(0); // Handled by Vision directly
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("respects runtime isHybridDomEnabled toggle without recreating session", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "softdive-dom-toggle-"));
+    try {
+      let enabled = false;
+      const cfg = loadConfig({
+        hybridDomEnabled: true,
+        mockMode: true,
+        disableAX: true,
+        usageFilePath: join(dir, "usage.json"),
+      });
+      const budget = new BudgetTracker({ filePath: cfg.usageFilePath, warnUsd: 30, limitUsd: 35 });
+      const fake = createFakeBridge();
+      let visionActions = 0;
+
+      let session!: TaskSession;
+      session = new TaskSession({
+        config: cfg,
+        provider: new MockComputerUseProvider(),
+        budget,
+        domBridge: fake.bridge,
+        isHybridDomEnabled: () => enabled,
+        send: (msg) => {
+          if (msg.type === "capture_screenshot") {
+            queueMicrotask(() => {
+              session.handleShellMessage({
+                type: "screenshot_result",
+                requestId: msg.requestId,
+                base64Jpeg: "AAAA",
+                screenWidth: 1440,
+                screenHeight: 900,
+                activeApp: "ego lite",
+                windowId: "w1",
+                frameHash: `t-${visionActions}`,
+              });
+            });
+          } else if (msg.type === "execute_action") {
+            visionActions += 1;
+            queueMicrotask(() => {
+              session.handleShellMessage({
+                type: "action_result",
+                requestId: msg.requestId,
+                ok: true,
+              });
+            });
+          }
+        },
+      });
+
+      await session.startTask("toggle-off", "복합 추론 탭 처리");
+      expect(fake.getCapturedCount()).toBe(0);
+      expect(visionActions).toBeGreaterThan(0);
+
+      enabled = true;
+      await session.startTask("toggle-on", "복합 추론 탭 처리");
+      expect(fake.getCapturedCount()).toBe(1);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("flags Korean submit button in DOM mode without false-positiving on row context", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "softdive-dom-ctx-"));
+    try {
+      const cfg = loadConfig({
+        hybridDomEnabled: true,
+        mockMode: true,
+        disableAX: true,
+        usageFilePath: join(dir, "usage.json"),
+      });
+      const budget = new BudgetTracker({ filePath: cfg.usageFilePath, warnUsd: 30, limitUsd: 35 });
+
+      const snap = makeSampleSnapshot({
+        elements: [
+          {
+            ref: "@e1",
+            tag: "button",
+            text: "상세보기",
+            context: "최종 결제 내역 | 카드 | $99",
+            selector: "#row-detail",
+          },
+          {
+            ref: "@e2",
+            tag: "button",
+            text: "감사 완료 제출",
+            selector: "#reason-submit",
+          },
+        ],
+      });
+      const fake = createFakeBridge(snap);
+      const approvalIntents: string[] = [];
+
+      const provider: ComputerUseProvider = {
+        async nextStep() {
+          return {
+            actions: [],
+            usage: { promptTokens: 100, cachedTokens: 0, outputTokens: 10, thinkingTokens: 0 },
+          };
+        },
+        async nextDomStep(input) {
+          if (input.step === 1) {
+            return {
+              actions: [
+                {
+                  id: "d1",
+                  name: "dom_act_batch",
+                  args: {
+                    intent: "상세보기 후 제출",
+                    actions: [
+                      { op: "click", ref: "@e1", intent: "항목 상세보기 열기" },
+                      { op: "click", ref: "@e2", intent: "최종 완료 누르기" },
+                    ],
+                  },
+                },
+              ],
+              usage: { promptTokens: 400, cachedTokens: 0, outputTokens: 50, thinkingTokens: 20 },
+            };
+          }
+          return {
+            actions: [],
+            finalText: "완료",
+            usage: { promptTokens: 400, cachedTokens: 0, outputTokens: 20, thinkingTokens: 10 },
+          };
+        },
+      };
+
+      let session!: TaskSession;
+      session = new TaskSession({
+        config: cfg,
+        provider,
+        budget,
+        domBridge: fake.bridge,
+        send: (msg) => {
+          if (msg.type === "capture_screenshot") {
+            queueMicrotask(() => {
+              session.handleShellMessage({
+                type: "screenshot_result",
+                requestId: msg.requestId,
+                base64Jpeg: "AAAA",
+                screenWidth: 1440,
+                screenHeight: 900,
+                activeApp: "ego lite",
+                windowId: "w1",
+                frameHash: "h1",
+              });
+            });
+          } else if (msg.type === "request_approval") {
+            approvalIntents.push(msg.intent);
+            queueMicrotask(() => {
+              session.handleShellMessage({
+                type: "approval_response",
+                requestId: msg.requestId,
+                approved: true,
+              });
+            });
+          }
+        },
+      });
+
+      await session.startTask("dom-ctx-1", "감사 완료 처리");
+      // Benign "상세보기" in a row containing "결제" MUST NOT trigger approval; Korean "제출" button MUST.
+      expect(approvalIntents).toEqual(["최종 완료 누르기"]);
+      expect(fake.executedBatches.length).toBe(2);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("escalates thinkingLevel MEDIUM -> HIGH when DOM fingerprint stays unchanged twice", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "softdive-dom-adapt-"));
+    try {
+      const cfg = loadConfig({
+        hybridDomEnabled: true,
+        thinkingLevel: "MEDIUM",
+        adaptiveThinking: true,
+        recoveryThinkingLevel: "HIGH",
+        escalationThreshold: 2,
+        mockMode: true,
+        disableAX: true,
+        usageFilePath: join(dir, "usage.json"),
+      });
+      const budget = new BudgetTracker({ filePath: cfg.usageFilePath, warnUsd: 30, limitUsd: 35 });
+      const staticSnap = makeSampleSnapshot();
+      const unchangedBridge: DomBridge = {
+        async isAvailable() {
+          return true;
+        },
+        async captureSnapshot() {
+          return staticSnap;
+        },
+        async executeBatch(actions) {
+          return { ok: true, executed: actions.length, total: actions.length, snapshot: staticSnap };
+        },
+      };
+
+      const seenLevels: Array<string | undefined> = [];
+      const provider: ComputerUseProvider = {
+        async nextStep() {
+          return {
+            actions: [],
+            usage: { promptTokens: 100, cachedTokens: 0, outputTokens: 10, thinkingTokens: 0 },
+          };
+        },
+        async nextDomStep(input) {
+          seenLevels.push(input.thinkingLevel);
+          if (input.step >= 3) {
+            return {
+              actions: [],
+              finalText: "완료",
+              usage: { promptTokens: 100, cachedTokens: 0, outputTokens: 10, thinkingTokens: 0 },
+            };
+          }
+          return {
+            actions: [
+              {
+                id: `d-${input.step}`,
+                name: "dom_act_batch",
+                args: {
+                  intent: "클릭 재시도",
+                  actions: [{ op: "click", ref: "@e1", intent: "항목 클릭" }],
+                },
+              },
+            ],
+            usage: { promptTokens: 100, cachedTokens: 0, outputTokens: 10, thinkingTokens: 0 },
+          };
+        },
+      };
+
+      let session!: TaskSession;
+      session = new TaskSession({
+        config: cfg,
+        provider,
+        budget,
+        domBridge: unchangedBridge,
+        send: (msg) => {
+          if (msg.type === "capture_screenshot") {
+            queueMicrotask(() => {
+              session.handleShellMessage({
+                type: "screenshot_result",
+                requestId: msg.requestId,
+                base64Jpeg: "AAAA",
+                screenWidth: 1440,
+                screenHeight: 900,
+                activeApp: "ego lite",
+                windowId: "w1",
+                frameHash: "h1",
+              });
+            });
+          }
+        },
+      });
+
+      await session.startTask("dom-adapt-1", "정체 감지 테스트");
+      expect(seenLevels).toEqual(["MEDIUM", "MEDIUM", "HIGH"]);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
