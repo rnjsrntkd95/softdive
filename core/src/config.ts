@@ -32,6 +32,16 @@ export const MODEL_PRICING: Record<string, ModelPricing> = {
     cachedInputPer1M: 0.15,
     outputPer1M: 7.5,
   },
+  "gemini-3.5-flash-lite": {
+    inputPer1M: 0.3,
+    cachedInputPer1M: 0.03,
+    outputPer1M: 2.5,
+  },
+  "gemini-3.1-flash-lite": {
+    inputPer1M: 0.3,
+    cachedInputPer1M: 0.03,
+    outputPer1M: 2.5,
+  },
 };
 
 export interface LiveModelPricing {
@@ -111,9 +121,13 @@ export function loadConfig(overrides?: Partial<SoftdiveConfig>): SoftdiveConfig 
     ((Boolean(rawLiveKey) && rawLiveKey !== apiKey) ||
       process.env.SOFTDIVE_LIVE_FREE_TIER === "1");
   const defaultModel =
-    overrides?.defaultModel ?? process.env.SOFTDIVE_DEFAULT_MODEL ?? "gemini-helium";
+    overrides?.defaultModel ??
+    process.env.SOFTDIVE_DEFAULT_MODEL ??
+    "gemini-3.5-flash-lite";
   const escalationModel =
-    overrides?.escalationModel ?? process.env.SOFTDIVE_ESCALATION_MODEL ?? "gemini-4-neon";
+    overrides?.escalationModel ??
+    process.env.SOFTDIVE_ESCALATION_MODEL ??
+    "gemini-helium";
   const liveModel =
     overrides?.liveModel ?? process.env.SOFTDIVE_LIVE_MODEL ?? "gemini-live-1";
   const liveIdleTimeoutMs =
@@ -151,11 +165,16 @@ export function loadConfig(overrides?: Partial<SoftdiveConfig>): SoftdiveConfig 
     overrides?.stepTimeoutMs ?? parseNumber(process.env.SOFTDIVE_STEP_TIMEOUT_MS, 18_000);
   const rawMaxW = overrides?.imageMaxWidth ?? parseNumber(process.env.SOFTDIVE_IMAGE_MAX_WIDTH, 960);
   const imageMaxWidth = Math.min(1920, Math.max(480, Math.round(rawMaxW)));
+  const isPaidHeavyEscalation =
+    escalationModel.includes("neon") || escalationModel.includes("carbon");
   const allowEscalation =
-    overrides?.allowEscalation ?? process.env.SOFTDIVE_ALLOW_ESCALATION === "1";
+    overrides?.allowEscalation ??
+    (process.env.SOFTDIVE_ALLOW_ESCALATION !== undefined
+      ? process.env.SOFTDIVE_ALLOW_ESCALATION === "1"
+      : !isPaidHeavyEscalation);
   const escalationThreshold =
     overrides?.escalationThreshold ??
-    Math.max(2, Math.round(parseNumber(process.env.SOFTDIVE_ESCALATION_THRESHOLD, 4)));
+    Math.max(2, Math.round(parseNumber(process.env.SOFTDIVE_ESCALATION_THRESHOLD, 2)));
   const warnUsd = overrides?.warnUsd ?? parseNumber(process.env.SOFTDIVE_WARN_USD, 30);
   const limitUsd = overrides?.limitUsd ?? parseNumber(process.env.SOFTDIVE_LIMIT_USD, 35);
   const maxScreenshotsInContext = Math.min(
@@ -228,6 +247,7 @@ export function shortModelName(model: string): string {
   if (model.includes("hydrogen")) return "Hydrogen";
   if (model.includes("neon")) return "Neon";
   if (model.includes("carbon")) return "Carbon";
+  if (model.includes("flash-lite")) return "Flash-Lite";
   if (model.includes("flash")) return "Flash";
   return model;
 }

@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BudgetTracker, calculateCostUsd } from "../src/budget.ts";
-import { loadConfig } from "../src/config.ts";
+import { loadConfig, shortModelName } from "../src/config.ts";
 import { normalizedToScreen } from "../src/coordinates.ts";
 import { pruneOldScreenshots, type ComputerUseProvider } from "../src/gemini.ts";
 import { startSoftdiveServer } from "../src/index.ts";
@@ -41,6 +41,46 @@ describe("budget", () => {
     });
     // 1M * 3.0 + 0.1M * 15.0 = 4.5
     expect(neonCost).toBeCloseTo(4.5, 5);
+
+    const flashLiteCost = calculateCostUsd("gemini-3.5-flash-lite", {
+      promptTokens: 1_000_000,
+      cachedTokens: 500_000,
+      outputTokens: 100_000,
+      thinkingTokens: 100_000,
+    });
+    // uncached 0.5M * 0.3 + cached 0.5M * 0.03 + out 0.2M * 2.5 = 0.15 + 0.015 + 0.5 = 0.665
+    expect(flashLiteCost).toBeCloseTo(0.665, 5);
+  });
+
+  test("defaults to Flash-Lite -> Helium 2-tier routing while blocking Neon auto-escalation", () => {
+    const keys = [
+      "SOFTDIVE_DEFAULT_MODEL",
+      "SOFTDIVE_ESCALATION_MODEL",
+      "SOFTDIVE_ALLOW_ESCALATION",
+      "SOFTDIVE_ESCALATION_THRESHOLD",
+    ] as const;
+    const saved = new Map<string, string | undefined>();
+    for (const k of keys) {
+      saved.set(k, process.env[k]);
+      delete process.env[k];
+    }
+    try {
+      const def = loadConfig();
+      expect(def.defaultModel).toBe("gemini-3.5-flash-lite");
+      expect(def.escalationModel).toBe("gemini-helium");
+      expect(def.allowEscalation).toBe(true);
+      expect(def.escalationThreshold).toBe(2);
+      expect(shortModelName("gemini-3.5-flash-lite")).toBe("Flash-Lite");
+
+      const neonCfg = loadConfig({ escalationModel: "gemini-4-neon" });
+      expect(neonCfg.allowEscalation).toBe(false);
+    } finally {
+      for (const k of keys) {
+        const val = saved.get(k);
+        if (val === undefined) delete process.env[k];
+        else process.env[k] = val;
+      }
+    }
   });
 
   test("warns at $30, blocks at $35, and persists across instances", () => {
