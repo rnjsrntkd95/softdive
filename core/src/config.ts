@@ -113,6 +113,7 @@ export interface SoftdiveConfig {
   disableAX: boolean;
   hybridDomEnabled: boolean;
   hybridDomSpace: string;
+  protectedDomains: string[];
 }
 
 function parseNumber(value: string | undefined, fallback: number): number {
@@ -280,6 +281,12 @@ export function loadConfig(overrides?: Partial<SoftdiveConfig>): SoftdiveConfig 
     overrides?.hybridDomSpace ??
     process.env.SOFTDIVE_DOM_SPACE ??
     "auto";
+  const protectedDomains = (
+    overrides?.protectedDomains ??
+    (process.env.SOFTDIVE_PROTECTED_DOMAINS ?? "").split(",")
+  )
+    .map((d) => d.trim().toLowerCase())
+    .filter((d) => d.length > 0);
 
   return {
     port,
@@ -316,6 +323,7 @@ export function loadConfig(overrides?: Partial<SoftdiveConfig>): SoftdiveConfig 
     disableAX,
     hybridDomEnabled,
     hybridDomSpace,
+    protectedDomains,
   };
 }
 

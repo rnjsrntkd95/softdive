@@ -469,8 +469,14 @@ describe("TaskSession Stage 3 DOM hybrid integration", () => {
                   args: {
                     intent: "상세보기 후 제출",
                     actions: [
-                      { op: "click", ref: "@e1", intent: "항목 상세보기 열기" },
-                      { op: "click", ref: "@e2", intent: "최종 완료 누르기" },
+                      { op: "click", ref: "@e1", intent: "항목 상세보기 열기", risk: "none" },
+                      {
+                        op: "click",
+                        ref: "@e2",
+                        intent: "최종 완료 누르기",
+                        risk: "irreversible",
+                        risk_reason: "최종 감사 제출",
+                      },
                     ],
                   },
                 },
@@ -962,7 +968,7 @@ describe("TaskSession Stage 3 DOM hybrid integration", () => {
     }
   });
 
-  test("enforces Safety Guard for semantic match_text clicks even without @eN ref", async () => {
+  test("enforces Safety Guard for model-declared risk and password fields without keyword regexes", async () => {
     const dir = mkdtempSync(join(tmpdir(), "softdive-dom-sem-safe-"));
     try {
       const cfg = loadConfig({
@@ -972,8 +978,20 @@ describe("TaskSession Stage 3 DOM hybrid integration", () => {
         usageFilePath: join(dir, "usage.json"),
       });
       const budget = new BudgetTracker({ filePath: cfg.usageFilePath, warnUsd: 30, limitUsd: 35 });
-      const fake = createFakeBridge();
-      let sawApproval = false;
+      const fake = createFakeBridge(
+        makeSampleSnapshot({
+          elements: [
+            {
+              ref: "@e1",
+              tag: "input",
+              type: "password",
+              text: "Password",
+              selector: "#pw",
+            },
+          ],
+        }),
+      );
+      const reasons: string[] = [];
 
       const provider: ComputerUseProvider = {
         async nextStep() {
@@ -991,7 +1009,14 @@ describe("TaskSession Stage 3 DOM hybrid integration", () => {
                 args: {
                   intent: "최종 처리",
                   actions: [
-                    { op: "click", match_text: "감사 완료 제출", intent: "완료 버튼 누르기" },
+                    { op: "fill", ref: "@e1", value: "pw123", intent: "입력" },
+                    {
+                      op: "click",
+                      match_text: "확인",
+                      intent: "최종 처리",
+                      risk: "irreversible",
+                      risk_reason: "송금 확정",
+                    },
                   ],
                 },
               },
@@ -1022,21 +1047,20 @@ describe("TaskSession Stage 3 DOM hybrid integration", () => {
               });
             });
           } else if (msg.type === "request_approval") {
-            sawApproval = true;
+            reasons.push(msg.reason);
             queueMicrotask(() => {
               session.handleShellMessage({
                 type: "approval_response",
                 requestId: msg.requestId,
-                approved: false,
+                approved: reasons.length === 1,
               });
             });
           }
         },
       });
 
-      await session.startTask("dom-sem-safe-1", "제출 처리");
-      expect(sawApproval).toBe(true);
-      expect(fake.executedBatches.length).toBe(0);
+      await session.startTask("dom-sem-safe-1", "확인 처리");
+      expect(reasons).toEqual(["비밀번호 입력 필드 감지", "송금 확정"]);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

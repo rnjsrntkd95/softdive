@@ -1103,6 +1103,7 @@ export class TaskSession {
                 subPlanned.name,
                 subPlanned.args,
                 subAxInfo,
+                { protectedDomains: this.config.protectedDomains },
               );
               if (subSafety.requiresApproval) {
                 this.emitStatus(
@@ -1379,7 +1380,9 @@ export class TaskSession {
             }
           }
 
-          const safety = evaluateActionSafety(planned.name, planned.args, axInfo);
+          const safety = evaluateActionSafety(planned.name, planned.args, axInfo, {
+            protectedDomains: this.config.protectedDomains,
+          });
           if (safety.requiresApproval) {
             this.emitStatus(
               "waiting_approval",
@@ -1868,19 +1871,27 @@ export class TaskSession {
                 : `${op} ${url ?? matchText ?? ref ?? ""}`.trim();
 
             const targetEl = ref ? snap.elements.find((e) => e.ref === ref) : undefined;
-            const isReadOnlyDomOp =
-              op === "scroll" ||
-              op === "scroll_collect" ||
-              op === "wait" ||
-              op === "wait_for";
-            const safety = isReadOnlyDomOp
-              ? { requiresApproval: false }
-              : evaluateActionSafety(`dom_${op}`, {
-                  intent,
-                  text: value,
-                  url,
-                  description: targetEl?.text || matchText || "",
-                });
+            const risk = raw.risk === "irreversible" ? "irreversible" : "none";
+            const riskReason =
+              typeof raw.risk_reason === "string" && raw.risk_reason.trim().length > 0
+                ? raw.risk_reason.trim()
+                : undefined;
+            const safety = evaluateActionSafety(
+              `dom_${op}`,
+              {
+                intent,
+                value,
+                url,
+                risk,
+                risk_reason: riskReason,
+              },
+              undefined,
+              {
+                domElementType: targetEl?.type,
+                currentUrl: snap.url,
+                protectedDomains: this.config.protectedDomains,
+              },
+            );
             if (safety.requiresApproval) {
               if (actionsToRun.length > 0) {
                 const preRes = await this.domBridge.executeBatch(actionsToRun);

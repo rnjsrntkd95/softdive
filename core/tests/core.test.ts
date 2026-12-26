@@ -172,55 +172,79 @@ describe("budget", () => {
 });
 
 describe("safety", () => {
-  test("flags sensitive Korean and English actions", () => {
-    expect(
-      evaluateActionSafety("click_at", { intent: "최종 결제 버튼 클릭" }).requiresApproval,
-    ).toBe(true);
-    expect(
-      evaluateActionSafety("click_at", { intent: "파일 영구 삭제" }).requiresApproval,
-    ).toBe(true);
-    expect(
-      evaluateActionSafety("dom_click", { description: "감사 완료 제출" }).requiresApproval,
-    ).toBe(true);
-    expect(
-      evaluateActionSafety("dom_click", { description: "블로그 글 게시" }).requiresApproval,
-    ).toBe(true);
-    expect(
-      evaluateActionSafety("type_text_at", { text: "sudo rm -rf /tmp/foo" }).requiresApproval,
-    ).toBe(true);
-    expect(
-      evaluateActionSafety("click_at", {
-        intent: "확인 버튼",
-      }, {
-        role: "AXButton",
-        title: "Send Email",
-        label: "",
-        windowId: "123",
-        available: true,
-      }).requiresApproval,
-    ).toBe(true);
-  });
-
-  test("allows benign navigation and typing actions", () => {
-    expect(
-      evaluateActionSafety("click_at", { intent: "검색 입력창 클릭" }).requiresApproval,
-    ).toBe(false);
-    expect(
-      evaluateActionSafety("type_text_at", {
-        intent: "오늘 할 일 입력",
-        text: "장보기 목록 작성",
-      }).requiresApproval,
-    ).toBe(false);
+  test("Layer 1: read-only capabilities bypass approval without keyword regexes", () => {
     expect(
       evaluateActionSafety("dom_scroll_collect", {
         intent: "검색 결과를 아래로 2번 스크롤하며 게시글 수집",
       }).requiresApproval,
     ).toBe(false);
     expect(
-      evaluateActionSafety("dom_click", {
-        description: "게시판 이동",
-      }).requiresApproval,
+      evaluateActionSafety("dom_wait_for", { intent: "결제 내역 로딩 대기" }).requiresApproval,
     ).toBe(false);
+    expect(
+      evaluateActionSafety("scroll", { intent: "아래로 스크롤" }).requiresApproval,
+    ).toBe(false);
+  });
+
+  test("Layer 2: honors model-declared risk: irreversible with Korean risk_reason", () => {
+    const res = evaluateActionSafety("dom_click", {
+      intent: "확인 버튼 클릭",
+      risk: "irreversible",
+      risk_reason: "최종 감사 제출",
+    });
+    expect(res.requiresApproval).toBe(true);
+    expect(res.source).toBe("model_risk");
+    expect(res.reason).toBe("최종 감사 제출");
+  });
+
+  test("Layer 3: enforces mechanical credential, shell command, and protected domain guards", () => {
+    const pwDom = evaluateActionSafety(
+      "dom_fill",
+      { value: "secret" },
+      undefined,
+      { domElementType: "password" },
+    );
+    expect(pwDom.requiresApproval).toBe(true);
+    expect(pwDom.source).toBe("mechanical_credential");
+
+    const pwAx = evaluateActionSafety(
+      "type_text_at",
+      { text: "secret" },
+      { role: "AXSecureTextField", title: "Password", label: "", windowId: "1", available: true },
+    );
+    expect(pwAx.requiresApproval).toBe(true);
+    expect(pwAx.source).toBe("mechanical_credential");
+
+    const cmd = evaluateActionSafety("type_text_at", { text: "sudo rm -rf /tmp/foo" });
+    expect(cmd.requiresApproval).toBe(true);
+    expect(cmd.source).toBe("mechanical_command");
+
+    const domProtected = evaluateActionSafety(
+      "dom_click",
+      { intent: "확인 클릭" },
+      undefined,
+      {
+        currentUrl: "https://pay.bank.example.com/transfer",
+        protectedDomains: ["bank.example.com"],
+      },
+    );
+    expect(domProtected.requiresApproval).toBe(true);
+    expect(domProtected.source).toBe("protected_domain");
+  });
+
+  test("eliminates natural-language keyword false positives", () => {
+    const benign = [
+      evaluateActionSafety("click_at", { intent: "검색 입력창 클릭" }),
+      evaluateActionSafety("type_text_at", { intent: "오늘 할 일 입력", text: "장보기 목록 작성" }),
+      evaluateActionSafety("dom_click", { intent: "결제 내역 조회" }),
+      evaluateActionSafety("dom_click", { intent: "게시글 수집" }),
+      evaluateActionSafety("dom_click", { intent: "게시판 이동" }),
+      evaluateActionSafety("dom_click", { intent: "삭제된 항목 복구 보기" }),
+      evaluateActionSafety("dom_fill", { intent: "비밀번호 관리자 리뷰 검색", value: "1password review" }),
+    ];
+    for (const r of benign) {
+      expect(r.requiresApproval).toBe(false);
+    }
   });
 
   test("handles Gemini safety_decision require_confirmation and regular flags", () => {

@@ -83,7 +83,7 @@ export const SOFTDIVE_DOM_SYSTEM_INSTRUCTION = `You are Softdive, a calm, safe, 
 - Strictly evaluate multi-condition filters (exclude trap rows), double-check sums and branch thresholds (< vs <=). Never finish until every requested row, input value, select option, and checklist badge (\`PASS\`) is satisfied.
 - If a login wall or CAPTCHA blocks progress, stop immediately and report it without bypassing.
 - If a task requires drawing, visual canvas interaction, or targets missing from DOM, call \`fallback_to_vision\`.
-- For irreversible final actions (submit/delete/payment), still issue the click cleanly — Softdive's Safety Guard handles user confirmation automatically (do NOT ask in plain text instead of calling the action).`;
+- For irreversible actions (payments/checkout, permanent deletion, final submission, publishing/sending to external people, security/permission changes), set \`risk: "irreversible"\` with a short Korean \`risk_reason\` — Softdive's Safety Guard pauses for user confirmation automatically. Leave \`risk: "none"\` (or omit) for read-only browsing, viewing history, filtering, and reversible edits.`;
 
 /**
  * Concise, deterministic system instruction tuned for low cold-start tokens
@@ -279,6 +279,15 @@ export class GeminiComputerUseProvider implements ComputerUseProvider {
                               duration_ms: { type: Type.NUMBER },
                               delay_after_ms: { type: Type.NUMBER },
                               intent: { type: Type.STRING },
+                              risk: {
+                                type: Type.STRING,
+                                description:
+                                  'Risk level: "none" (default) or "irreversible" for payment/deletion/final submit/publish/permission changes.',
+                              },
+                              risk_reason: {
+                                type: Type.STRING,
+                                description: "Short Korean reason when risk is irreversible.",
+                              },
                             },
                             required: ["type"],
                           },
@@ -523,6 +532,15 @@ export class GeminiComputerUseProvider implements ComputerUseProvider {
                                 type: Type.STRING,
                                 description: "Short Korean explanation of this action.",
                               },
+                              risk: {
+                                type: Type.STRING,
+                                description:
+                                  'Risk level: "none" (default) or "irreversible" for payment/deletion/final submit/publish/permission changes.',
+                              },
+                              risk_reason: {
+                                type: Type.STRING,
+                                description: "Short Korean reason when risk is irreversible.",
+                              },
                             },
                             required: ["op", "intent"],
                           },
@@ -640,6 +658,9 @@ export class MockComputerUseProvider implements ComputerUseProvider {
                     type: "type",
                     text: isSensitivePrompt ? "최종 결제 확인" : "Softdive",
                     intent: isSensitivePrompt ? "결제 확인 문구 입력" : "이름 입력",
+                    ...(isSensitivePrompt
+                      ? { risk: "irreversible", risk_reason: "최종 결제 확정" }
+                      : {}),
                   },
                   {
                     type: "key_combo",
@@ -867,6 +888,9 @@ export class MockComputerUseProvider implements ComputerUseProvider {
                   op: "click",
                   ref: "@e1",
                   intent: sensitive ? "최종 결제 버튼 클릭" : "항목 승인 클릭",
+                  ...(sensitive
+                    ? { risk: "irreversible", risk_reason: "최종 결제 확정" }
+                    : {}),
                 },
                 {
                   op: "fill",
