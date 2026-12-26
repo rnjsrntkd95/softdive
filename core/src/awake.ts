@@ -56,8 +56,15 @@ class NoopKeepAwakeBackend implements KeepAwakeBackend {
 export class KeepAwakeGuard {
   private readonly backend: KeepAwakeBackend;
   private readonly owners = new Set<string>();
+  private enabled: boolean;
+  private backendRunning = false;
 
-  constructor(options?: { backend?: KeepAwakeBackend; disabled?: boolean }) {
+  constructor(options?: {
+    backend?: KeepAwakeBackend;
+    disabled?: boolean;
+    enabled?: boolean;
+  }) {
+    this.enabled = options?.enabled ?? true;
     if (options?.backend) {
       this.backend = options.backend;
     } else if (options?.disabled) {
@@ -67,33 +74,48 @@ export class KeepAwakeGuard {
     }
   }
 
+  public isEnabled(): boolean {
+    return this.enabled;
+  }
+
   public isActive(): boolean {
-    return this.owners.size > 0;
+    return this.backendRunning;
   }
 
   public getOwnerCount(): number {
     return this.owners.size;
   }
 
+  public setEnabled(next: boolean): void {
+    this.enabled = next;
+    this.syncBackend();
+  }
+
   public acquire(ownerId: string): void {
     if (!ownerId) return;
-    const wasEmpty = this.owners.size === 0;
     this.owners.add(ownerId);
-    if (wasEmpty) {
-      this.backend.start();
-    }
+    this.syncBackend();
   }
 
   public release(ownerId: string): void {
     if (!this.owners.delete(ownerId)) return;
-    if (this.owners.size === 0) {
-      this.backend.stop();
-    }
+    this.syncBackend();
   }
 
   public releaseAll(): void {
-    if (this.owners.size === 0) return;
+    if (this.owners.size === 0 && !this.backendRunning) return;
     this.owners.clear();
-    this.backend.stop();
+    this.syncBackend();
+  }
+
+  private syncBackend(): void {
+    const shouldRun = this.enabled && this.owners.size > 0;
+    if (shouldRun && !this.backendRunning) {
+      this.backendRunning = true;
+      this.backend.start();
+    } else if (!shouldRun && this.backendRunning) {
+      this.backendRunning = false;
+      this.backend.stop();
+    }
   }
 }

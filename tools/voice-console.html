@@ -338,6 +338,10 @@
           <input id="video-chk" type="checkbox" checked />
           1 FPS 화면 공유
         </label>
+        <label class="toggle" title="작업 또는 음성 세션이 실행 중일 때 macOS 자동 화면 잠금을 방지합니다. 끄면 잠금 시 즉시 작업이 중단됩니다.">
+          <input id="keep-awake-chk" type="checkbox" checked />
+          작업 중 잠금 방지
+        </label>
         <button id="stop-task-btn" class="danger">작업 즉시 중단</button>
       </div>
       <div id="status-note" class="status-note">WebSocket 연결 준비 중...</div>
@@ -374,6 +378,7 @@
     const pttBtn = document.getElementById("ptt-btn");
     const handsfreeChk = document.getElementById("handsfree-chk");
     const videoChk = document.getElementById("video-chk");
+    const keepAwakeChk = document.getElementById("keep-awake-chk");
     const stopTaskBtn = document.getElementById("stop-task-btn");
     const transcriptEl = document.getElementById("transcript");
     const textForm = document.getElementById("text-form");
@@ -565,6 +570,9 @@
         videoSyncedFromServer = true;
         videoChk.checked = msg.videoEnabled;
       }
+      if (typeof msg.keepAwakeEnabled === "boolean") {
+        keepAwakeChk.checked = msg.keepAwakeEnabled;
+      }
 
       sessionUsdEl.textContent = msg.liveFreeTier
         ? "$0.0000 (무료)"
@@ -657,6 +665,10 @@
 
     videoChk.addEventListener("change", () => {
       sendMsg({ type: "live_video_toggle", enabled: videoChk.checked });
+    });
+
+    keepAwakeChk.addEventListener("change", () => {
+      sendMsg({ type: "live_keep_awake_toggle", enabled: keepAwakeChk.checked });
     });
 
     stopTaskBtn.addEventListener("click", () => {

@@ -208,6 +208,10 @@ export type LiveClientToCoreMessage =
       enabled: boolean;
     }
   | {
+      type: "live_keep_awake_toggle";
+      enabled: boolean;
+    }
+  | {
       type: "live_task_stop";
     };
 
@@ -218,6 +222,7 @@ export type LiveCoreToClientMessage =
       model: string;
       liveFreeTier: boolean;
       videoEnabled: boolean;
+      keepAwakeEnabled: boolean;
       shellConnected: boolean;
       activeTaskRunning: boolean;
       idleRemainingSec: number;

@@ -96,6 +96,7 @@ export interface SoftdiveConfig {
   maxScreenshotsInContext: number;
   pruneKeepScreenshots: number;
   warmSessionTtlMs: number;
+  keepAwakeEnabled: boolean;
   maxStepsPerTask: number;
   usageFilePath: string;
   mockMode: boolean;
@@ -226,6 +227,8 @@ export function loadConfig(overrides?: Partial<SoftdiveConfig>): SoftdiveConfig 
             Math.round(parseNumber(process.env.SOFTDIVE_WARM_SESSION_SEC, 240) * 1000),
           ),
         );
+  const keepAwakeEnabled =
+    overrides?.keepAwakeEnabled ?? process.env.SOFTDIVE_KEEP_AWAKE !== "0";
   const maxStepsPerTask = overrides?.maxStepsPerTask ?? 20;
   const usageFilePath =
     overrides?.usageFilePath ??
@@ -257,6 +260,7 @@ export function loadConfig(overrides?: Partial<SoftdiveConfig>): SoftdiveConfig 
     maxScreenshotsInContext,
     pruneKeepScreenshots,
     warmSessionTtlMs,
+    keepAwakeEnabled,
     maxStepsPerTask,
     usageFilePath,
     mockMode,

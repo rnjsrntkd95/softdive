@@ -34,6 +34,13 @@ export interface TaskEvent {
   summary: string;
 }
 
+class ScreenLockedError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "ScreenLockedError";
+  }
+}
+
 function countImagesInHistory(history: Content[]): number {
   let count = 0;
   for (const content of history) {
@@ -340,6 +347,11 @@ export class TaskSession {
     this.send({ type: "capture_screenshot", requestId });
     const res = await promise;
     this.updateScreenInfo(res.screenWidth, res.screenHeight);
+    if (res.activeApp.toLowerCase() === "loginwindow") {
+      throw new ScreenLockedError(
+        "화면 잠금(loginwindow)이 감지되어 작업을 안전하게 중단했습니다.",
+      );
+    }
     if (res.base64Jpeg) {
       this.lastShot = {
         base64Jpeg: res.base64Jpeg,
@@ -647,11 +659,6 @@ export class TaskSession {
       if (!currentShot.base64Jpeg) {
         throw new Error(
           "화면 캡처 실패(base64 비어 있음): 시스템 설정 → 개인정보 보호 및 보안 → 화면 및 시스템 오디오 녹음에서 Softdive 권한을 허용해 주세요.",
-        );
-      }
-      if (currentShot.activeApp.toLowerCase() === "loginwindow") {
-        throw new Error(
-          "Mac 화면이 잠금/절전 상태(loginwindow)입니다. 화면 잠금을 해제한 뒤 다시 실행해 주세요.",
         );
       }
 
@@ -1361,6 +1368,22 @@ export class TaskSession {
           estimatedUsd: this.budget.getTaskUsd(taskId),
         });
         this.onTaskEvent?.({ type: "stopped", taskId, summary });
+        return;
+      }
+
+      if (err instanceof ScreenLockedError) {
+        this.clearWarmHistory();
+        this.send({ type: "overlay_clear" });
+        this.emitStatus("stopped", this.router.getCurrentModel(), stepsDone, err.message);
+        this.send({
+          type: "task_finished",
+          taskId,
+          status: "stopped",
+          summary: err.message,
+          steps: stepsDone,
+          estimatedUsd: this.budget.getTaskUsd(taskId),
+        });
+        this.onTaskEvent?.({ type: "stopped", taskId, summary: err.message });
         return;
       }
 

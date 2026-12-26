@@ -1230,9 +1230,77 @@ describe("mock websocket integration", () => {
 
       await session.startTask("lock-1", "테스트 작업");
       expect(providerCalls).toBe(0);
-      expect(finishStatus).toBe("error");
+      expect(finishStatus).toBe("stopped");
       expect(finishSummary).toContain("loginwindow");
       expect(budget.getMonthlyUsd()).toBe(0);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("stops cleanly mid-task when screen locks during execution without calling Gemini again", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "softdive-mid-lock-"));
+    try {
+      let providerCalls = 0;
+      let shotCount = 0;
+      let finishStatus = "";
+      let finishSummary = "";
+
+      const provider: ComputerUseProvider = {
+        async nextStep() {
+          providerCalls += 1;
+          return {
+            actions: [{ id: "ml-1", name: "click", args: { x: 400, y: 300, intent: "클릭" } }],
+            usage: { promptTokens: 100, cachedTokens: 0, outputTokens: 20, thinkingTokens: 0 },
+          };
+        },
+      };
+
+      const budget = new BudgetTracker({
+        filePath: join(dir, "usage.json"),
+        warnUsd: 30,
+        limitUsd: 35,
+      });
+      const config = loadConfig({
+        mockMode: true,
+        disableAX: true,
+        usageFilePath: join(dir, "usage.json"),
+      });
+
+      const session = new TaskSession({
+        config,
+        provider,
+        budget,
+        send: (msg) => {
+          if (msg.type === "capture_screenshot") {
+            shotCount += 1;
+            session.handleShellMessage({
+              type: "screenshot_result",
+              requestId: msg.requestId,
+              base64Jpeg: "ZmFrZQ==",
+              frameHash: `ml-h-${shotCount}`,
+              activeApp: shotCount === 1 ? "ego lite" : "loginwindow",
+              windowId: shotCount === 1 ? "w1" : "lock",
+              screenWidth: 1440,
+              screenHeight: 900,
+            });
+          } else if (msg.type === "execute_action") {
+            session.handleShellMessage({
+              type: "action_result",
+              requestId: msg.requestId,
+              ok: true,
+            });
+          } else if (msg.type === "task_finished") {
+            finishStatus = msg.status;
+            finishSummary = msg.summary;
+          }
+        },
+      });
+
+      await session.startTask("mid-lock-1", "도중 잠금 테스트");
+      expect(providerCalls).toBe(1);
+      expect(finishStatus).toBe("stopped");
+      expect(finishSummary).toContain("loginwindow");
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -1336,6 +1404,66 @@ describe("keep-awake guard", () => {
       expect(starts).toBe(1);
       expect(stops).toBe(1);
     } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("toggles keep-awake off and back on immediately while an owner is active", () => {
+    let starts = 0;
+    let stops = 0;
+    const guard = new KeepAwakeGuard({
+      enabled: true,
+      backend: {
+        start: () => { starts += 1; },
+        stop: () => { stops += 1; },
+      },
+    });
+
+    guard.acquire("task:1");
+    expect(guard.isActive()).toBe(true);
+    expect(starts).toBe(1);
+
+    guard.setEnabled(false);
+    expect(guard.isEnabled()).toBe(false);
+    expect(guard.isActive()).toBe(false);
+    expect(stops).toBe(1);
+
+    guard.setEnabled(true);
+    expect(guard.isEnabled()).toBe(true);
+    expect(guard.isActive()).toBe(true);
+    expect(starts).toBe(2);
+  });
+
+  test("exposes POST /settings to toggle keepAwakeEnabled live", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "softdive-settings-"));
+    const srv = startSoftdiveServer({
+      port: 0,
+      mockMode: true,
+      keepAwakeEnabled: true,
+      usageFilePath: join(dir, "usage.json"),
+    });
+    try {
+      const h1 = (await (await fetch(`http://${srv.host}:${srv.port}/health`)).json()) as {
+        keepAwakeEnabled: boolean;
+      };
+      expect(h1.keepAwakeEnabled).toBe(true);
+
+      const s1 = (await (
+        await fetch(`http://${srv.host}:${srv.port}/settings`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ keepAwakeEnabled: false }),
+        })
+      ).json()) as { ok: boolean; keepAwakeEnabled: boolean };
+      expect(s1.ok).toBe(true);
+      expect(s1.keepAwakeEnabled).toBe(false);
+
+      const h2 = (await (await fetch(`http://${srv.host}:${srv.port}/health`)).json()) as {
+        keepAwakeEnabled: boolean;
+      };
+      expect(h2.keepAwakeEnabled).toBe(false);
+    } finally {
+      srv.stop();
       rmSync(dir, { recursive: true, force: true });
     }
   });

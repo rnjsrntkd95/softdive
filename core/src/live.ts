@@ -610,6 +610,14 @@ export class LiveVoiceController {
           this.videoEnabled ? "1 FPS 화면 공유 켜짐" : "화면 공유 꺼짐 (음성 전용)",
         );
         break;
+      case "live_keep_awake_toggle":
+        this.keepAwake?.setEnabled(msg.enabled);
+        this.emitStatus(
+          msg.enabled
+            ? "작업 중 화면 잠금 방지 켜짐"
+            : "작업 중 화면 잠금 방지 꺼짐",
+        );
+        break;
       case "live_task_stop": {
         const shell = this.getShellSession();
         if (shell?.isRunning()) {
@@ -1090,6 +1098,7 @@ export class LiveVoiceController {
       model: this.config.liveModel,
       liveFreeTier: this.config.liveFreeTier,
       videoEnabled: this.videoEnabled,
+      keepAwakeEnabled: this.keepAwake?.isEnabled() ?? this.config.keepAwakeEnabled,
       shellConnected: shell !== null,
       activeTaskRunning: shell?.isRunning() ?? false,
       idleRemainingSec: this.getIdleRemainingSec(),

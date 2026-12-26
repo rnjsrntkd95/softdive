@@ -65,7 +65,10 @@ export function startSoftdiveServer(
     limitUsd: config.limitUsd,
   });
 
-  const keepAwake = new KeepAwakeGuard({ disabled: config.mockMode });
+  const keepAwake = new KeepAwakeGuard({
+    disabled: config.mockMode,
+    enabled: config.keepAwakeEnabled,
+  });
   const onExitCleanup = () => keepAwake.releaseAll();
   process.once("exit", onExitCleanup);
 
@@ -102,10 +105,31 @@ export function startSoftdiveServer(
           imageMaxWidth: config.imageMaxWidth,
           allowEscalation: config.allowEscalation,
           verifyWithEscalationModel: config.verifyWithEscalationModel,
+          keepAwakeEnabled: keepAwake.isEnabled(),
           keepAwakeActive: keepAwake.isActive(),
           monthlyUsd: budget.getMonthlyUsd(),
           warnUsd: config.warnUsd,
           limitUsd: config.limitUsd,
+        });
+      }
+
+      if (url.pathname === "/settings" && req.method === "POST") {
+        let body: { keepAwakeEnabled?: boolean } = {};
+        try {
+          body = (await req.json()) as { keepAwakeEnabled?: boolean };
+        } catch {
+          return Response.json(
+            { ok: false, error: "invalid_json" },
+            { status: 400 },
+          );
+        }
+        if (typeof body.keepAwakeEnabled === "boolean") {
+          keepAwake.setEnabled(body.keepAwakeEnabled);
+        }
+        return Response.json({
+          ok: true,
+          keepAwakeEnabled: keepAwake.isEnabled(),
+          keepAwakeActive: keepAwake.isActive(),
         });
       }
 
