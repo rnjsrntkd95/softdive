@@ -33,6 +33,24 @@ export interface TaskEvent {
   summary: string;
 }
 
+function countImagesInHistory(history: Content[]): number {
+  let count = 0;
+  for (const content of history) {
+    for (const part of content?.parts ?? []) {
+      if (part.inlineData?.mimeType?.startsWith("image/")) count += 1;
+      for (const frPart of part.functionResponse?.parts ?? []) {
+        if (frPart?.inlineData?.mimeType?.startsWith("image/")) count += 1;
+      }
+    }
+  }
+  return count;
+}
+
+function formatCachePct(promptTokens: number, cachedTokens: number): string {
+  if (promptTokens <= 0) return "0%";
+  return `${Math.round((cachedTokens / promptTokens) * 100)}%`;
+}
+
 export class TaskSession {
   private readonly config: SoftdiveConfig;
   private readonly provider: ComputerUseProvider;
@@ -44,6 +62,9 @@ export class TaskSession {
   private activeTaskId: string | null = null;
   private activePrompt: string | null = null;
   private pendingSteering: string[] = [];
+  private warmHistory: Content[] = [];
+  private warmHistoryUpdatedAt = 0;
+  private warmHistoryApp = "";
   private lastShot: {
     base64Jpeg: string;
     activeApp: string;
@@ -233,9 +254,16 @@ export class TaskSession {
     }
   }
 
+  public clearWarmHistory(): void {
+    this.warmHistory = [];
+    this.warmHistoryUpdatedAt = 0;
+    this.warmHistoryApp = "";
+  }
+
   public abort(reason: KillReason): void {
     this.aborted = true;
     this.abortReason = reason;
+    this.clearWarmHistory();
 
     const err = new Error(`Aborted by kill switch: ${reason}`);
     this.rejectAll(this.pendingScreenshots, err);
@@ -601,7 +629,7 @@ export class TaskSession {
     this.router.reset();
     this.onTaskEvent?.({ type: "started", taskId, summary: prompt });
 
-    const history: Content[] = [];
+    let history: Content[] = [];
     let stepsDone = 0;
     let verifiedByEscalation = false;
 
@@ -615,6 +643,22 @@ export class TaskSession {
         throw new Error(
           "화면 캡처 실패(base64 비어 있음): 시스템 설정 → 개인정보 보호 및 보안 → 화면 및 시스템 오디오 녹음에서 Softdive 권한을 허용해 주세요.",
         );
+      }
+
+      const warmImages = countImagesInHistory(this.warmHistory);
+      const canReuseWarm =
+        this.config.warmSessionTtlMs > 0 &&
+        this.warmHistory.length > 0 &&
+        Date.now() - this.warmHistoryUpdatedAt <= this.config.warmSessionTtlMs &&
+        (!this.warmHistoryApp || this.warmHistoryApp === currentShot.activeApp) &&
+        warmImages < Math.max(1, this.config.maxScreenshotsInContext - 2);
+      if (canReuseWarm) {
+        history = [...this.warmHistory];
+        console.log(
+          `[Softdive] warm-cache reused turns=${history.length} imgs=${warmImages} app="${currentShot.activeApp}"`,
+        );
+      } else if (this.warmHistory.length > 0) {
+        this.clearWarmHistory();
       }
 
       const initialPngB64 = await ensurePngBase64(
@@ -762,6 +806,17 @@ export class TaskSession {
 
           this.send({ type: "overlay_clear" });
           const summary = stepOut.finalText ?? "작업을 완료했습니다.";
+          if (this.config.warmSessionTtlMs > 0) {
+            history.push(
+              stepOut.modelContent ?? {
+                role: "model",
+                parts: [{ text: summary }],
+              },
+            );
+            this.warmHistory = history;
+            this.warmHistoryUpdatedAt = Date.now();
+            this.warmHistoryApp = currentShot.activeApp;
+          }
           this.send({
             type: "task_finished",
             taskId,
@@ -972,7 +1027,7 @@ export class TaskSession {
             const stepMs = Math.round(performance.now() - stepStart);
 
             console.log(
-              `[Softdive] step=${step} model=${shortModelName(model)} thinking=${this.config.thinkingLevel} res=${this.config.mediaResolution} imgW=${this.config.imageMaxWidth} pngKB=${pngKB} batch=${executed}/${rawActions.length}${stoppedReason ? ` stop=${stoppedReason}` : ""} in=${stepOut.usage.promptTokens} cached=${stepOut.usage.cachedTokens} out=${stepOut.usage.outputTokens} think=${stepOut.usage.thinkingTokens} api=${apiMs}ms act=${actMs}ms shot=${shotMs}ms png=${pngMs}ms total=${stepMs}ms cost=$${usageRes.stepUsd.toFixed(4)} ax=${this.config.disableAX ? "off" : "on"}`,
+              `[Softdive] step=${step} model=${shortModelName(model)} thinking=${this.config.thinkingLevel} res=${this.config.mediaResolution} imgW=${this.config.imageMaxWidth} pngKB=${pngKB} batch=${executed}/${rawActions.length}${stoppedReason ? ` stop=${stoppedReason}` : ""} in=${stepOut.usage.promptTokens} cached=${stepOut.usage.cachedTokens}(${formatCachePct(stepOut.usage.promptTokens, stepOut.usage.cachedTokens)}) out=${stepOut.usage.outputTokens} think=${stepOut.usage.thinkingTokens} api=${apiMs}ms act=${actMs}ms shot=${shotMs}ms png=${pngMs}ms total=${stepMs}ms cost=$${usageRes.stepUsd.toFixed(4)} ax=${this.config.disableAX ? "off" : "on"}`,
             );
 
             responseParts.push({
@@ -1201,7 +1256,7 @@ export class TaskSession {
               ? `(${mapped.params.x},${mapped.params.y})`
               : "-";
           console.log(
-            `[Softdive] step=${step} model=${shortModelName(model)} thinking=${this.config.thinkingLevel} res=${this.config.mediaResolution} imgW=${this.config.imageMaxWidth} pngKB=${pngKB} raw=${planned.name} action=${mapped.action} ${coordText} in=${stepOut.usage.promptTokens} cached=${stepOut.usage.cachedTokens} out=${stepOut.usage.outputTokens} think=${stepOut.usage.thinkingTokens} api=${apiMs}ms act=${actMs}ms shot=${shotMs}ms png=${pngMs}ms total=${stepMs}ms cost=$${usageRes.stepUsd.toFixed(4)} ax=${this.config.disableAX ? "off" : "on"}`,
+            `[Softdive] step=${step} model=${shortModelName(model)} thinking=${this.config.thinkingLevel} res=${this.config.mediaResolution} imgW=${this.config.imageMaxWidth} pngKB=${pngKB} raw=${planned.name} action=${mapped.action} ${coordText} in=${stepOut.usage.promptTokens} cached=${stepOut.usage.cachedTokens}(${formatCachePct(stepOut.usage.promptTokens, stepOut.usage.cachedTokens)}) out=${stepOut.usage.outputTokens} think=${stepOut.usage.thinkingTokens} api=${apiMs}ms act=${actMs}ms shot=${shotMs}ms png=${pngMs}ms total=${stepMs}ms cost=$${usageRes.stepUsd.toFixed(4)} ax=${this.config.disableAX ? "off" : "on"}`,
           );
 
           responseParts.push({
@@ -1255,6 +1310,7 @@ export class TaskSession {
       }
 
       if (this.aborted) {
+        this.clearWarmHistory();
         const summary = `즉시 중단되었습니다 (${this.abortReason ?? "menu_stop"}).`;
         this.send({ type: "overlay_clear" });
         this.send({
@@ -1283,6 +1339,7 @@ export class TaskSession {
       this.onTaskEvent?.({ type: "finished", taskId, summary: maxSummary });
     } catch (err) {
       if (this.aborted) {
+        this.clearWarmHistory();
         const summary = `즉시 중단되었습니다 (${this.abortReason ?? "menu_stop"}).`;
         this.send({ type: "overlay_clear" });
         this.send({
@@ -1298,6 +1355,7 @@ export class TaskSession {
       }
 
       const message = err instanceof Error ? err.message : String(err);
+      this.clearWarmHistory();
       console.error(`[Softdive] ERROR task=${taskId}: ${message}`);
       this.send({ type: "overlay_clear" });
       this.emitStatus("error", this.router.getCurrentModel(), stepsDone, message);

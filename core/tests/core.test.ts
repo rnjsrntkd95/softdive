@@ -52,12 +52,17 @@ describe("budget", () => {
     expect(flashLiteCost).toBeCloseTo(0.665, 5);
   });
 
-  test("defaults to Flash-Lite -> Helium 2-tier routing while blocking Neon auto-escalation", () => {
+  test("defaults to Helium HIGH with cache-preserving window and warm session TTL", () => {
     const keys = [
       "SOFTDIVE_DEFAULT_MODEL",
       "SOFTDIVE_ESCALATION_MODEL",
+      "SOFTDIVE_MEDIA_RESOLUTION",
       "SOFTDIVE_ALLOW_ESCALATION",
+      "SOFTDIVE_VERIFY_ESCALATION",
       "SOFTDIVE_ESCALATION_THRESHOLD",
+      "SOFTDIVE_MAX_SCREENSHOTS",
+      "SOFTDIVE_PRUNE_KEEP_SCREENSHOTS",
+      "SOFTDIVE_WARM_SESSION_SEC",
     ] as const;
     const saved = new Map<string, string | undefined>();
     for (const k of keys) {
@@ -66,18 +71,23 @@ describe("budget", () => {
     }
     try {
       const def = loadConfig();
-      expect(def.defaultModel).toBe("gemini-3.5-flash-lite");
+      expect(def.defaultModel).toBe("gemini-helium");
       expect(def.escalationModel).toBe("gemini-helium");
-      expect(def.allowEscalation).toBe(true);
-      expect(def.verifyWithEscalationModel).toBe(true);
+      expect(def.mediaResolution).toBe("HIGH");
+      expect(def.maxScreenshotsInContext).toBe(20);
+      expect(def.pruneKeepScreenshots).toBe(4);
+      expect(def.warmSessionTtlMs).toBe(240_000);
+      expect(def.allowEscalation).toBe(false);
+      expect(def.verifyWithEscalationModel).toBe(false);
       expect(def.escalationThreshold).toBe(2);
       expect(shortModelName("gemini-3.5-flash-lite")).toBe("Flash-Lite");
 
-      const sameModel = loadConfig({
-        defaultModel: "gemini-helium",
+      const twoTier = loadConfig({
+        defaultModel: "gemini-3.5-flash-lite",
         escalationModel: "gemini-helium",
+        allowEscalation: true,
       });
-      expect(sameModel.verifyWithEscalationModel).toBe(false);
+      expect(twoTier.verifyWithEscalationModel).toBe(true);
 
       const neonCfg = loadConfig({ escalationModel: "gemini-4-neon" });
       expect(neonCfg.allowEscalation).toBe(false);
@@ -1080,6 +1090,75 @@ describe("mock websocket integration", () => {
       ]);
       expect(finishStatus).toBe("completed");
       expect(finishSteps).toBe(2);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("reuses warm history across consecutive same-app tasks and resets on app change or abort", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "softdive-warm-"));
+    try {
+      const historyLens: number[] = [];
+      let currentApp = "Google Chrome";
+
+      const provider: ComputerUseProvider = {
+        async nextStep(input) {
+          historyLens.push(input.history.length);
+          return {
+            actions: [],
+            finalText: "완료",
+            usage: { promptTokens: 5000, cachedTokens: 4200, outputTokens: 20, thinkingTokens: 0 },
+          };
+        },
+      };
+
+      const budget = new BudgetTracker({
+        filePath: join(dir, "usage.json"),
+        warnUsd: 30,
+        limitUsd: 35,
+      });
+      const config = loadConfig({
+        defaultModel: "gemini-helium",
+        escalationModel: "gemini-helium",
+        allowEscalation: false,
+        verifyWithEscalationModel: false,
+        warmSessionTtlMs: 60_000,
+        disableAX: true,
+        mockMode: true,
+        usageFilePath: join(dir, "usage.json"),
+      });
+
+      const session = new TaskSession({
+        config,
+        provider,
+        budget,
+        send: (msg) => {
+          if (msg.type === "capture_screenshot") {
+            session.handleShellMessage({
+              type: "screenshot_result",
+              requestId: msg.requestId,
+              base64Jpeg: "ZmFrZQ==",
+              frameHash: `h-${historyLens.length}`,
+              activeApp: currentApp,
+              windowId: "w1",
+              screenWidth: 1440,
+              screenHeight: 900,
+            });
+          }
+        },
+      });
+
+      await session.startTask("warm-1", "첫 작업");
+      await session.startTask("warm-2", "같은 앱 후속 작업");
+      currentApp = "Notes";
+      await session.startTask("warm-3", "다른 앱 작업");
+      session.abort("menu_stop");
+      await session.startTask("warm-4", "중단 이후 작업");
+
+      expect(historyLens[0]).toBe(1); // cold start
+      expect(historyLens[1]).toBe(3); // warm carry-over: [t1 user, t1 model, t2 user]
+      expect(historyLens[2]).toBe(1); // reset on app switch
+      expect(historyLens[3]).toBe(1); // reset on abort
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

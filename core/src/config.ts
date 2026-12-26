@@ -95,6 +95,7 @@ export interface SoftdiveConfig {
   limitUsd: number;
   maxScreenshotsInContext: number;
   pruneKeepScreenshots: number;
+  warmSessionTtlMs: number;
   maxStepsPerTask: number;
   usageFilePath: string;
   mockMode: boolean;
@@ -124,7 +125,7 @@ export function loadConfig(overrides?: Partial<SoftdiveConfig>): SoftdiveConfig 
   const defaultModel =
     overrides?.defaultModel ??
     process.env.SOFTDIVE_DEFAULT_MODEL ??
-    "gemini-3.5-flash-lite";
+    "gemini-helium";
   const escalationModel =
     overrides?.escalationModel ??
     process.env.SOFTDIVE_ESCALATION_MODEL ??
@@ -153,7 +154,7 @@ export function loadConfig(overrides?: Partial<SoftdiveConfig>): SoftdiveConfig 
   const rawMediaRes = (
     overrides?.mediaResolution ??
     process.env.SOFTDIVE_MEDIA_RESOLUTION ??
-    "MEDIUM"
+    "HIGH"
   ).toUpperCase();
   const mediaResolution: MediaResolutionSetting =
     rawMediaRes === "LOW" ||
@@ -161,7 +162,7 @@ export function loadConfig(overrides?: Partial<SoftdiveConfig>): SoftdiveConfig 
     rawMediaRes === "HIGH" ||
     rawMediaRes === "UNSPECIFIED"
       ? rawMediaRes
-      : "MEDIUM";
+      : "HIGH";
   const stepTimeoutMs =
     overrides?.stepTimeoutMs ?? parseNumber(process.env.SOFTDIVE_STEP_TIMEOUT_MS, 18_000);
   const rawMaxW = overrides?.imageMaxWidth ?? parseNumber(process.env.SOFTDIVE_IMAGE_MAX_WIDTH, 960);
@@ -170,9 +171,7 @@ export function loadConfig(overrides?: Partial<SoftdiveConfig>): SoftdiveConfig 
     escalationModel.includes("neon") || escalationModel.includes("carbon");
   const allowEscalation =
     overrides?.allowEscalation ??
-    (process.env.SOFTDIVE_ALLOW_ESCALATION !== undefined
-      ? process.env.SOFTDIVE_ALLOW_ESCALATION === "1"
-      : !isPaidHeavyEscalation);
+    process.env.SOFTDIVE_ALLOW_ESCALATION === "1";
   const escalationThreshold =
     overrides?.escalationThreshold ??
     Math.max(2, Math.round(parseNumber(process.env.SOFTDIVE_ESCALATION_THRESHOLD, 2)));
@@ -186,12 +185,12 @@ export function loadConfig(overrides?: Partial<SoftdiveConfig>): SoftdiveConfig 
   const warnUsd = overrides?.warnUsd ?? parseNumber(process.env.SOFTDIVE_WARN_USD, 30);
   const limitUsd = overrides?.limitUsd ?? parseNumber(process.env.SOFTDIVE_LIMIT_USD, 35);
   const maxScreenshotsInContext = Math.min(
-    16,
+    32,
     Math.max(
       2,
       Math.round(
         overrides?.maxScreenshotsInContext ??
-          parseNumber(process.env.SOFTDIVE_MAX_SCREENSHOTS, 8),
+          parseNumber(process.env.SOFTDIVE_MAX_SCREENSHOTS, 20),
       ),
     ),
   );
@@ -201,10 +200,20 @@ export function loadConfig(overrides?: Partial<SoftdiveConfig>): SoftdiveConfig 
       1,
       Math.round(
         overrides?.pruneKeepScreenshots ??
-          parseNumber(process.env.SOFTDIVE_PRUNE_KEEP_SCREENSHOTS, 2),
+          parseNumber(process.env.SOFTDIVE_PRUNE_KEEP_SCREENSHOTS, 4),
       ),
     ),
   );
+  const warmSessionTtlMs =
+    overrides?.warmSessionTtlMs !== undefined
+      ? Math.min(600_000, Math.max(0, Math.round(overrides.warmSessionTtlMs)))
+      : Math.min(
+          600_000,
+          Math.max(
+            0,
+            Math.round(parseNumber(process.env.SOFTDIVE_WARM_SESSION_SEC, 240) * 1000),
+          ),
+        );
   const maxStepsPerTask = overrides?.maxStepsPerTask ?? 20;
   const usageFilePath =
     overrides?.usageFilePath ??
@@ -235,6 +244,7 @@ export function loadConfig(overrides?: Partial<SoftdiveConfig>): SoftdiveConfig 
     limitUsd,
     maxScreenshotsInContext,
     pruneKeepScreenshots,
+    warmSessionTtlMs,
     maxStepsPerTask,
     usageFilePath,
     mockMode,

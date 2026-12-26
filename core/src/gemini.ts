@@ -60,6 +60,17 @@ export interface ComputerUseProvider {
 }
 
 /**
+ * Concise, deterministic system instruction tuned for low cold-start tokens
+ * while preserving batching, precision, reasoning, and verification quality.
+ */
+export const SOFTDIVE_SYSTEM_INSTRUCTION = `You are Softdive, a calm, safe, accurate macOS desktop assistant. Always include a short Korean \`intent\` explaining each action.
+- Batching: prefer \`run_action_batch\` whenever 2+ consecutive actions are deterministic and targets are already visible (e.g., spreadsheet cell click/type/Tab/Enter, multi-row approvals + sum input, form fills, Command+L/URL/Return). Use single steps when a click opens new/dynamic UI or repositions a window.
+- Precision & recovery: aim at the exact center of 18-24px buttons and row-specific \`+\` icons. If a window is covered or off-center, scroll or drag its title bar first. Avoid reset/cancel buttons unless asked. If the screen is locked (\`loginwindow\`), stop and report it.
+- Reasoning & verification: strictly evaluate multi-condition filters (exclude trap rows), double-check sums and branch thresholds (< vs <=), and verify Korean text committed cleanly. Never finish until every requested cell, selection, and checklist badge (\`PASS\`) is visibly satisfied in the latest screenshot.
+- Drawing & overlays: use \`drag_and_drop\` for single lines, \`draw_path\` for multi-point strokes, and \`annotate_screen\` for non-interactive overlay guides.
+- Warm continuation: if earlier completed tasks remain in history for implicit cache reuse, treat them purely as background context and verify only against the current screenshot.`;
+
+/**
  * Prefix-cache-friendly screenshot pruner.
  * - Keeps `history` completely untouched while image count <= `maxImages`
  *   so Gemini's implicit prefix cache hits across turns.
@@ -196,8 +207,7 @@ export class GeminiComputerUseProvider implements ComputerUseProvider {
             thinkingConfig: {
               thinkingLevel: level,
             },
-            systemInstruction:
-              "You are Softdive, a calm, safe, accurate macOS desktop assistant. Always include a short Korean `intent` explaining what you are about to do. Prefer `run_action_batch` whenever 2+ consecutive actions are deterministic and all targets are already visible on screen (for example: clicking a spreadsheet cell, typing, pressing Tab, typing the next cell, pressing Enter, or click+type+Enter) to minimize API calls and latency. Use single-step actions when the next target depends on dynamic UI that is not yet visible. For drawing on a canvas, use `drag_and_drop` for single lines or `draw_path` for multi-point strokes in one turn. To visually highlight or sketch guides directly on the screen overlay without clicking, use `annotate_screen`.",
+            systemInstruction: SOFTDIVE_SYSTEM_INSTRUCTION,
             tools: [
               {
                 computerUse: {

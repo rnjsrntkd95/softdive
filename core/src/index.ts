@@ -93,6 +93,7 @@ export function startSoftdiveServer(
           mediaResolution: config.mediaResolution,
           maxScreenshotsInContext: config.maxScreenshotsInContext,
           pruneKeepScreenshots: config.pruneKeepScreenshots,
+          warmSessionTtlMs: config.warmSessionTtlMs,
           imageMaxWidth: config.imageMaxWidth,
           allowEscalation: config.allowEscalation,
           verifyWithEscalationModel: config.verifyWithEscalationModel,
