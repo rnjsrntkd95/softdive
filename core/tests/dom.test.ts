@@ -618,4 +618,112 @@ describe("TaskSession Stage 3 DOM hybrid integration", () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  test("recaptures post-DOM screenshot, clears stale warmHistory, and passes executed handoff summary on fallback", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "softdive-dom-handoff-"));
+    try {
+      const cfg = loadConfig({
+        hybridDomEnabled: true,
+        warmSessionTtlMs: 240_000,
+        mockMode: true,
+        disableAX: true,
+        usageFilePath: join(dir, "usage.json"),
+      });
+      const budget = new BudgetTracker({ filePath: cfg.usageFilePath, warnUsd: 30, limitUsd: 35 });
+      const fake = createFakeBridge();
+      let enabled = false;
+      let shotsBeforeVisionStep1 = 0;
+      let screenshotCount = 0;
+      let visionHistoryLen = -1;
+      let visionPromptText = "";
+
+      const provider: ComputerUseProvider = {
+        async nextStep(input) {
+          if (input.taskId === "handoff-task-2" && input.step === 1) {
+            shotsBeforeVisionStep1 = screenshotCount;
+            visionHistoryLen = input.history.length;
+            const firstParts = input.history[0]?.parts ?? [];
+            visionPromptText = firstParts
+              .map((p) => (typeof p.text === "string" ? p.text : ""))
+              .join("\n");
+          }
+          return {
+            actions: [],
+            finalText: "완료",
+            usage: { promptTokens: 100, cachedTokens: 0, outputTokens: 10, thinkingTokens: 0 },
+          };
+        },
+        async nextDomStep(input) {
+          if (input.step === 1) {
+            return {
+              actions: [
+                {
+                  id: "d1",
+                  name: "dom_act_batch",
+                  args: {
+                    intent: "행 삽입",
+                    actions: [{ op: "click", ref: "@e1", intent: "3행 아래 행 삽입 클릭" }],
+                  },
+                },
+              ],
+              usage: { promptTokens: 200, cachedTokens: 0, outputTokens: 30, thinkingTokens: 10 },
+            };
+          }
+          return {
+            actions: [
+              {
+                id: "fb1",
+                name: "fallback_to_vision",
+                args: { reason: "셀이 DOM 목록에 없음" },
+              },
+            ],
+            usage: { promptTokens: 220, cachedTokens: 0, outputTokens: 20, thinkingTokens: 10 },
+          };
+        },
+      };
+
+      let session!: TaskSession;
+      session = new TaskSession({
+        config: cfg,
+        provider,
+        budget,
+        domBridge: fake.bridge,
+        isHybridDomEnabled: () => enabled,
+        send: (msg) => {
+          if (msg.type === "capture_screenshot") {
+            screenshotCount += 1;
+            queueMicrotask(() => {
+              session.handleShellMessage({
+                type: "screenshot_result",
+                requestId: msg.requestId,
+                base64Jpeg: "AAAA",
+                screenWidth: 1440,
+                screenHeight: 900,
+                activeApp: "ego lite",
+                windowId: "w1",
+                frameHash: `hf-${screenshotCount}`,
+              });
+            });
+          }
+        },
+      });
+
+      // Warm up unrelated Vision history first
+      await session.startTask("warm-task-1", "이전 캔버스 작업");
+      expect(screenshotCount).toBe(1);
+
+      // Now run DOM -> executes 1 action -> falls back to Vision
+      screenshotCount = 0;
+      enabled = true;
+      await session.startTask("handoff-task-2", "미니 엑셀 작업");
+
+      expect(shotsBeforeVisionStep1).toBe(2); // initial + fresh post-DOM recapture
+      expect(visionHistoryLen).toBe(1); // stale warmHistory cleared
+      expect(visionPromptText).toContain("[이전 DOM 단계에서 이미 실행된 작업 — 중복 실행 금지]");
+      expect(visionPromptText).toContain("3행 아래 행 삽입 클릭");
+      expect(visionPromptText).toContain("[Vision 전환 사유] 셀이 DOM 목록에 없음");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

@@ -713,6 +713,7 @@ export class TaskSession {
         );
       }
 
+      let domHandoffNote = "";
       if (
         this.isHybridDomEnabled() &&
         this.domBridge &&
@@ -725,10 +726,40 @@ export class TaskSession {
           prompt,
           currentShot.activeApp,
         );
-        if (domOutcome === "handled") {
+        if (domOutcome.status === "handled") {
           return;
         }
-        console.log("[Softdive] dom-fallback -> vision");
+        console.log(
+          `[Softdive] dom-fallback -> vision executed=${domOutcome.executedIntents.length}${domOutcome.reason ? ` reason=${JSON.stringify(domOutcome.reason)}` : ""}`,
+        );
+        // Never reuse warm history from an earlier unrelated task when falling back from DOM
+        this.clearWarmHistory();
+
+        if (domOutcome.executedIntents.length > 0) {
+          currentShot = await this.captureScreenshot();
+          if (this.aborted) {
+            return;
+          }
+          if (!currentShot.base64Jpeg) {
+            throw new Error(
+              "화면 캡처 실패(base64 비어 있음): DOM 폴백 이후 스크린샷을 가져오지 못했습니다.",
+            );
+          }
+          stepsDone += domOutcome.executedIntents.length;
+        }
+
+        const lines: string[] = [];
+        if (domOutcome.executedIntents.length > 0) {
+          lines.push("[이전 DOM 단계에서 이미 실행된 작업 — 중복 실행 금지]");
+          domOutcome.executedIntents.forEach((item, idx) => {
+            lines.push(`${idx + 1}. ${item}`);
+          });
+          lines.push("첨부된 최신 스크린샷은 위 작업 실행 이후 화면입니다. 위 작업을 반복하지 말고 남은 작업만 이어서 완료하세요.");
+        }
+        if (domOutcome.reason) {
+          lines.push(`[Vision 전환 사유] ${domOutcome.reason}`);
+        }
+        domHandoffNote = lines.length > 0 ? `\n\n${lines.join("\n")}` : "";
       }
 
       const warmImages = countImagesInHistory(this.warmHistory);
@@ -756,7 +787,7 @@ export class TaskSession {
         role: "user",
         parts: [
           {
-            text: `사용자 요청: ${prompt}\n현재 활성 앱: ${currentShot.activeApp} (windowId: ${currentShot.windowId})`,
+            text: `사용자 요청: ${prompt}\n현재 활성 앱: ${currentShot.activeApp} (windowId: ${currentShot.windowId})${domHandoffNote}`,
           },
           {
             inlineData: {
@@ -1516,10 +1547,16 @@ export class TaskSession {
     taskId: string,
     prompt: string,
     activeApp: string,
-  ): Promise<"handled" | "fallback"> {
-    if (!this.domBridge || !this.provider.nextDomStep) return "fallback";
+  ): Promise<
+    | { status: "handled" }
+    | { status: "fallback"; reason?: string; executedIntents: string[] }
+  > {
+    if (!this.domBridge || !this.provider.nextDomStep) {
+      return { status: "fallback", executedIntents: [] };
+    }
     const maxDomSteps = 8;
     const domHistory: Content[] = [];
+    const executedIntents: string[] = [];
     let stepsDone = 0;
 
     try {
@@ -1527,10 +1564,9 @@ export class TaskSession {
       try {
         snap = await this.domBridge.captureSnapshot();
       } catch (err) {
-        console.log(
-          `[Softdive] dom-capture failed, falling back to vision: ${err instanceof Error ? err.message : String(err)}`,
-        );
-        return "fallback";
+        const msg = err instanceof Error ? err.message : String(err);
+        console.log(`[Softdive] dom-capture failed, falling back to vision: ${msg}`);
+        return { status: "fallback", reason: `DOM 스냅샷 실패: ${msg}`, executedIntents };
       }
 
       if (
@@ -1540,7 +1576,13 @@ export class TaskSession {
         console.log(
           `[Softdive] dom-skip elements=${snap.elements.length} canvas=${snap.hasInteractiveCanvas}`,
         );
-        return "fallback";
+        return {
+          status: "fallback",
+          reason: snap.hasInteractiveCanvas
+            ? "캔버스 위주 화면"
+            : "조작 가능한 DOM 요소 없음",
+          executedIntents,
+        };
       }
 
       let prevDomFp = computeDomFingerprint(snap);
@@ -1566,7 +1608,7 @@ export class TaskSession {
             estimatedUsd: this.budget.getTaskUsd(taskId),
           });
           this.onTaskEvent?.({ type: "stopped", taskId, summary });
-          return "handled";
+          return { status: "handled" };
         }
 
         if (!this.budget.canSpend()) {
@@ -1587,7 +1629,7 @@ export class TaskSession {
             "예산 상한 도달로 중단",
           );
           this.onTaskEvent?.({ type: "stopped", taskId, summary });
-          return "handled";
+          return { status: "handled" };
         }
 
         if (this.pendingSteering.length > 0) {
@@ -1636,10 +1678,12 @@ export class TaskSession {
 
         if (stepOut.actions.some((a) => a.name === "fallback_to_vision")) {
           const fb = stepOut.actions.find((a) => a.name === "fallback_to_vision");
+          const fbReason =
+            typeof fb?.args?.reason === "string" ? fb.args.reason : "";
           console.log(
-            `[Softdive] dom-step=${step} model=${shortModelName(model)} action=fallback_to_vision reason=${JSON.stringify(fb?.args?.reason ?? "")} cost=$${usageRes.stepUsd.toFixed(4)}`,
+            `[Softdive] dom-step=${step} model=${shortModelName(model)} action=fallback_to_vision reason=${JSON.stringify(fbReason)} cost=$${usageRes.stepUsd.toFixed(4)}`,
           );
-          return "fallback";
+          return { status: "fallback", reason: fbReason || undefined, executedIntents };
         }
 
         if (stepOut.actions.length === 0) {
@@ -1658,7 +1702,7 @@ export class TaskSession {
           });
           this.emitStatus("idle", model, step, "작업 완료 (DOM)");
           this.onTaskEvent?.({ type: "finished", taskId, summary });
-          return "handled";
+          return { status: "handled" };
         }
 
         if (stepOut.modelContent) {
@@ -1712,6 +1756,9 @@ export class TaskSession {
             if (safety.requiresApproval) {
               if (actionsToRun.length > 0) {
                 const preRes = await this.domBridge.executeBatch(actionsToRun);
+                for (const a of actionsToRun.slice(0, preRes.executed)) {
+                  executedIntents.push(a.intent);
+                }
                 stepsDone += preRes.executed;
                 snap = preRes.snapshot;
                 actionsToRun.length = 0;
@@ -1745,7 +1792,7 @@ export class TaskSession {
                 `dom_${op}${targetEl?.text ? `: "${targetEl.text}"` : value ? `: "${value}"` : ""}`,
               );
               if (this.aborted) {
-                return "handled";
+                return { status: "handled" };
               }
               if (!approved) {
                 const summary = `사용자 거부로 '${intent}' 작업을 중단했습니다.`;
@@ -1760,7 +1807,7 @@ export class TaskSession {
                 });
                 this.emitStatus("stopped", model, step, "사용자 거부로 중단");
                 this.onTaskEvent?.({ type: "stopped", taskId, summary });
-                return "handled";
+                return { status: "handled" };
               }
               this.emitStatus("running", model, step, "승인됨 - DOM 작업 실행 중...");
             }
@@ -1775,10 +1822,12 @@ export class TaskSession {
           try {
             batchRes = await this.domBridge.executeBatch(actionsToRun);
           } catch (err) {
-            console.log(
-              `[Softdive] dom-exec failed, falling back to vision: ${err instanceof Error ? err.message : String(err)}`,
-            );
-            return "fallback";
+            const msg = err instanceof Error ? err.message : String(err);
+            console.log(`[Softdive] dom-exec failed, falling back to vision: ${msg}`);
+            return { status: "fallback", reason: `DOM 실행 실패: ${msg}`, executedIntents };
+          }
+          for (const a of actionsToRun.slice(0, batchRes.executed)) {
+            executedIntents.push(a.intent);
           }
           const actMs = Math.round(performance.now() - actStart);
           stepsDone += batchRes.executed;
@@ -1835,7 +1884,7 @@ export class TaskSession {
       });
       this.emitStatus("idle", this.router.getCurrentModel(), stepsDone, "준비 완료");
       this.onTaskEvent?.({ type: "finished", taskId, summary: maxSummary });
-      return "handled";
+      return { status: "handled" };
     } finally {
       await this.domBridge.releaseControl?.();
     }
