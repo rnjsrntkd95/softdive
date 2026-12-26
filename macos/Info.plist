@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleDevelopmentRegion</key>
+  <string>ko</string>
+  <key>CFBundleExecutable</key>
+  <string>Softdive</string>
+  <key>CFBundleIdentifier</key>
+  <string>com.smallstudio.softdive</string>
+  <key>CFBundleInfoDictionaryVersion</key>
+  <string>6.0</string>
+  <key>CFBundleName</key>
+  <string>Softdive</string>
+  <key>CFBundleDisplayName</key>
+  <string>Softdive</string>
+  <key>CFBundlePackageType</key>
+  <string>APPL</string>
+  <key>CFBundleShortVersionString</key>
+  <string>0.1.0</string>
+  <key>CFBundleVersion</key>
+  <string>1</string>
+  <key>LSMinimumSystemVersion</key>
+  <string>11.0</string>
+  <key>LSUIElement</key>
+  <true/>
+  <key>NSHighResolutionCapable</key>
+  <true/>
+  <key>NSScreenCaptureUsageDescription</key>
+  <string>Softdive가 현재 화면을 확인하고 요청하신 작업을 정확하게 실행하기 위해 화면 기록 권한이 필요합니다.</string>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>Softdive에서 향후 실시간 한국어 음성 명령을 지원하기 위해 마이크 권한이 필요합니다.</string>
+</dict>
+</plist>

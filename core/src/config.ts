@@ -1,0 +1,131 @@
+import { resolve } from "node:path";
+
+export interface ModelPricing {
+  inputPer1M: number;
+  cachedInputPer1M: number;
+  outputPer1M: number;
+}
+
+export const MODEL_PRICING: Record<string, ModelPricing> = {
+  "gemini-helium": {
+    inputPer1M: 1.5,
+    cachedInputPer1M: 0.075,
+    outputPer1M: 7.5,
+  },
+  "gemini-4-hydrogen": {
+    inputPer1M: 1.5,
+    cachedInputPer1M: 0.075,
+    outputPer1M: 7.5,
+  },
+  "gemini-4-neon": {
+    inputPer1M: 3.0,
+    cachedInputPer1M: 0.15,
+    outputPer1M: 15.0,
+  },
+  "gemini-4-carbon": {
+    inputPer1M: 4.0,
+    cachedInputPer1M: 0.2,
+    outputPer1M: 20.0,
+  },
+  "gemini-3.8-flash": {
+    inputPer1M: 1.5,
+    cachedInputPer1M: 0.15,
+    outputPer1M: 7.5,
+  },
+};
+
+export type ThinkingLevelSetting = "MINIMAL" | "LOW" | "MEDIUM";
+
+export interface SoftdiveConfig {
+  port: number;
+  host: string;
+  apiKey: string;
+  defaultModel: string;
+  escalationModel: string;
+  thinkingLevel: ThinkingLevelSetting;
+  stepTimeoutMs: number;
+  imageMaxWidth: number;
+  allowEscalation: boolean;
+  escalationThreshold: number;
+  warnUsd: number;
+  limitUsd: number;
+  maxScreenshotsInContext: number;
+  maxStepsPerTask: number;
+  usageFilePath: string;
+  mockMode: boolean;
+  disableAX: boolean;
+}
+
+function parseNumber(value: string | undefined, fallback: number): number {
+  if (!value) return fallback;
+  const parsed = Number(value);
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : fallback;
+}
+
+export function loadConfig(overrides?: Partial<SoftdiveConfig>): SoftdiveConfig {
+  const port = overrides?.port ?? parseNumber(process.env.SOFTDIVE_PORT, 4789);
+  const host = overrides?.host ?? "127.0.0.1";
+  const apiKey = overrides?.apiKey ?? process.env.GEMINI_API_KEY ?? "";
+  const defaultModel =
+    overrides?.defaultModel ?? process.env.SOFTDIVE_DEFAULT_MODEL ?? "gemini-helium";
+  const escalationModel =
+    overrides?.escalationModel ?? process.env.SOFTDIVE_ESCALATION_MODEL ?? "gemini-4-neon";
+  const rawThinking = (
+    overrides?.thinkingLevel ??
+    process.env.SOFTDIVE_THINKING_LEVEL ??
+    "LOW"
+  ).toUpperCase();
+  const thinkingLevel: ThinkingLevelSetting =
+    rawThinking === "MINIMAL" || rawThinking === "MEDIUM" ? rawThinking : "LOW";
+  const stepTimeoutMs =
+    overrides?.stepTimeoutMs ?? parseNumber(process.env.SOFTDIVE_STEP_TIMEOUT_MS, 18_000);
+  const rawMaxW = overrides?.imageMaxWidth ?? parseNumber(process.env.SOFTDIVE_IMAGE_MAX_WIDTH, 960);
+  const imageMaxWidth = Math.min(1920, Math.max(480, Math.round(rawMaxW)));
+  const allowEscalation =
+    overrides?.allowEscalation ?? process.env.SOFTDIVE_ALLOW_ESCALATION === "1";
+  const escalationThreshold =
+    overrides?.escalationThreshold ??
+    Math.max(2, Math.round(parseNumber(process.env.SOFTDIVE_ESCALATION_THRESHOLD, 4)));
+  const warnUsd = overrides?.warnUsd ?? parseNumber(process.env.SOFTDIVE_WARN_USD, 30);
+  const limitUsd = overrides?.limitUsd ?? parseNumber(process.env.SOFTDIVE_LIMIT_USD, 35);
+  const maxScreenshotsInContext = overrides?.maxScreenshotsInContext ?? 4;
+  const maxStepsPerTask = overrides?.maxStepsPerTask ?? 20;
+  const usageFilePath =
+    overrides?.usageFilePath ??
+    resolve(process.cwd(), ".softdive-usage.json");
+  const mockMode = overrides?.mockMode ?? false;
+  const disableAX = overrides?.disableAX ?? process.env.SOFTDIVE_DISABLE_AX === "1";
+
+  return {
+    port,
+    host,
+    apiKey,
+    defaultModel,
+    escalationModel,
+    thinkingLevel,
+    stepTimeoutMs,
+    imageMaxWidth,
+    allowEscalation,
+    escalationThreshold,
+    warnUsd,
+    limitUsd,
+    maxScreenshotsInContext,
+    maxStepsPerTask,
+    usageFilePath,
+    mockMode,
+    disableAX,
+  };
+}
+
+export function getModelPricing(model: string): ModelPricing {
+  return MODEL_PRICING[model] ?? MODEL_PRICING["gemini-helium"];
+}
+
+export function shortModelName(model: string): string {
+  if (model.includes("helium")) return "Helium";
+  if (model.includes("hydrogen")) return "Hydrogen";
+  if (model.includes("neon")) return "Neon";
+  if (model.includes("carbon")) return "Carbon";
+  if (model.includes("flash")) return "Flash";
+  return model;
+}

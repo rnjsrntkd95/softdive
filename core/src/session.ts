@@ -1,0 +1,906 @@
+import type { Content, Part } from "@google/genai";
+import { BudgetTracker } from "./budget.ts";
+import { shortModelName, type SoftdiveConfig } from "./config.ts";
+import { normalizedToScreen } from "./coordinates.ts";
+import type { ComputerUseProvider, PlannedAction } from "./gemini.ts";
+import { ensurePngBase64 } from "./image.ts";
+import type {
+  AXElementInfo,
+  ActionParams,
+  ActionType,
+  CoreToShellMessage,
+  KillReason,
+  OverlayShape,
+  Point2D,
+  ShellToCoreMessage,
+} from "./protocol.ts";
+import { ModelRouter } from "./router.ts";
+import { evaluateActionSafety } from "./safety.ts";
+
+interface PendingRequest<T> {
+  resolve: (value: T) => void;
+  reject: (err: Error) => void;
+  timer: ReturnType<typeof setTimeout>;
+}
+
+export class TaskSession {
+  private readonly config: SoftdiveConfig;
+  private readonly provider: ComputerUseProvider;
+  private readonly budget: BudgetTracker;
+  private readonly send: (msg: CoreToShellMessage) => void;
+
+  private router: ModelRouter;
+  private activeTaskId: string | null = null;
+  private aborted = false;
+  private abortReason: KillReason | null = null;
+  private requestCounter = 0;
+
+  private screenWidth = 1440;
+  private screenHeight = 900;
+
+  private pendingScreenshots = new Map<
+    string,
+    PendingRequest<Extract<ShellToCoreMessage, { type: "screenshot_result" }>>
+  >();
+  private pendingAX = new Map<
+    string,
+    PendingRequest<Extract<ShellToCoreMessage, { type: "ax_inspect_result" }>>
+  >();
+  private pendingActions = new Map<
+    string,
+    PendingRequest<Extract<ShellToCoreMessage, { type: "action_result" }>>
+  >();
+  private pendingApprovals = new Map<
+    string,
+    PendingRequest<Extract<ShellToCoreMessage, { type: "approval_response" }>>
+  >();
+
+  constructor(options: {
+    config: SoftdiveConfig;
+    provider: ComputerUseProvider;
+    budget: BudgetTracker;
+    send: (msg: CoreToShellMessage) => void;
+  }) {
+    this.config = options.config;
+    this.provider = options.provider;
+    this.budget = options.budget;
+    this.send = options.send;
+    this.router = new ModelRouter(
+      this.config.defaultModel,
+      this.config.escalationModel,
+      {
+        allowEscalation: this.config.allowEscalation,
+        unchangedThreshold: this.config.escalationThreshold,
+      },
+    );
+  }
+
+  public isRunning(): boolean {
+    return this.activeTaskId !== null;
+  }
+
+  public updateScreenInfo(width: number, height: number): void {
+    if (width > 0 && height > 0) {
+      this.screenWidth = width;
+      this.screenHeight = height;
+    }
+  }
+
+  public emitStatus(
+    state: "idle" | "running" | "waiting_approval" | "stopped" | "error",
+    model: string,
+    step: number,
+    message: string,
+  ): void {
+    this.send({
+      type: "status",
+      state,
+      model,
+      step,
+      monthlyUsd: this.budget.getMonthlyUsd(),
+      warnUsd: this.config.warnUsd,
+      limitUsd: this.config.limitUsd,
+      message,
+    });
+  }
+
+  public handleShellMessage(msg: ShellToCoreMessage): void {
+    switch (msg.type) {
+      case "hello":
+        this.updateScreenInfo(msg.screenWidth, msg.screenHeight);
+        this.emitStatus(
+          this.isRunning() ? "running" : "idle",
+          this.router.getCurrentModel(),
+          0,
+          this.config.mockMode ? "Mock 모드로 연결됨" : "준비 완료",
+        );
+        break;
+      case "start_task":
+        void this.startTask(msg.taskId, msg.prompt);
+        break;
+      case "screenshot_result":
+        this.resolvePending(this.pendingScreenshots, msg.requestId, msg);
+        break;
+      case "ax_inspect_result":
+        this.resolvePending(this.pendingAX, msg.requestId, msg);
+        break;
+      case "action_result":
+        this.resolvePending(this.pendingActions, msg.requestId, msg);
+        break;
+      case "approval_response":
+        this.resolvePending(this.pendingApprovals, msg.requestId, msg);
+        break;
+      case "kill_switch":
+        this.abort(msg.reason);
+        break;
+    }
+  }
+
+  public abort(reason: KillReason): void {
+    this.aborted = true;
+    this.abortReason = reason;
+
+    const err = new Error(`Aborted by kill switch: ${reason}`);
+    this.rejectAll(this.pendingScreenshots, err);
+    this.rejectAll(this.pendingAX, err);
+    this.rejectAll(this.pendingActions, err);
+    this.rejectAll(this.pendingApprovals, err);
+
+    this.send({ type: "overlay_clear" });
+    this.emitStatus(
+      "stopped",
+      this.router.getCurrentModel(),
+      0,
+      `즉시 중단됨 (${reason})`,
+    );
+  }
+
+  private nextRequestId(prefix: string): string {
+    this.requestCounter += 1;
+    return `${prefix}-${Date.now()}-${this.requestCounter}`;
+  }
+
+  private resolvePending<T>(
+    map: Map<string, PendingRequest<T>>,
+    requestId: string,
+    value: T,
+  ): void {
+    const entry = map.get(requestId);
+    if (!entry) return;
+    clearTimeout(entry.timer);
+    map.delete(requestId);
+    entry.resolve(value);
+  }
+
+  private rejectAll<T>(map: Map<string, PendingRequest<T>>, err: Error): void {
+    for (const [id, entry] of map.entries()) {
+      clearTimeout(entry.timer);
+      entry.reject(err);
+      map.delete(id);
+    }
+  }
+
+  private waitForResponse<T>(
+    map: Map<string, PendingRequest<T>>,
+    requestId: string,
+    timeoutMs: number,
+    timeoutLabel: string,
+  ): Promise<T> {
+    if (this.aborted) {
+      return Promise.reject(
+        new Error(`Aborted by kill switch: ${this.abortReason ?? "menu_stop"}`),
+      );
+    }
+    return new Promise<T>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        map.delete(requestId);
+        reject(new Error(`Timeout waiting for ${timeoutLabel}`));
+      }, timeoutMs);
+      map.set(requestId, { resolve, reject, timer });
+    });
+  }
+
+  private async captureScreenshot() {
+    const requestId = this.nextRequestId("shot");
+    const promise = this.waitForResponse(
+      this.pendingScreenshots,
+      requestId,
+      15_000,
+      "screenshot_result",
+    );
+    this.send({ type: "capture_screenshot", requestId });
+    const res = await promise;
+    this.updateScreenInfo(res.screenWidth, res.screenHeight);
+    return res;
+  }
+
+  private async inspectAX(x: number, y: number): Promise<AXElementInfo> {
+    const requestId = this.nextRequestId("ax");
+    const promise = this.waitForResponse(
+      this.pendingAX,
+      requestId,
+      5_000,
+      "ax_inspect_result",
+    );
+    this.send({ type: "ax_inspect", requestId, x, y });
+    const res = await promise;
+    return {
+      role: res.role,
+      title: res.title,
+      label: res.label,
+      windowId: res.windowId,
+      available: res.available,
+    };
+  }
+
+  private async requestApproval(
+    intent: string,
+    reason: string,
+    actionSummary: string,
+  ): Promise<boolean> {
+    const requestId = this.nextRequestId("approve");
+    const promise = this.waitForResponse(
+      this.pendingApprovals,
+      requestId,
+      120_000,
+      "approval_response",
+    );
+    this.send({
+      type: "request_approval",
+      requestId,
+      intent,
+      reason,
+      actionSummary,
+    });
+    const res = await promise;
+    return res.approved;
+  }
+
+  private async executeAction(action: ActionType, params: ActionParams) {
+    const requestId = this.nextRequestId("act");
+    const promise = this.waitForResponse(
+      this.pendingActions,
+      requestId,
+      15_000,
+      "action_result",
+    );
+    this.send({ type: "execute_action", requestId, action, params });
+    return await promise;
+  }
+
+  private mapPlannedAction(
+    planned: PlannedAction,
+    width: number,
+    height: number,
+  ): { action: ActionType; params: ActionParams; hasCoords: boolean } {
+    const args = planned.args ?? {};
+    const intent =
+      typeof args.intent === "string" && args.intent.trim().length > 0
+        ? args.intent.trim()
+        : planned.name;
+
+    const rawX =
+      typeof args.x === "number"
+        ? args.x
+        : typeof args.start_x === "number"
+          ? args.start_x
+          : undefined;
+    const rawY =
+      typeof args.y === "number"
+        ? args.y
+        : typeof args.start_y === "number"
+          ? args.start_y
+          : undefined;
+    const hasCoords = rawX !== undefined && rawY !== undefined;
+    const point = hasCoords
+      ? normalizedToScreen(rawX, rawY, width, height)
+      : undefined;
+
+    switch (planned.name) {
+      case "click":
+      case "click_at":
+      case "left_click":
+        return {
+          action:
+            args.button === "right"
+              ? "right_click"
+              : args.clicks === 2
+                ? "double_click"
+                : "click",
+          params: { x: point?.x, y: point?.y, intent },
+          hasCoords,
+        };
+      case "double_click":
+      case "double_click_at":
+        return {
+          action: "double_click",
+          params: { x: point?.x, y: point?.y, intent },
+          hasCoords,
+        };
+      case "right_click":
+      case "right_click_at":
+        return {
+          action: "right_click",
+          params: { x: point?.x, y: point?.y, intent },
+          hasCoords,
+        };
+      case "move":
+      case "hover_at":
+      case "move_cursor":
+        return {
+          action: "move",
+          params: { x: point?.x, y: point?.y, intent },
+          hasCoords,
+        };
+      case "drag":
+      case "drag_and_drop": {
+        const rawEndX =
+          typeof args.end_x === "number"
+            ? args.end_x
+            : typeof args.destination_x === "number"
+              ? args.destination_x
+              : undefined;
+        const rawEndY =
+          typeof args.end_y === "number"
+            ? args.end_y
+            : typeof args.destination_y === "number"
+              ? args.destination_y
+              : undefined;
+        const endPoint =
+          rawEndX !== undefined && rawEndY !== undefined
+            ? normalizedToScreen(rawEndX, rawEndY, width, height)
+            : undefined;
+        return {
+          action: "drag",
+          params: {
+            x: point?.x,
+            y: point?.y,
+            endX: endPoint?.x,
+            endY: endPoint?.y,
+            intent,
+          },
+          hasCoords,
+        };
+      }
+      case "draw_path": {
+        const rawPoints = Array.isArray(args.points) ? args.points : [];
+        const path: Point2D[] = [];
+        for (const item of rawPoints) {
+          if (
+            item &&
+            typeof item === "object" &&
+            typeof (item as Record<string, unknown>).x === "number" &&
+            typeof (item as Record<string, unknown>).y === "number"
+          ) {
+            path.push(
+              normalizedToScreen(
+                (item as { x: number }).x,
+                (item as { y: number }).y,
+                width,
+                height,
+              ),
+            );
+          }
+        }
+        const first = path[0];
+        return {
+          action: "draw_path",
+          params: {
+            x: first?.x,
+            y: first?.y,
+            path,
+            intent,
+          },
+          hasCoords: Boolean(first),
+        };
+      }
+      case "type":
+      case "type_text_at":
+        return {
+          action: "type",
+          params: {
+            x: point?.x,
+            y: point?.y,
+            text: typeof args.text === "string" ? args.text : "",
+            clearBeforeTyping: Boolean(args.clear_before_typing),
+            pressEnter: Boolean(args.press_enter),
+            intent,
+          },
+          hasCoords,
+        };
+      case "key_combination":
+      case "press_key":
+      case "key": {
+        const keysStr = Array.isArray(args.keys)
+          ? args.keys.filter((k): k is string => typeof k === "string").join("+")
+          : typeof args.keys === "string"
+            ? args.keys
+            : typeof args.key === "string"
+              ? args.key
+              : "";
+        return {
+          action: "key_combo",
+          params: {
+            keys: keysStr,
+            intent,
+          },
+          hasCoords: false,
+        };
+      }
+      case "scroll":
+      case "scroll_at":
+      case "scroll_document":
+        return {
+          action: "scroll",
+          params: {
+            x: point?.x,
+            y: point?.y,
+            direction:
+              args.direction === "up" ||
+              args.direction === "down" ||
+              args.direction === "left" ||
+              args.direction === "right"
+                ? args.direction
+                : "down",
+            magnitude:
+              typeof args.magnitude_in_pixels === "number"
+                ? args.magnitude_in_pixels
+                : typeof args.magnitude === "number"
+                  ? args.magnitude
+                  : 300,
+            intent,
+          },
+          hasCoords,
+        };
+      case "wait":
+      case "wait_5_seconds":
+      default:
+        return {
+          action: "wait",
+          params: { durationMs: planned.name === "wait_5_seconds" ? 5000 : 500, intent },
+          hasCoords: false,
+        };
+    }
+  }
+
+  public async startTask(taskId: string, prompt: string): Promise<void> {
+    if (this.isRunning()) {
+      this.abort("menu_stop");
+    }
+
+    if (!this.budget.canSpend()) {
+      this.emitStatus(
+        "error",
+        this.config.defaultModel,
+        0,
+        `월 예산 상한($${this.config.limitUsd.toFixed(2)}) 도달로 실행 차단됨`,
+      );
+      this.send({
+        type: "task_finished",
+        taskId,
+        status: "blocked_budget",
+        summary: `월 누적 비용($${this.budget.getMonthlyUsd().toFixed(2)})이 상한($${this.config.limitUsd.toFixed(2)})에 도달했습니다.`,
+        steps: 0,
+        estimatedUsd: 0,
+      });
+      return;
+    }
+
+    this.activeTaskId = taskId;
+    this.aborted = false;
+    this.abortReason = null;
+    this.router.reset();
+
+    const history: Content[] = [];
+    let stepsDone = 0;
+
+    try {
+      console.log(`[Softdive] start task=${taskId} prompt="${prompt}"`);
+      let currentShot = await this.captureScreenshot();
+      console.log(
+        `[Softdive] shot app="${currentShot.activeApp}" size=${currentShot.screenWidth}x${currentShot.screenHeight} b64len=${currentShot.base64Jpeg.length} hash=${currentShot.frameHash}`,
+      );
+      if (!currentShot.base64Jpeg) {
+        throw new Error(
+          "화면 캡처 실패(base64 비어 있음): 시스템 설정 → 개인정보 보호 및 보안 → 화면 및 시스템 오디오 녹음에서 Softdive 권한을 허용해 주세요.",
+        );
+      }
+
+      const initialPngB64 = await ensurePngBase64(
+        currentShot.base64Jpeg,
+        this.config.imageMaxWidth,
+      );
+      history.push({
+        role: "user",
+        parts: [
+          {
+            text: `사용자 요청: ${prompt}\n현재 활성 앱: ${currentShot.activeApp} (windowId: ${currentShot.windowId})`,
+          },
+          {
+            inlineData: {
+              mimeType: "image/png",
+              data: initialPngB64,
+            },
+          },
+        ],
+      });
+
+      for (let step = 1; step <= this.config.maxStepsPerTask; step++) {
+        if (this.aborted) break;
+
+        if (!this.budget.canSpend()) {
+          this.send({ type: "overlay_clear" });
+          this.send({
+            type: "task_finished",
+            taskId,
+            status: "blocked_budget",
+            summary: `작업 중 월 예산 상한($${this.config.limitUsd.toFixed(2)})에 도달해 중단했습니다.`,
+            steps: stepsDone,
+            estimatedUsd: this.budget.getTaskUsd(taskId),
+          });
+          this.emitStatus(
+            "stopped",
+            this.router.getCurrentModel(),
+            step,
+            "예산 상한 도달로 중단",
+          );
+          return;
+        }
+
+        const model = this.router.getCurrentModel();
+        const stepStart = performance.now();
+        this.emitStatus(
+          "running",
+          model,
+          step,
+          `${shortModelName(model)} 분석 중... (step ${step})`,
+        );
+
+        const apiStart = performance.now();
+        const stepOut = await this.provider.nextStep({
+          taskId,
+          model,
+          prompt,
+          step,
+          screenshotBase64: currentShot.base64Jpeg,
+          activeApp: currentShot.activeApp,
+          windowId: currentShot.windowId,
+          history,
+          maxScreenshotsInContext: this.config.maxScreenshotsInContext,
+          thinkingLevel: this.config.thinkingLevel,
+          timeoutMs: this.config.stepTimeoutMs,
+        });
+        const apiMs = Math.round(performance.now() - apiStart);
+
+        const usageRes = this.budget.recordUsage(taskId, model, stepOut.usage);
+        if (usageRes.warning) {
+          this.emitStatus(
+            "running",
+            model,
+            step,
+            `예산 경고: $${usageRes.monthlyUsd.toFixed(2)} / $${this.config.limitUsd.toFixed(2)}`,
+          );
+        }
+
+        if (this.aborted) break;
+
+        if (stepOut.actions.length === 0) {
+          this.send({ type: "overlay_clear" });
+          const summary = stepOut.finalText ?? "작업을 완료했습니다.";
+          this.send({
+            type: "task_finished",
+            taskId,
+            status: "completed",
+            summary,
+            steps: stepsDone,
+            estimatedUsd: this.budget.getTaskUsd(taskId),
+          });
+          this.emitStatus("idle", model, step, "작업 완료");
+          return;
+        }
+
+        if (stepOut.modelContent) {
+          history.push(stepOut.modelContent);
+        } else {
+          history.push({
+            role: "model",
+            parts: stepOut.actions.map((a) => ({
+              functionCall: { id: a.id, name: a.name, args: a.args },
+            })),
+          });
+        }
+
+        const responseParts: Part[] = [];
+        let axMismatchThisStep = false;
+        const prevFrameHash = currentShot.frameHash;
+        const prevWindowId = currentShot.windowId;
+
+        for (const planned of stepOut.actions) {
+          if (this.aborted) break;
+
+          if (planned.name === "annotate_screen") {
+            const rawShapes = Array.isArray(planned.args?.shapes)
+              ? planned.args.shapes
+              : [];
+            const shapes: OverlayShape[] = [];
+            const sw = currentShot.screenWidth;
+            const sh = currentShot.screenHeight;
+            for (const raw of rawShapes) {
+              if (!raw || typeof raw !== "object") continue;
+              const s = raw as Record<string, unknown>;
+              const kind = s.kind;
+              if (
+                kind !== "rect" &&
+                kind !== "circle" &&
+                kind !== "arrow" &&
+                kind !== "polyline"
+              ) {
+                continue;
+              }
+              const shape: OverlayShape = {
+                kind,
+                label: typeof s.label === "string" ? s.label : undefined,
+                color: typeof s.color === "string" ? s.color : undefined,
+              };
+              if (typeof s.x === "number" && typeof s.y === "number") {
+                const pt = normalizedToScreen(s.x, s.y, sw, sh);
+                shape.x = pt.x;
+                shape.y = pt.y;
+              }
+              if (typeof s.width === "number") {
+                shape.width = Math.max(12, Math.round((s.width / 1000) * sw));
+              }
+              if (typeof s.height === "number") {
+                shape.height = Math.max(12, Math.round((s.height / 1000) * sh));
+              }
+              if (typeof s.radius === "number") {
+                shape.radius = Math.max(8, Math.round((s.radius / 1000) * Math.min(sw, sh)));
+              }
+              if (typeof s.x1 === "number" && typeof s.y1 === "number") {
+                const p1 = normalizedToScreen(s.x1, s.y1, sw, sh);
+                shape.x1 = p1.x;
+                shape.y1 = p1.y;
+              }
+              if (typeof s.x2 === "number" && typeof s.y2 === "number") {
+                const p2 = normalizedToScreen(s.x2, s.y2, sw, sh);
+                shape.x2 = p2.x;
+                shape.y2 = p2.y;
+              }
+              if (Array.isArray(s.points)) {
+                shape.points = s.points
+                  .filter(
+                    (p): p is { x: number; y: number } =>
+                      Boolean(p) &&
+                      typeof p === "object" &&
+                      typeof (p as Record<string, unknown>).x === "number" &&
+                      typeof (p as Record<string, unknown>).y === "number",
+                  )
+                  .map((p) => normalizedToScreen(p.x, p.y, sw, sh));
+              }
+              shapes.push(shape);
+            }
+
+            this.send({ type: "overlay_draw", shapes });
+            stepsDone += 1;
+            const stepMs = Math.round(performance.now() - stepStart);
+            console.log(
+              `[Softdive] step=${step} model=${shortModelName(model)} action=annotate_screen shapes=${shapes.length} ms=${stepMs} cost=$${usageRes.stepUsd.toFixed(4)} ax=${this.config.disableAX ? "off" : "on"}`,
+            );
+            responseParts.push({
+              functionResponse: {
+                id: planned.id,
+                name: planned.name,
+                response: { output: "ok", shapesDrawn: shapes.length },
+              },
+            });
+            continue;
+          }
+
+          const mapped = this.mapPlannedAction(
+            planned,
+            currentShot.screenWidth,
+            currentShot.screenHeight,
+          );
+          const intent = mapped.params.intent ?? planned.name;
+
+          let axInfo: AXElementInfo | undefined;
+          if (
+            !this.config.disableAX &&
+            mapped.hasCoords &&
+            mapped.params.x !== undefined &&
+            mapped.params.y !== undefined
+          ) {
+            axInfo = await this.inspectAX(mapped.params.x, mapped.params.y);
+            if (
+              axInfo.available &&
+              prevWindowId &&
+              axInfo.windowId &&
+              axInfo.windowId !== prevWindowId
+            ) {
+              // Stale click guard: window changed since screenshot was captured
+              axMismatchThisStep = true;
+              responseParts.push({
+                functionResponse: {
+                  id: planned.id,
+                  name: planned.name,
+                  response: {
+                    error: "stale_window_mismatch",
+                    message: "활성 창이 변경되어 클릭을 취소하고 화면을 다시 확인합니다.",
+                  },
+                },
+              });
+              continue;
+            }
+          }
+
+          const safety = evaluateActionSafety(planned.name, planned.args, axInfo);
+          if (safety.requiresApproval) {
+            this.emitStatus(
+              "waiting_approval",
+              model,
+              step,
+              `사용자 승인 대기: ${safety.reason}`,
+            );
+            const approved = await this.requestApproval(
+              intent,
+              safety.reason ?? "민감 작업 확인",
+              `${mapped.action}${mapped.params.text ? `: "${mapped.params.text}"` : ""}`,
+            );
+            if (this.aborted) break;
+            if (!approved) {
+              this.send({ type: "overlay_clear" });
+              this.send({
+                type: "task_finished",
+                taskId,
+                status: "stopped",
+                summary: `사용자 거부로 '${intent}' 작업을 중단했습니다.`,
+                steps: stepsDone,
+                estimatedUsd: this.budget.getTaskUsd(taskId),
+              });
+              this.emitStatus("stopped", model, step, "사용자 거부로 중단");
+              return;
+            }
+            this.emitStatus("running", model, step, "승인됨 - 작업 실행 중...");
+          }
+
+          if (mapped.hasCoords && mapped.params.x !== undefined && mapped.params.y !== undefined) {
+            this.send({
+              type: "overlay_show",
+              x: mapped.params.x,
+              y: mapped.params.y,
+              width: 52,
+              height: 52,
+              intent,
+              model: shortModelName(model),
+              step,
+            });
+          }
+
+          const actStart = performance.now();
+          const actionRes = await this.executeAction(mapped.action, mapped.params);
+          const actMs = Math.round(performance.now() - actStart);
+          stepsDone += 1;
+
+          if (this.aborted) break;
+
+          const shotStart = performance.now();
+          currentShot = await this.captureScreenshot();
+          const shotMs = Math.round(performance.now() - shotStart);
+
+          const pngStart = performance.now();
+          const nextPngB64 = await ensurePngBase64(
+            currentShot.base64Jpeg,
+            this.config.imageMaxWidth,
+          );
+          const pngMs = Math.round(performance.now() - pngStart);
+          const pngKB = Math.round((nextPngB64.length * 0.75) / 1024);
+
+          const stepMs = Math.round(performance.now() - stepStart);
+          const coordText =
+            mapped.params.x !== undefined && mapped.params.y !== undefined
+              ? `(${mapped.params.x},${mapped.params.y})`
+              : "-";
+          console.log(
+            `[Softdive] step=${step} model=${shortModelName(model)} thinking=${this.config.thinkingLevel} imgW=${this.config.imageMaxWidth} pngKB=${pngKB} raw=${planned.name} action=${mapped.action} ${coordText} api=${apiMs}ms act=${actMs}ms shot=${shotMs}ms png=${pngMs}ms total=${stepMs}ms cost=$${usageRes.stepUsd.toFixed(4)} ax=${this.config.disableAX ? "off" : "on"}`,
+          );
+
+          responseParts.push({
+            functionResponse: {
+              id: planned.id,
+              name: planned.name,
+              response: actionRes.ok
+                ? {
+                    output: "ok",
+                    activeApp: currentShot.activeApp,
+                    windowId: currentShot.windowId,
+                  }
+                : { error: actionRes.error ?? "action_failed" },
+              parts: [
+                {
+                  inlineData: {
+                    mimeType: "image/png",
+                    data: nextPngB64,
+                  },
+                },
+              ],
+            },
+          });
+        }
+
+        if (this.aborted) break;
+
+        if (responseParts.length > 0) {
+          history.push({ role: "user", parts: responseParts });
+        }
+
+        const frameChanged = currentShot.frameHash !== prevFrameHash;
+        const nextModel = this.router.update({
+          frameChanged,
+          axMismatch: axMismatchThisStep,
+        });
+        if (nextModel !== model) {
+          this.emitStatus(
+            "running",
+            nextModel,
+            step,
+            `모델 자동 전환: ${shortModelName(model)} → ${shortModelName(nextModel)}`,
+          );
+        }
+      }
+
+      if (this.aborted) {
+        this.send({ type: "overlay_clear" });
+        this.send({
+          type: "task_finished",
+          taskId,
+          status: "stopped",
+          summary: `즉시 중단되었습니다 (${this.abortReason ?? "menu_stop"}).`,
+          steps: stepsDone,
+          estimatedUsd: this.budget.getTaskUsd(taskId),
+        });
+        return;
+      }
+
+      this.send({ type: "overlay_clear" });
+      this.send({
+        type: "task_finished",
+        taskId,
+        status: "completed",
+        summary: `최대 스텝(${this.config.maxStepsPerTask})에 도달해 작업을 종료했습니다.`,
+        steps: stepsDone,
+        estimatedUsd: this.budget.getTaskUsd(taskId),
+      });
+      this.emitStatus("idle", this.router.getCurrentModel(), stepsDone, "준비 완료");
+    } catch (err) {
+      if (this.aborted) {
+        this.send({ type: "overlay_clear" });
+        this.send({
+          type: "task_finished",
+          taskId,
+          status: "stopped",
+          summary: `즉시 중단되었습니다 (${this.abortReason ?? "menu_stop"}).`,
+          steps: stepsDone,
+          estimatedUsd: this.budget.getTaskUsd(taskId),
+        });
+        return;
+      }
+
+      const message = err instanceof Error ? err.message : String(err);
+      console.error(`[Softdive] ERROR task=${taskId}: ${message}`);
+      this.send({ type: "overlay_clear" });
+      this.emitStatus("error", this.router.getCurrentModel(), stepsDone, message);
+      this.send({
+        type: "task_finished",
+        taskId,
+        status: "error",
+        summary: `오류 발생: ${message}`,
+        steps: stepsDone,
+        estimatedUsd: this.budget.getTaskUsd(taskId),
+      });
+    } finally {
+      if (this.activeTaskId === taskId) {
+        this.activeTaskId = null;
+      }
+    }
+  }
+}

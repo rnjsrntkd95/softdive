@@ -1,0 +1,110 @@
+export interface RouterSignal {
+  frameChanged: boolean;
+  axMismatch: boolean;
+  forceEscalation?: boolean;
+}
+
+export interface ModelRouterOptions {
+  allowEscalation?: boolean;
+  unchangedThreshold?: number;
+}
+
+export class ModelRouter {
+  private readonly defaultModel: string;
+  private readonly escalationModel: string;
+  private readonly allowEscalation: boolean;
+  private readonly unchangedThreshold: number;
+  private currentModel: string;
+  private consecutiveUnchangedFrames = 0;
+  private axMismatchCount = 0;
+  private consecutiveChangedFrames = 0;
+
+  constructor(
+    defaultModel: string,
+    escalationModel: string,
+    options?: ModelRouterOptions,
+  ) {
+    this.defaultModel = defaultModel;
+    this.escalationModel = escalationModel;
+    this.allowEscalation = options?.allowEscalation ?? true;
+    this.unchangedThreshold = Math.max(1, options?.unchangedThreshold ?? 2);
+    this.currentModel = defaultModel;
+  }
+
+  public getCurrentModel(): string {
+    return this.currentModel;
+  }
+
+  public isEscalated(): boolean {
+    return this.currentModel === this.escalationModel;
+  }
+
+  public getStats(): {
+    currentModel: string;
+    consecutiveUnchangedFrames: number;
+    axMismatchCount: number;
+    consecutiveChangedFrames: number;
+  } {
+    return {
+      currentModel: this.currentModel,
+      consecutiveUnchangedFrames: this.consecutiveUnchangedFrames,
+      axMismatchCount: this.axMismatchCount,
+      consecutiveChangedFrames: this.consecutiveChangedFrames,
+    };
+  }
+
+  public reset(): void {
+    this.currentModel = this.defaultModel;
+    this.consecutiveUnchangedFrames = 0;
+    this.axMismatchCount = 0;
+    this.consecutiveChangedFrames = 0;
+  }
+
+  public update(signal: RouterSignal): string {
+    if (signal.forceEscalation) {
+      this.currentModel = this.escalationModel;
+      this.consecutiveChangedFrames = 0;
+      return this.currentModel;
+    }
+
+    if (!this.allowEscalation) {
+      this.currentModel = this.defaultModel;
+      if (signal.axMismatch) this.axMismatchCount += 1;
+      if (!signal.frameChanged) {
+        this.consecutiveUnchangedFrames += 1;
+        this.consecutiveChangedFrames = 0;
+      } else {
+        this.consecutiveUnchangedFrames = 0;
+        this.consecutiveChangedFrames += 1;
+      }
+      return this.currentModel;
+    }
+
+    if (signal.axMismatch) {
+      this.axMismatchCount += 1;
+      this.consecutiveChangedFrames = 0;
+      this.currentModel = this.escalationModel;
+      return this.currentModel;
+    }
+
+    if (!signal.frameChanged) {
+      this.consecutiveUnchangedFrames += 1;
+      this.consecutiveChangedFrames = 0;
+      if (this.consecutiveUnchangedFrames >= this.unchangedThreshold) {
+        this.currentModel = this.escalationModel;
+      }
+      return this.currentModel;
+    }
+
+    // Frame changed cleanly
+    this.consecutiveUnchangedFrames = 0;
+    this.consecutiveChangedFrames += 1;
+
+    if (this.currentModel === this.escalationModel && this.consecutiveChangedFrames >= 2) {
+      this.currentModel = this.defaultModel;
+      this.axMismatchCount = 0;
+    }
+
+    return this.currentModel;
+  }
+}

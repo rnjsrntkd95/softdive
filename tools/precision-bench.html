@@ -1,0 +1,1325 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Softdive 정밀도 벤치마크</title>
+  <style>
+    :root {
+      --bg: #0f1117;
+      --panel: #171b24;
+      --panel-2: #1f2533;
+      --border: #2c3548;
+      --text: #e8ecf4;
+      --muted: #94a3b8;
+      --accent: #14b8a6;
+      --accent-soft: rgba(20, 184, 166, 0.16);
+      --warn: #f59e0b;
+      --danger: #ef4444;
+      --pass: #22c55e;
+      --target: #6366f1;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      padding: 18px 20px 28px;
+      font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Pretendard", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+    }
+
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 14px;
+    }
+
+    h1 {
+      margin: 0;
+      font-size: 18px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+    }
+
+    .subtitle {
+      font-size: 12px;
+      color: var(--muted);
+      margin-top: 2px;
+    }
+
+    .metrics-bar {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(120px, 1fr)) auto;
+      gap: 10px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 14px;
+      margin-bottom: 14px;
+      align-items: center;
+    }
+
+    .metric {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .metric-label {
+      font-size: 11px;
+      color: var(--muted);
+    }
+
+    .metric-value {
+      font-size: 15px;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .btn {
+      background: var(--panel-2);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      padding: 6px 12px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .btn:hover { border-color: var(--accent); }
+    .btn-primary {
+      background: var(--accent-soft);
+      border-color: var(--accent);
+      color: #5eead4;
+    }
+
+    .tabs {
+      display: flex;
+      gap: 8px;
+      margin-bottom: 12px;
+    }
+
+    .tab-btn {
+      padding: 8px 14px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--panel);
+      color: var(--muted);
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .tab-btn.active {
+      background: var(--accent-soft);
+      border-color: var(--accent);
+      color: #ffffff;
+    }
+
+    .tab-panel {
+      display: none;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 16px;
+      margin-bottom: 14px;
+    }
+
+    .tab-panel.active { display: block; }
+
+    .target-banner {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      background: rgba(99, 102, 241, 0.14);
+      border: 1px solid rgba(99, 102, 241, 0.45);
+      border-radius: 8px;
+      padding: 8px 12px;
+      margin-bottom: 14px;
+      font-size: 13px;
+    }
+
+    .target-pill {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: var(--target);
+      color: #fff;
+      font-weight: 700;
+      font-size: 12px;
+      margin: 0 4px;
+    }
+
+    .section-title {
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--muted);
+      margin: 14px 0 8px;
+    }
+
+    .section-title:first-of-type { margin-top: 4px; }
+
+    .dense-grid-zone {
+      display: inline-block;
+      padding: 10px;
+      background: #0b0e14;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      cursor: crosshair;
+    }
+
+    /* 24x24px 6x4 grid, 4px gap */
+    .grid-24 {
+      display: grid;
+      grid-template-columns: repeat(6, 24px);
+      gap: 4px;
+    }
+
+    .btn-24 {
+      width: 24px;
+      height: 24px;
+      padding: 0;
+      margin: 0;
+      border: 1px solid #3c4862;
+      border-radius: 4px;
+      background: #202736;
+      color: #e2e8f0;
+      font-size: 9px;
+      font-weight: 700;
+      line-height: 22px;
+      text-align: center;
+      cursor: pointer;
+      user-select: none;
+    }
+
+    .btn-24.is-target {
+      background: #4f46e5;
+      border-color: #a5b4fc;
+      color: #fff;
+    }
+
+    .btn-24:hover { border-color: var(--accent); }
+
+    /* 18x18px toolbar, 12 items, 3px gap */
+    .toolbar-18 {
+      display: flex;
+      gap: 3px;
+      align-items: center;
+    }
+
+    .btn-18 {
+      width: 18px;
+      height: 18px;
+      padding: 0;
+      margin: 0;
+      border: 1px solid #3c4862;
+      border-radius: 3px;
+      background: #202736;
+      color: #cbd5e1;
+      font-size: 9px;
+      font-weight: 700;
+      line-height: 16px;
+      text-align: center;
+      cursor: pointer;
+      user-select: none;
+    }
+
+    .btn-18.is-target {
+      background: #0d9488;
+      border-color: #5eead4;
+      color: #fff;
+    }
+
+    canvas#pure-canvas {
+      display: block;
+      background: #0b0e14;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      cursor: crosshair;
+      touch-action: none;
+    }
+
+    /* Mini Excel */
+    .sheet-toolbar {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 10px;
+      flex-wrap: wrap;
+    }
+
+    .sheet-wrap {
+      overflow-x: auto;
+      padding: 10px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: #0b0e14;
+    }
+
+    table.sheet {
+      border-collapse: collapse;
+      table-layout: fixed;
+      width: max-content;
+      font-size: 12px;
+    }
+
+    table.sheet th,
+    table.sheet td {
+      border: 1px solid #2a3346;
+      height: 26px;
+      padding: 0;
+      text-align: left;
+      overflow: hidden;
+      white-space: nowrap;
+    }
+
+    table.sheet th {
+      background: #1b2230;
+      color: var(--muted);
+      font-weight: 700;
+      text-align: center;
+    }
+
+    th.col-hdr { width: 110px; }
+    th.row-num-hdr, td.row-num {
+      width: 58px;
+      background: #171d29;
+      color: var(--muted);
+      text-align: center;
+    }
+
+    .row-num-inner {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 4px 0 6px;
+      height: 26px;
+    }
+
+    .row-plus {
+      width: 18px;
+      height: 18px;
+      padding: 0;
+      border: 1px solid #3c4862;
+      border-radius: 3px;
+      background: #232c40;
+      color: #5eead4;
+      font-size: 12px;
+      font-weight: 700;
+      line-height: 16px;
+      cursor: pointer;
+    }
+
+    .row-plus:hover {
+      background: var(--accent-soft);
+      border-color: var(--accent);
+    }
+
+    td.cell {
+      width: 110px;
+      padding: 0 6px;
+      color: var(--text);
+      cursor: cell;
+    }
+
+    td.cell.selected {
+      outline: 2px solid var(--accent);
+      outline-offset: -2px;
+      background: rgba(20, 184, 166, 0.08);
+    }
+
+    td.cell input {
+      width: 100%;
+      height: 24px;
+      border: none;
+      outline: none;
+      background: #0f172a;
+      color: #fff;
+      font-size: 12px;
+      padding: 0 2px;
+    }
+
+    tr.selected-row td.row-num {
+      background: rgba(20, 184, 166, 0.22);
+      color: #fff;
+    }
+
+    .checklist {
+      margin-top: 12px;
+      padding: 10px 12px;
+      background: #101520;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      font-size: 12px;
+    }
+
+    .check-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 3px 0;
+    }
+
+    .badge {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 700;
+    }
+    .badge-pass { background: rgba(34, 197, 94, 0.2); color: #4ade80; border: 1px solid rgba(34, 197, 94, 0.5); }
+    .badge-wait { background: rgba(148, 163, 184, 0.14); color: var(--muted); border: 1px solid var(--border); }
+    .badge-miss { background: rgba(239, 68, 68, 0.18); color: #f87171; border: 1px solid rgba(239, 68, 68, 0.45); }
+
+    .log-panel {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px 14px;
+    }
+
+    .log-title {
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--muted);
+      margin-bottom: 8px;
+    }
+
+    .log-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 12px;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .log-table th, .log-table td {
+      padding: 4px 8px;
+      border-bottom: 1px solid #222938;
+      text-align: left;
+    }
+
+    .log-table th { color: var(--muted); font-weight: 600; }
+    .log-empty { color: var(--muted); font-size: 12px; padding: 6px 2px; }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>Softdive 정밀도 벤치마크</h1>
+      <div class="subtitle">오밀조밀한 버튼 · 순수 캔버스(Zero AX / Zero DOM) · 미니 엑셀 행 삽입</div>
+    </div>
+    <span class="subtitle" id="dpr-info">DPR -</span>
+  </header>
+
+  <section class="metrics-bar" aria-label="실시간 측정 지표">
+    <div class="metric">
+      <span class="metric-label">총 클릭</span>
+      <span class="metric-value" id="m-total">0</span>
+    </div>
+    <div class="metric">
+      <span class="metric-label">명중률</span>
+      <span class="metric-value" id="m-acc">-</span>
+    </div>
+    <div class="metric">
+      <span class="metric-label">평균 픽셀 오차 (px)</span>
+      <span class="metric-value" id="m-err">-</span>
+    </div>
+    <div class="metric">
+      <span class="metric-label">최근 클릭 좌표/오차</span>
+      <span class="metric-value" id="m-last">-</span>
+    </div>
+    <button class="btn" id="btn-reset" type="button">초기화</button>
+  </section>
+
+  <nav class="tabs" role="tablist">
+    <button class="tab-btn active" data-tab="dom" role="tab" type="button">오밀조밀 버튼</button>
+    <button class="tab-btn" data-tab="canvas" role="tab" type="button">순수 캔버스</button>
+    <button class="tab-btn" data-tab="excel" role="tab" type="button">미니 엑셀</button>
+    <button class="tab-btn" data-tab="draw" role="tab" type="button">그림 그리기</button>
+  </nav>
+
+  <!-- Tab 1: DOM Dense Buttons -->
+  <section class="tab-panel active" id="panel-dom">
+    <div class="target-banner">
+      <div>현재 DOM 타겟: <span class="target-pill" id="dom-target-label">B14</span> 클릭 후 다음 타겟으로 자동 이동</div>
+      <div style="display:flex;gap:6px;">
+        <button class="btn" type="button" data-pick-dom="B07">B07</button>
+        <button class="btn" type="button" data-pick-dom="B14">B14</button>
+        <button class="btn" type="button" data-pick-dom="B22">B22</button>
+        <button class="btn" type="button" data-pick-dom="T09">툴바 #9</button>
+      </div>
+    </div>
+
+    <div class="section-title">1) 24×24px 버튼 그리드 (6×4, 간격 4px)</div>
+    <div class="dense-grid-zone" id="dom-zone-24">
+      <div class="grid-24" id="dom-grid-24"></div>
+    </div>
+
+    <div class="section-title">2) 18×18px 초소형 아이콘 툴바 (12개, 간격 3px)</div>
+    <div class="dense-grid-zone" id="dom-zone-18">
+      <div class="toolbar-18" id="dom-toolbar-18"></div>
+    </div>
+  </section>
+
+  <!-- Tab 2: Pure Canvas (Zero AX / Zero DOM) -->
+  <section class="tab-panel" id="panel-canvas">
+    <div class="target-banner">
+      <div>
+        현재 캔버스 타겟(Zero AX / Zero DOM): <span class="target-pill" id="canvas-target-label">B14</span>
+        — 브라우저 접근성 트리와 DOM 노드가 <strong>0개</strong>인 순수 픽셀 영역입니다.
+      </div>
+      <button class="btn" id="btn-canvas-next" type="button">다음 타겟</button>
+    </div>
+    <canvas id="pure-canvas" width="420" height="240"></canvas>
+    <div class="subtitle" style="margin-top:8px;">
+      보라색/청록색 타겟의 정중앙(점)에 가까울수록 픽셀 오차(dist)가 0px에 수렴합니다. 클릭 지점에 빨간 십자선이 표시됩니다.
+    </div>
+  </section>
+
+  <!-- Tab 3: Mini Excel -->
+  <section class="tab-panel" id="panel-excel">
+    <div class="target-banner">
+      <div>
+        표준 과제: <strong>"3행 아래에 새 행을 삽입하고, 새 4행에 A='Softdive', B='35', C='통과' 입력"</strong>
+      </div>
+      <div id="excel-status"><span class="badge badge-wait">진행 중</span></div>
+    </div>
+
+    <div class="sheet-toolbar">
+      <button class="btn btn-primary" id="btn-insert-below" type="button">선택 행 아래에 행 삽입</button>
+      <button class="btn" id="btn-excel-reset" type="button">시트 초기화</button>
+      <span class="subtitle" id="excel-selection-info">선택: 1행 A열 · 총 6행</span>
+    </div>
+
+    <div class="sheet-wrap">
+      <table class="sheet" id="sheet-table">
+        <thead>
+          <tr>
+            <th class="row-num-hdr">행 / +</th>
+            <th class="col-hdr">A</th>
+            <th class="col-hdr">B</th>
+            <th class="col-hdr">C</th>
+            <th class="col-hdr">D</th>
+            <th class="col-hdr">E</th>
+          </tr>
+        </thead>
+        <tbody id="sheet-body"></tbody>
+      </table>
+    </div>
+
+    <div class="checklist" id="excel-checklist">
+      <div class="check-row"><span class="badge badge-wait" id="chk-rows">WAIT</span> 총 행 수 ≥ 7 (현재 <span id="chk-rows-val">6</span>행)</div>
+      <div class="check-row"><span class="badge badge-wait" id="chk-a4">WAIT</span> 4행 A열 == <code>Softdive</code></div>
+      <div class="check-row"><span class="badge badge-wait" id="chk-b4">WAIT</span> 4행 B열 == <code>35</code></div>
+      <div class="check-row"><span class="badge badge-wait" id="chk-c4">WAIT</span> 4행 C열 == <code>통과</code></div>
+      <div class="check-row" style="color:var(--muted);margin-top:4px;">경과 시간: <span id="excel-elapsed">-</span></div>
+    </div>
+  </section>
+
+  <!-- Tab 4: Drawing Precision Canvas -->
+  <section class="tab-panel" id="panel-draw">
+    <div class="target-banner">
+      <div>
+        그림 그리기 정밀도 테스트: 점선 가이드 템플릿을 마우스 드래그(`drag` / `draw_path`)로 따라 그리세요.
+      </div>
+      <div id="draw-status"><span class="badge badge-wait">WAIT</span></div>
+    </div>
+
+    <div class="sheet-toolbar">
+      <button class="btn btn-primary" type="button" data-draw-tpl="house">집 (House)</button>
+      <button class="btn" type="button" data-draw-tpl="star">별 (Star)</button>
+      <button class="btn" type="button" data-draw-tpl="connect">노드 연결</button>
+      <button class="btn" id="btn-draw-clear" type="button">캔버스 지우기</button>
+    </div>
+
+    <div style="display:inline-block;padding:10px;background:#0b0e14;border:1px solid var(--border);border-radius:8px;">
+      <canvas id="draw-canvas" width="480" height="300" style="display:block;border-radius:6px;cursor:crosshair;touch-action:none;"></canvas>
+    </div>
+
+    <div class="checklist" id="draw-metrics">
+      <div class="check-row">획 수: <strong id="draw-strokes">0</strong> · 평균 경로 이탈: <strong id="draw-dev">-</strong> · 가이드 커버리지: <strong id="draw-cov">-</strong></div>
+      <div class="check-row" style="color:var(--muted);">PASS 기준: 커버리지 ≥ 75% 및 평균 경로 이탈 ≤ 14px</div>
+    </div>
+  </section>
+
+  <section class="log-panel">
+    <div class="log-title">클릭 로그 (최근 12건)</div>
+    <div id="log-container"><div class="log-empty">아직 기록된 클릭이 없습니다.</div></div>
+  </section>
+
+  <script>
+    (function () {
+      const TARGET_SEQ = ["B14", "B07", "B22", "T09", "B01", "T03", "B18", "T12"];
+      const TOOLBAR_SYMBOLS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "A", "B", "C"];
+
+      const state = {
+        clicks: [],
+        domTarget: "B14",
+        domSeqIdx: 0,
+        canvasTarget: "B14",
+        canvasSeqIdx: 0,
+        canvasLastClick: null,
+        sheetRows: [],
+        selectedRow: 0,
+        selectedCol: 0,
+        editingCell: null,
+        excelStartAt: null,
+        excelPassedAt: null,
+      };
+
+      const dpr = window.devicePixelRatio || 1;
+      document.getElementById("dpr-info").textContent = "DPR " + dpr.toFixed(1) + " · Viewport " + window.innerWidth + "×" + window.innerHeight;
+
+      let drawStats = { strokes: 0, avgDev: null, covPct: null, passed: false };
+      let excelStats = { rows: 6, passed: false, elapsed: null };
+
+      function pushBenchReport() {
+        const total = state.clicks.length;
+        const hits = state.clicks.filter((c) => c.hit).length;
+        const avgErrPx = total
+          ? Number((state.clicks.reduce((s, c) => s + c.dist, 0) / total).toFixed(2))
+          : null;
+        fetch("/bench-report", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            total,
+            hits,
+            accuracyPct: total ? Number(((hits / total) * 100).toFixed(1)) : null,
+            avgErrPx,
+            recentClicks: state.clicks.slice(-10),
+            excel: excelStats,
+            draw: drawStats,
+          }),
+        }).catch(() => {});
+      }
+
+      function updateMetrics() {
+        const total = state.clicks.length;
+        const hits = state.clicks.filter((c) => c.hit).length;
+        document.getElementById("m-total").textContent = String(total);
+        document.getElementById("m-acc").textContent = total ? ((hits / total) * 100).toFixed(1) + "%" : "-";
+        if (total) {
+          const avg = state.clicks.reduce((s, c) => s + c.dist, 0) / total;
+          document.getElementById("m-err").textContent = avg.toFixed(1) + " px";
+          const last = state.clicks[total - 1];
+          document.getElementById("m-last").textContent =
+            "(" + Math.round(last.x) + "," + Math.round(last.y) + ") · Δ" + last.dist.toFixed(1) + "px";
+        } else {
+          document.getElementById("m-err").textContent = "-";
+          document.getElementById("m-last").textContent = "-";
+        }
+        renderLogs();
+        pushBenchReport();
+      }
+
+      function recordClick(mode, targetId, clickedId, x, y, cx, cy, hit) {
+        const dx = x - cx;
+        const dy = y - cy;
+        const dist = Math.hypot(dx, dy);
+        state.clicks.push({
+          ts: new Date().toLocaleTimeString("ko-KR", { hour12: false }),
+          mode,
+          targetId,
+          clickedId,
+          x,
+          y,
+          dx,
+          dy,
+          dist,
+          hit,
+        });
+        updateMetrics();
+      }
+
+      function renderLogs() {
+        const box = document.getElementById("log-container");
+        if (state.clicks.length === 0) {
+          box.innerHTML = '<div class="log-empty">아직 기록된 클릭이 없습니다.</div>';
+          return;
+        }
+        const rows = state.clicks.slice(-12).reverse().map((c) => {
+          const badge = c.hit
+            ? '<span class="badge badge-pass">HIT</span>'
+            : '<span class="badge badge-miss">MISS</span>';
+          return (
+            "<tr>" +
+            "<td>" + c.ts + "</td>" +
+            "<td>" + c.mode + "</td>" +
+            "<td>" + c.targetId + " → " + c.clickedId + "</td>" +
+            "<td>" + badge + "</td>" +
+            "<td>dx " + c.dx.toFixed(1) + ", dy " + c.dy.toFixed(1) + "</td>" +
+            "<td>" + c.dist.toFixed(1) + " px</td>" +
+            "</tr>"
+          );
+        }).join("");
+
+        box.innerHTML =
+          '<table class="log-table"><thead><tr>' +
+          "<th>시간</th><th>모드</th><th>타겟 → 클릭</th><th>판정</th><th>오차(dx,dy)</th><th>거리</th>" +
+          "</tr></thead><tbody>" + rows + "</tbody></table>";
+      }
+
+      // Tabs
+      document.querySelectorAll(".tab-btn").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const target = btn.dataset.tab;
+          document.querySelectorAll(".tab-btn").forEach((b) => b.classList.toggle("active", b === btn));
+          document.querySelectorAll(".tab-panel").forEach((p) => p.classList.toggle("active", p.id === "panel-" + target));
+          if (target === "canvas") drawCanvas();
+          if (target === "draw") renderDrawCanvas();
+        });
+      });
+
+      // ---- Tab 1: DOM Dense Buttons ----
+      const domGrid24 = document.getElementById("dom-grid-24");
+      const domToolbar18 = document.getElementById("dom-toolbar-18");
+
+      function buildDomControls() {
+        domGrid24.innerHTML = "";
+        for (let i = 1; i <= 24; i++) {
+          const id = "B" + String(i).padStart(2, "0");
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "btn-24" + (state.domTarget === id ? " is-target" : "");
+          btn.dataset.id = id;
+          btn.textContent = String(i);
+          btn.setAttribute("aria-label", "버튼 " + id);
+          domGrid24.appendChild(btn);
+        }
+
+        domToolbar18.innerHTML = "";
+        for (let i = 1; i <= 12; i++) {
+          const id = "T" + String(i).padStart(2, "0");
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "btn-18" + (state.domTarget === id ? " is-target" : "");
+          btn.dataset.id = id;
+          btn.textContent = TOOLBAR_SYMBOLS[i - 1];
+          btn.setAttribute("aria-label", "툴바 아이콘 " + i);
+          domToolbar18.appendChild(btn);
+        }
+        document.getElementById("dom-target-label").textContent = state.domTarget;
+      }
+
+      function handleDomZoneClick(e) {
+        const targetEl = document.querySelector('#panel-dom [data-id="' + state.domTarget + '"]');
+        if (!targetEl) return;
+        const tr = targetEl.getBoundingClientRect();
+        const cx = tr.left + tr.width / 2;
+        const cy = tr.top + tr.height / 2;
+
+        const clickedBtn = e.target.closest("[data-id]");
+        const clickedId = clickedBtn ? clickedBtn.dataset.id : "GAP";
+        const hit = clickedId === state.domTarget;
+
+        recordClick("DOM", state.domTarget, clickedId, e.clientX, e.clientY, cx, cy, hit);
+
+        if (hit) {
+          state.domSeqIdx = (state.domSeqIdx + 1) % TARGET_SEQ.length;
+          state.domTarget = TARGET_SEQ[state.domSeqIdx];
+          buildDomControls();
+        }
+      }
+
+      document.getElementById("dom-zone-24").addEventListener("click", handleDomZoneClick);
+      document.getElementById("dom-zone-18").addEventListener("click", handleDomZoneClick);
+      document.querySelectorAll("[data-pick-dom]").forEach((b) => {
+        b.addEventListener("click", () => {
+          state.domTarget = b.dataset.pickDom;
+          buildDomControls();
+        });
+      });
+
+      // ---- Tab 2: Pure Canvas (Zero AX / Zero DOM) ----
+      const canvas = document.getElementById("pure-canvas");
+      const CANVAS_W = 420;
+      const CANVAS_H = 220;
+      canvas.style.width = CANVAS_W + "px";
+      canvas.style.height = CANVAS_H + "px";
+      canvas.width = Math.round(CANVAS_W * dpr);
+      canvas.height = Math.round(CANVAS_H * dpr);
+      const ctx = canvas.getContext("2d");
+
+      const canvasShapes = [];
+      (function layoutCanvasShapes() {
+        const startX = 24;
+        const startY = 38;
+        for (let r = 0; r < 4; r++) {
+          for (let c = 0; c < 6; c++) {
+            const idx = r * 6 + c + 1;
+            canvasShapes.push({
+              id: "B" + String(idx).padStart(2, "0"),
+              label: String(idx),
+              x: startX + c * (24 + 4),
+              y: startY + r * (24 + 4),
+              w: 24,
+              h: 24,
+              kind: "grid",
+            });
+          }
+        }
+        const tbY = 178;
+        for (let i = 0; i < 12; i++) {
+          canvasShapes.push({
+            id: "T" + String(i + 1).padStart(2, "0"),
+            label: TOOLBAR_SYMBOLS[i],
+            x: startX + i * (18 + 3),
+            y: tbY,
+            w: 18,
+            h: 18,
+            kind: "toolbar",
+          });
+        }
+      })();
+
+      function drawCanvas() {
+        ctx.save();
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.clearRect(0, 0, CANVAS_W, CANVAS_H);
+
+        ctx.fillStyle = "#0b0e14";
+        ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+
+        ctx.fillStyle = "#94a3b8";
+        ctx.font = "600 11px -apple-system, sans-serif";
+        ctx.fillText("24×24px 그리드 (6×4, 간격 4px) — 순수 픽셀", 24, 24);
+        ctx.fillText("18×18px 툴바 (12개, 간격 3px) — 순수 픽셀", 24, 166);
+
+        for (const s of canvasShapes) {
+          const isTarget = s.id === state.canvasTarget;
+          ctx.fillStyle = isTarget ? (s.kind === "grid" ? "#4f46e5" : "#0d9488") : "#202736";
+          ctx.strokeStyle = isTarget ? "#a5b4fc" : "#3c4862";
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.roundRect(s.x, s.y, s.w, s.h, s.kind === "grid" ? 4 : 3);
+          ctx.fill();
+          ctx.stroke();
+
+          ctx.fillStyle = isTarget ? "#ffffff" : "#cbd5e1";
+          ctx.font = "700 9px -apple-system, sans-serif";
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText(s.label, s.x + s.w / 2, s.y + s.h / 2 + 0.5);
+
+          if (isTarget) {
+            ctx.fillStyle = "#ffffff";
+            ctx.beginPath();
+            ctx.arc(s.x + s.w / 2, s.y + s.h / 2, 1.8, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+        ctx.textAlign = "left";
+        ctx.textBaseline = "alphabetic";
+
+        if (state.canvasLastClick) {
+          const lc = state.canvasLastClick;
+          ctx.strokeStyle = lc.hit ? "#22c55e" : "#ef4444";
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.moveTo(lc.x - 8, lc.y);
+          ctx.lineTo(lc.x + 8, lc.y);
+          ctx.moveTo(lc.x, lc.y - 8);
+          ctx.lineTo(lc.x, lc.y + 8);
+          ctx.stroke();
+
+          ctx.fillStyle = lc.hit ? "#4ade80" : "#f87171";
+          ctx.font = "600 11px -apple-system, sans-serif";
+          ctx.fillText("Δ" + lc.dist.toFixed(1) + "px", 340, 24);
+        }
+
+        ctx.restore();
+        document.getElementById("canvas-target-label").textContent = state.canvasTarget;
+      }
+
+      canvas.addEventListener("click", (e) => {
+        const rect = canvas.getBoundingClientRect();
+        const x = e.clientX - rect.left;
+        const y = e.clientY - rect.top;
+
+        const targetShape = canvasShapes.find((s) => s.id === state.canvasTarget);
+        if (!targetShape) return;
+
+        const clickedShape = canvasShapes.find(
+          (s) => x >= s.x && x <= s.x + s.w && y >= s.y && y <= s.y + s.h,
+        );
+        const clickedId = clickedShape ? clickedShape.id : "GAP";
+        const hit = clickedId === state.canvasTarget;
+        const cx = targetShape.x + targetShape.w / 2;
+        const cy = targetShape.y + targetShape.h / 2;
+        const dist = Math.hypot(x - cx, y - cy);
+
+        state.canvasLastClick = { x, y, dist, hit };
+        recordClick("CANVAS", state.canvasTarget, clickedId, x, y, cx, cy, hit);
+
+        if (hit) {
+          state.canvasSeqIdx = (state.canvasSeqIdx + 1) % TARGET_SEQ.length;
+          state.canvasTarget = TARGET_SEQ[state.canvasSeqIdx];
+        }
+        drawCanvas();
+      });
+
+      document.getElementById("btn-canvas-next").addEventListener("click", () => {
+        state.canvasSeqIdx = (state.canvasSeqIdx + 1) % TARGET_SEQ.length;
+        state.canvasTarget = TARGET_SEQ[state.canvasSeqIdx];
+        drawCanvas();
+      });
+
+      // ---- Tab 3: Mini Excel ----
+      const COL_NAMES = ["A", "B", "C", "D", "E"];
+
+      function resetSheet() {
+        state.sheetRows = [
+          ["항목", "예산($)", "상태", "비고", "담당"],
+          ["Live 1", "12", "대기", "음성", "코어"],
+          ["Helium", "20", "진행", "기본", "에이전트"],
+          ["Neon", "3", "대기", "승격", "라우터"],
+          ["Safety", "0", "완료", "승인", "로컬"],
+          ["Kill", "0", "완료", "200ms", "셸"],
+        ];
+        state.selectedRow = 0;
+        state.selectedCol = 0;
+        state.editingCell = null;
+        state.excelStartAt = null;
+        state.excelPassedAt = null;
+        renderSheet();
+      }
+
+      function markExcelStarted() {
+        if (!state.excelStartAt) {
+          state.excelStartAt = performance.now();
+        }
+      }
+
+      function insertRowBelow(rowIdx) {
+        markExcelStarted();
+        const at = Math.min(state.sheetRows.length, Math.max(0, rowIdx + 1));
+        state.sheetRows.splice(at, 0, ["", "", "", "", ""]);
+        state.selectedRow = at;
+        state.selectedCol = 0;
+        state.editingCell = null;
+        renderSheet();
+      }
+
+      function commitEdit(r, c, value) {
+        markExcelStarted();
+        if (state.sheetRows[r]) {
+          state.sheetRows[r][c] = value.trim();
+        }
+        state.editingCell = null;
+        renderSheet();
+      }
+
+      function checkExcelPass() {
+        const rowsOk = state.sheetRows.length >= 7;
+        const r4 = state.sheetRows[3] || ["", "", "", "", ""];
+        const a4Ok = r4[0] === "Softdive";
+        const b4Ok = r4[1] === "35";
+        const c4Ok = r4[2] === "통과";
+
+        document.getElementById("chk-rows-val").textContent = String(state.sheetRows.length);
+        setBadge("chk-rows", rowsOk);
+        setBadge("chk-a4", a4Ok);
+        setBadge("chk-b4", b4Ok);
+        setBadge("chk-c4", c4Ok);
+
+        const allOk = rowsOk && a4Ok && b4Ok && c4Ok;
+        const statusBox = document.getElementById("excel-status");
+        if (allOk) {
+          if (!state.excelPassedAt && state.excelStartAt) {
+            state.excelPassedAt = ((performance.now() - state.excelStartAt) / 1000).toFixed(1);
+          }
+          statusBox.innerHTML = '<span class="badge badge-pass">PASS</span>';
+          document.getElementById("excel-elapsed").textContent = (state.excelPassedAt || "0.0") + "초";
+          excelStats = { rows: state.sheetRows.length, passed: true, elapsed: Number(state.excelPassedAt || "0") };
+        } else {
+          statusBox.innerHTML = '<span class="badge badge-wait">진행 중</span>';
+          const elapsedNow = state.excelStartAt ? Number(((performance.now() - state.excelStartAt) / 1000).toFixed(1)) : null;
+          if (state.excelStartAt) {
+            document.getElementById("excel-elapsed").textContent = elapsedNow.toFixed(1) + "초 (진행 중)";
+          } else {
+            document.getElementById("excel-elapsed").textContent = "-";
+          }
+          excelStats = { rows: state.sheetRows.length, passed: false, elapsed: elapsedNow };
+        }
+        pushBenchReport();
+      }
+
+      function setBadge(id, ok) {
+        const el = document.getElementById(id);
+        el.className = "badge " + (ok ? "badge-pass" : "badge-wait");
+        el.textContent = ok ? "PASS" : "WAIT";
+      }
+
+      function renderSheet() {
+        const tbody = document.getElementById("sheet-body");
+        tbody.innerHTML = "";
+
+        state.sheetRows.forEach((rowData, r) => {
+          const tr = document.createElement("tr");
+          if (r === state.selectedRow) tr.className = "selected-row";
+
+          const tdNum = document.createElement("td");
+          tdNum.className = "row-num";
+          const inner = document.createElement("div");
+          inner.className = "row-num-inner";
+          const label = document.createElement("span");
+          label.textContent = String(r + 1);
+          const plusBtn = document.createElement("button");
+          plusBtn.type = "button";
+          plusBtn.className = "row-plus";
+          plusBtn.textContent = "+";
+          plusBtn.title = (r + 1) + "행 아래에 새 행 삽입";
+          plusBtn.setAttribute("aria-label", (r + 1) + "행 아래에 새 행 삽입");
+          plusBtn.addEventListener("click", (e) => {
+            e.stopPropagation();
+            insertRowBelow(r);
+          });
+          inner.appendChild(label);
+          inner.appendChild(plusBtn);
+          tdNum.appendChild(inner);
+          tr.appendChild(tdNum);
+
+          rowData.forEach((val, c) => {
+            const td = document.createElement("td");
+            const isSel = r === state.selectedRow && c === state.selectedCol;
+            td.className = "cell" + (isSel ? " selected" : "");
+            const isEdit = state.editingCell && state.editingCell.r === r && state.editingCell.c === c;
+
+            if (isEdit) {
+              const input = document.createElement("input");
+              input.type = "text";
+              input.value = val;
+              input.addEventListener("keydown", (e) => {
+                if (e.key === "Enter") {
+                  commitEdit(r, c, input.value);
+                } else if (e.key === "Escape") {
+                  state.editingCell = null;
+                  renderSheet();
+                }
+              });
+              input.addEventListener("blur", () => {
+                commitEdit(r, c, input.value);
+              });
+              td.appendChild(input);
+              setTimeout(() => {
+                input.focus();
+                input.select();
+              }, 0);
+            } else {
+              td.textContent = val;
+              td.addEventListener("click", () => {
+                state.selectedRow = r;
+                state.selectedCol = c;
+                state.editingCell = { r, c };
+                renderSheet();
+              });
+            }
+            tr.appendChild(td);
+          });
+
+          tbody.appendChild(tr);
+        });
+
+        document.getElementById("excel-selection-info").textContent =
+          "선택: " + (state.selectedRow + 1) + "행 " + COL_NAMES[state.selectedCol] + "열 · 총 " + state.sheetRows.length + "행";
+        checkExcelPass();
+      }
+
+      document.getElementById("btn-insert-below").addEventListener("click", () => {
+        insertRowBelow(state.selectedRow);
+      });
+      document.getElementById("btn-excel-reset").addEventListener("click", resetSheet);
+
+      // ---- Tab 4: Drawing Precision Canvas ----
+      const drawBoardEl = document.getElementById("draw-canvas");
+      const DRAW_W = 480;
+      const DRAW_H = 300;
+      drawBoardEl.style.width = DRAW_W + "px";
+      drawBoardEl.style.height = DRAW_H + "px";
+      drawBoardEl.width = Math.round(DRAW_W * dpr);
+      drawBoardEl.height = Math.round(DRAW_H * dpr);
+      const dctx = drawBoardEl.getContext("2d");
+
+      const DRAW_TEMPLATES = {
+        house: [
+          [
+            { x: 140, y: 145 },
+            { x: 240, y: 65 },
+            { x: 340, y: 145 },
+          ],
+          [
+            { x: 165, y: 145 },
+            { x: 165, y: 245 },
+            { x: 315, y: 245 },
+            { x: 315, y: 145 },
+          ],
+        ],
+        star: [
+          [
+            { x: 240, y: 50 },
+            { x: 295, y: 235 },
+            { x: 135, y: 120 },
+            { x: 345, y: 120 },
+            { x: 185, y: 235 },
+            { x: 240, y: 50 },
+          ],
+        ],
+        connect: [
+          [
+            { x: 90, y: 90 },
+            { x: 240, y: 90 },
+            { x: 240, y: 210 },
+            { x: 390, y: 210 },
+          ],
+        ],
+      };
+
+      let drawTemplateKey = "house";
+      let drawnStrokes = [];
+      let activeStroke = null;
+
+      function distPointToSegment(px, py, ax, ay, bx, by) {
+        const dx = bx - ax;
+        const dy = by - ay;
+        const lenSq = dx * dx + dy * dy;
+        if (lenSq === 0) return Math.hypot(px - ax, py - ay);
+        let t = ((px - ax) * dx + (py - ay) * dy) / lenSq;
+        t = Math.max(0, Math.min(1, t));
+        return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
+      }
+
+      function sampleTemplatePoints(tpl) {
+        const samples = [];
+        for (const poly of tpl) {
+          for (let i = 0; i < poly.length - 1; i++) {
+            const a = poly[i];
+            const b = poly[i + 1];
+            const len = Math.hypot(b.x - a.x, b.y - a.y);
+            const steps = Math.max(4, Math.ceil(len / 10));
+            for (let s = 0; s <= steps; s++) {
+              const t = s / steps;
+              samples.push({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t });
+            }
+          }
+        }
+        return samples;
+      }
+
+      function updateDrawScore() {
+        const tpl = DRAW_TEMPLATES[drawTemplateKey];
+        const allPts = drawnStrokes.flat();
+        document.getElementById("draw-strokes").textContent = String(drawnStrokes.length);
+        const statusEl = document.getElementById("draw-status");
+
+        if (allPts.length === 0) {
+          document.getElementById("draw-dev").textContent = "-";
+          document.getElementById("draw-cov").textContent = "-";
+          statusEl.innerHTML = '<span class="badge badge-wait">WAIT</span>';
+          return;
+        }
+
+        // Average distance from every drawn point to nearest guide segment
+        let devSum = 0;
+        for (const p of allPts) {
+          let best = Infinity;
+          for (const poly of tpl) {
+            for (let i = 0; i < poly.length - 1; i++) {
+              const d = distPointToSegment(p.x, p.y, poly[i].x, poly[i].y, poly[i + 1].x, poly[i + 1].y);
+              if (d < best) best = d;
+            }
+          }
+          devSum += best;
+        }
+        const avgDev = devSum / allPts.length;
+
+        // Guide coverage: % of guide samples within 14px of any drawn point
+        const samples = sampleTemplatePoints(tpl);
+        let covered = 0;
+        for (const sp of samples) {
+          let hit = false;
+          for (const p of allPts) {
+            if (Math.hypot(p.x - sp.x, p.y - sp.y) <= 14) {
+              hit = true;
+              break;
+            }
+          }
+          if (hit) covered += 1;
+        }
+        const covPct = samples.length > 0 ? (covered / samples.length) * 100 : 0;
+
+        document.getElementById("draw-dev").textContent = avgDev.toFixed(1) + " px";
+        document.getElementById("draw-cov").textContent = covPct.toFixed(1) + "%";
+
+        const passed = covPct >= 75 && avgDev <= 14;
+        statusEl.innerHTML = passed
+          ? '<span class="badge badge-pass">PASS</span>'
+          : '<span class="badge badge-wait">진행 중</span>';
+        drawStats = {
+          strokes: drawnStrokes.length,
+          avgDev: Number(avgDev.toFixed(2)),
+          covPct: Number(covPct.toFixed(1)),
+          passed,
+        };
+        pushBenchReport();
+      }
+
+      function renderDrawCanvas() {
+        const tpl = DRAW_TEMPLATES[drawTemplateKey];
+        dctx.save();
+        dctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        dctx.clearRect(0, 0, DRAW_W, DRAW_H);
+
+        dctx.fillStyle = "#0b0e14";
+        dctx.fillRect(0, 0, DRAW_W, DRAW_H);
+
+        // Subtle grid
+        dctx.strokeStyle = "rgba(148, 163, 184, 0.08)";
+        dctx.lineWidth = 1;
+        for (let gx = 40; gx < DRAW_W; gx += 40) {
+          dctx.beginPath();
+          dctx.moveTo(gx, 0);
+          dctx.lineTo(gx, DRAW_H);
+          dctx.stroke();
+        }
+        for (let gy = 40; gy < DRAW_H; gy += 40) {
+          dctx.beginPath();
+          dctx.moveTo(0, gy);
+          dctx.lineTo(DRAW_W, gy);
+          dctx.stroke();
+        }
+
+        // Dashed guide template
+        dctx.strokeStyle = "rgba(129, 140, 248, 0.65)";
+        dctx.lineWidth = 2;
+        dctx.setLineDash([6, 5]);
+        for (const poly of tpl) {
+          if (poly.length < 2) continue;
+          dctx.beginPath();
+          dctx.moveTo(poly[0].x, poly[0].y);
+          for (let i = 1; i < poly.length; i++) {
+            dctx.lineTo(poly[i].x, poly[i].y);
+          }
+          dctx.stroke();
+        }
+        dctx.setLineDash([]);
+
+        // Numbered vertices
+        let vNum = 1;
+        for (const poly of tpl) {
+          for (const pt of poly) {
+            dctx.fillStyle = "#312e81";
+            dctx.strokeStyle = "#a5b4fc";
+            dctx.lineWidth = 1.2;
+            dctx.beginPath();
+            dctx.arc(pt.x, pt.y, 9, 0, Math.PI * 2);
+            dctx.fill();
+            dctx.stroke();
+
+            dctx.fillStyle = "#e0e7ff";
+            dctx.font = "700 11px -apple-system, sans-serif";
+            dctx.textAlign = "center";
+            dctx.textBaseline = "middle";
+            dctx.fillText(String(vNum), pt.x, pt.y + 0.5);
+            vNum += 1;
+          }
+        }
+        dctx.textAlign = "left";
+        dctx.textBaseline = "alphabetic";
+
+        // Drawn strokes
+        dctx.strokeStyle = "#14b8a6";
+        dctx.lineWidth = 3;
+        dctx.lineCap = "round";
+        dctx.lineJoin = "round";
+        for (const stroke of drawnStrokes) {
+          if (stroke.length < 2) continue;
+          dctx.beginPath();
+          dctx.moveTo(stroke[0].x, stroke[0].y);
+          for (let i = 1; i < stroke.length; i++) {
+            dctx.lineTo(stroke[i].x, stroke[i].y);
+          }
+          dctx.stroke();
+        }
+
+        dctx.restore();
+        updateDrawScore();
+      }
+
+      function canvasCoords(e) {
+        const rect = drawBoardEl.getBoundingClientRect();
+        return {
+          x: Math.max(0, Math.min(DRAW_W, e.clientX - rect.left)),
+          y: Math.max(0, Math.min(DRAW_H, e.clientY - rect.top)),
+        };
+      }
+
+      drawBoardEl.addEventListener("mousedown", (e) => {
+        activeStroke = [canvasCoords(e)];
+        drawnStrokes.push(activeStroke);
+        renderDrawCanvas();
+      });
+
+      window.addEventListener("mousemove", (e) => {
+        if (!activeStroke) return;
+        const pt = canvasCoords(e);
+        const last = activeStroke[activeStroke.length - 1];
+        if (Math.hypot(pt.x - last.x, pt.y - last.y) >= 2) {
+          activeStroke.push(pt);
+          renderDrawCanvas();
+        }
+      });
+
+      window.addEventListener("mouseup", () => {
+        if (!activeStroke) return;
+        activeStroke = null;
+        renderDrawCanvas();
+      });
+
+      document.querySelectorAll("[data-draw-tpl]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          drawTemplateKey = btn.dataset.drawTpl;
+          drawnStrokes = [];
+          document.querySelectorAll("[data-draw-tpl]").forEach((b) =>
+            b.classList.toggle("btn-primary", b === btn),
+          );
+          renderDrawCanvas();
+        });
+      });
+
+      document.getElementById("btn-draw-clear").addEventListener("click", () => {
+        drawnStrokes = [];
+        renderDrawCanvas();
+      });
+
+      // Reset all
+      document.getElementById("btn-reset").addEventListener("click", () => {
+        state.clicks = [];
+        state.domTarget = "B14";
+        state.domSeqIdx = 0;
+        state.canvasTarget = "B14";
+        state.canvasSeqIdx = 0;
+        state.canvasLastClick = null;
+        drawnStrokes = [];
+        buildDomControls();
+        drawCanvas();
+        resetSheet();
+        renderDrawCanvas();
+        updateMetrics();
+      });
+
+      buildDomControls();
+      drawCanvas();
+      resetSheet();
+      renderDrawCanvas();
+      updateMetrics();
+    })();
+  </script>
+</body>
+</html>

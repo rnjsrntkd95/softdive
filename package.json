@@ -1,0 +1,23 @@
+{
+  "name": "softdive",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "bun --watch core/src/index.ts",
+    "dev:no-ax": "bun --watch core/src/index.ts --no-ax",
+    "mock": "bun core/src/index.ts --mock",
+    "mock:no-ax": "bun core/src/index.ts --mock --no-ax",
+    "start": "bun core/src/index.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "bun test",
+    "build:mac": "chmod +x macos/build.sh && ./macos/build.sh"
+  },
+  "dependencies": {
+    "@google/genai": "latest"
+  },
+  "devDependencies": {
+    "@types/bun": "latest",
+    "typescript": "^5.7.0"
+  }
+}

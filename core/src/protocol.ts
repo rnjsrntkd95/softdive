@@ -1,0 +1,174 @@
+export type KillReason = "esc_double_tap" | "mouse_moved" | "menu_stop";
+
+export type AgentState =
+  | "idle"
+  | "running"
+  | "waiting_approval"
+  | "stopped"
+  | "error";
+
+export type ActionType =
+  | "click"
+  | "double_click"
+  | "right_click"
+  | "move"
+  | "drag"
+  | "draw_path"
+  | "type"
+  | "key_combo"
+  | "scroll"
+  | "wait";
+
+export interface Point2D {
+  x: number;
+  y: number;
+}
+
+export interface OverlayShape {
+  kind: "rect" | "circle" | "arrow" | "polyline";
+  x?: number;
+  y?: number;
+  width?: number;
+  height?: number;
+  radius?: number;
+  x1?: number;
+  y1?: number;
+  x2?: number;
+  y2?: number;
+  points?: Point2D[];
+  label?: string;
+  color?: string;
+}
+
+export interface ActionParams {
+  x?: number;
+  y?: number;
+  endX?: number;
+  endY?: number;
+  path?: Point2D[];
+  text?: string;
+  clearBeforeTyping?: boolean;
+  pressEnter?: boolean;
+  keys?: string;
+  direction?: "up" | "down" | "left" | "right";
+  magnitude?: number;
+  durationMs?: number;
+  intent?: string;
+}
+
+export interface AXElementInfo {
+  role: string;
+  title: string;
+  label: string;
+  windowId: string;
+  available: boolean;
+}
+
+// Shell -> Core messages
+export type ShellToCoreMessage =
+  | {
+      type: "hello";
+      screenWidth: number;
+      screenHeight: number;
+      scaleFactor: number;
+    }
+  | {
+      type: "start_task";
+      taskId: string;
+      prompt: string;
+    }
+  | {
+      type: "screenshot_result";
+      requestId: string;
+      base64Jpeg: string;
+      frameHash: string;
+      activeApp: string;
+      windowId: string;
+      screenWidth: number;
+      screenHeight: number;
+    }
+  | {
+      type: "ax_inspect_result";
+      requestId: string;
+      role: string;
+      title: string;
+      label: string;
+      windowId: string;
+      available: boolean;
+    }
+  | {
+      type: "action_result";
+      requestId: string;
+      ok: boolean;
+      error?: string;
+    }
+  | {
+      type: "approval_response";
+      requestId: string;
+      approved: boolean;
+    }
+  | {
+      type: "kill_switch";
+      reason: KillReason;
+    };
+
+// Core -> Shell messages
+export type CoreToShellMessage =
+  | {
+      type: "status";
+      state: AgentState;
+      model: string;
+      step: number;
+      monthlyUsd: number;
+      warnUsd: number;
+      limitUsd: number;
+      message: string;
+    }
+  | {
+      type: "capture_screenshot";
+      requestId: string;
+    }
+  | {
+      type: "ax_inspect";
+      requestId: string;
+      x: number;
+      y: number;
+    }
+  | {
+      type: "overlay_show";
+      x: number;
+      y: number;
+      width: number;
+      height: number;
+      intent: string;
+      model: string;
+      step: number;
+    }
+  | {
+      type: "overlay_draw";
+      shapes: OverlayShape[];
+    }
+  | {
+      type: "overlay_clear";
+    }
+  | {
+      type: "execute_action";
+      requestId: string;
+      action: ActionType;
+      params: ActionParams;
+    }
+  | {
+      type: "request_approval";
+      requestId: string;
+      intent: string;
+      reason: string;
+      actionSummary: string;
+    }
+  | {
+      type: "task_finished";
+      taskId: string;
+      status: "completed" | "stopped" | "blocked_budget" | "error";
+      summary: string;
+      steps: number;
+      estimatedUsd: number;
+    };
