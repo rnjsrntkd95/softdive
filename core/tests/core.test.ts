@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { KeepAwakeGuard } from "../src/awake.ts";
 import { BudgetTracker, calculateCostUsd } from "../src/budget.ts";
 import { loadConfig, shortModelName } from "../src/config.ts";
 import { normalizedToScreen } from "../src/coordinates.ts";
@@ -396,9 +397,14 @@ describe("mock websocket integration", () => {
 
     try {
       const healthRes = await fetch(`http://${srv.host}:${srv.port}/health`);
-      const health = (await healthRes.json()) as { ok: boolean; mockMode: boolean };
+      const health = (await healthRes.json()) as {
+        ok: boolean;
+        mockMode: boolean;
+        keepAwakeActive: boolean;
+      };
       expect(health.ok).toBe(true);
       expect(health.mockMode).toBe(true);
+      expect(health.keepAwakeActive).toBe(false);
 
       await new Promise<void>((resolve, reject) => {
         const ws = new WebSocket(`ws://${srv.host}:${srv.port}`);
@@ -1227,6 +1233,108 @@ describe("mock websocket integration", () => {
       expect(finishStatus).toBe("error");
       expect(finishSummary).toContain("loginwindow");
       expect(budget.getMonthlyUsd()).toBe(0);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("keep-awake guard", () => {
+  test("reference-counts overlapping owners and releases cleanly via releaseAll", () => {
+    let starts = 0;
+    let stops = 0;
+    const guard = new KeepAwakeGuard({
+      backend: {
+        start: () => { starts += 1; },
+        stop: () => { stops += 1; },
+      },
+    });
+
+    expect(guard.isActive()).toBe(false);
+    guard.acquire("task:1");
+    expect(guard.isActive()).toBe(true);
+    expect(starts).toBe(1);
+    expect(stops).toBe(0);
+
+    guard.acquire("live:1");
+    expect(starts).toBe(1);
+    guard.release("task:1");
+    expect(guard.isActive()).toBe(true);
+    expect(stops).toBe(0);
+
+    guard.release("live:1");
+    expect(guard.isActive()).toBe(false);
+    expect(stops).toBe(1);
+
+    guard.acquire("task:2");
+    guard.acquire("live:2");
+    guard.releaseAll();
+    expect(guard.isActive()).toBe(false);
+    expect(starts).toBe(2);
+    expect(stops).toBe(2);
+  });
+
+  test("TaskSession holds keep-awake during active execution and always releases in finally", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "softdive-awake-"));
+    try {
+      let starts = 0;
+      let stops = 0;
+      let activeDuringStep = false;
+      const keepAwake = new KeepAwakeGuard({
+        backend: {
+          start: () => { starts += 1; },
+          stop: () => { stops += 1; },
+        },
+      });
+
+      const provider: ComputerUseProvider = {
+        async nextStep() {
+          activeDuringStep = keepAwake.isActive();
+          return {
+            actions: [],
+            finalText: "완료",
+            usage: { promptTokens: 100, cachedTokens: 0, outputTokens: 10, thinkingTokens: 0 },
+          };
+        },
+      };
+
+      const budget = new BudgetTracker({
+        filePath: join(dir, "usage.json"),
+        warnUsd: 30,
+        limitUsd: 35,
+      });
+      const config = loadConfig({
+        mockMode: true,
+        disableAX: true,
+        usageFilePath: join(dir, "usage.json"),
+      });
+
+      const session = new TaskSession({
+        config,
+        provider,
+        budget,
+        keepAwake,
+        send: (msg) => {
+          if (msg.type === "capture_screenshot") {
+            session.handleShellMessage({
+              type: "screenshot_result",
+              requestId: msg.requestId,
+              base64Jpeg: "ZmFrZQ==",
+              frameHash: "h1",
+              activeApp: "ego lite",
+              windowId: "w1",
+              screenWidth: 1440,
+              screenHeight: 900,
+            });
+          }
+        },
+      });
+
+      await session.startTask("awake-1", "테스트");
+      expect(activeDuringStep).toBe(true);
+      expect(keepAwake.isActive()).toBe(false);
+      expect(starts).toBe(1);
+      expect(stops).toBe(1);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

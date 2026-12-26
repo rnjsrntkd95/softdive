@@ -9,6 +9,7 @@ import {
   type ModalityTokenCount,
   type UsageMetadata,
 } from "@google/genai";
+import type { KeepAwakeGuard } from "./awake.ts";
 import {
   BudgetTracker,
   extractLiveTokenUsage,
@@ -540,6 +541,7 @@ export class LiveVoiceController {
   private readonly budget: BudgetTracker;
   private readonly getShellSession: () => TaskSession | null;
   private readonly send: (msg: LiveCoreToClientMessage) => void;
+  private readonly keepAwake?: KeepAwakeGuard;
   private readonly sessionId: string;
 
   private state: LiveSessionState = "disconnected";
@@ -560,12 +562,14 @@ export class LiveVoiceController {
     budget: BudgetTracker;
     getShellSession: () => TaskSession | null;
     send: (msg: LiveCoreToClientMessage) => void;
+    keepAwake?: KeepAwakeGuard;
   }) {
     this.config = options.config;
     this.provider = options.provider;
     this.budget = options.budget;
     this.getShellSession = options.getShellSession;
     this.send = options.send;
+    this.keepAwake = options.keepAwake;
     this.videoEnabled = !options.config.liveFreeTier;
     this.voiceName = options.config.liveVoiceName;
     this.sessionId = `live-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
@@ -763,6 +767,7 @@ export class LiveVoiceController {
       this.upstream = upstream;
       this.state = "active";
       this.lastActivityAt = Date.now();
+      this.keepAwake?.acquire(`live:${this.sessionId}`);
       this.startIdleLoop();
       this.syncVideoLoop();
       this.emitStatus(
@@ -1061,6 +1066,7 @@ export class LiveVoiceController {
   }
 
   private cleanupTimersAndUpstream(): void {
+    this.keepAwake?.release(`live:${this.sessionId}`);
     if (this.idleTimer) {
       clearInterval(this.idleTimer);
       this.idleTimer = null;

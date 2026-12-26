@@ -1,4 +1,5 @@
 import type { Content, Part } from "@google/genai";
+import type { KeepAwakeGuard } from "./awake.ts";
 import { BudgetTracker } from "./budget.ts";
 import { shortModelName, type SoftdiveConfig } from "./config.ts";
 import { normalizedToScreen } from "./coordinates.ts";
@@ -56,6 +57,7 @@ export class TaskSession {
   private readonly provider: ComputerUseProvider;
   private readonly budget: BudgetTracker;
   private readonly send: (msg: CoreToShellMessage) => void;
+  private readonly keepAwake?: KeepAwakeGuard;
   private onTaskEvent?: (evt: TaskEvent) => void;
 
   private router: ModelRouter;
@@ -101,12 +103,14 @@ export class TaskSession {
     provider: ComputerUseProvider;
     budget: BudgetTracker;
     send: (msg: CoreToShellMessage) => void;
+    keepAwake?: KeepAwakeGuard;
     onTaskEvent?: (evt: TaskEvent) => void;
   }) {
     this.config = options.config;
     this.provider = options.provider;
     this.budget = options.budget;
     this.send = options.send;
+    this.keepAwake = options.keepAwake;
     this.onTaskEvent = options.onTaskEvent;
     this.router = new ModelRouter(
       this.config.defaultModel,
@@ -627,6 +631,7 @@ export class TaskSession {
     this.aborted = false;
     this.abortReason = null;
     this.router.reset();
+    this.keepAwake?.acquire(`task:${taskId}`);
     this.onTaskEvent?.({ type: "started", taskId, summary: prompt });
 
     let history: Content[] = [];
@@ -1374,6 +1379,7 @@ export class TaskSession {
       });
       this.onTaskEvent?.({ type: "error", taskId, summary: message });
     } finally {
+      this.keepAwake?.release(`task:${taskId}`);
       if (this.activeTaskId === taskId) {
         this.activeTaskId = null;
         this.activePrompt = null;

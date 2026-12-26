@@ -1,4 +1,5 @@
 import { resolve } from "node:path";
+import { KeepAwakeGuard } from "./awake.ts";
 import { BudgetTracker } from "./budget.ts";
 import { loadConfig, type SoftdiveConfig } from "./config.ts";
 import {
@@ -64,6 +65,10 @@ export function startSoftdiveServer(
     limitUsd: config.limitUsd,
   });
 
+  const keepAwake = new KeepAwakeGuard({ disabled: config.mockMode });
+  const onExitCleanup = () => keepAwake.releaseAll();
+  process.once("exit", onExitCleanup);
+
   const sessions = new WeakMap<object, TaskSession>();
   const liveControllers = new WeakMap<object, LiveVoiceController>();
   const activeLiveControllers = new Set<LiveVoiceController>();
@@ -97,6 +102,7 @@ export function startSoftdiveServer(
           imageMaxWidth: config.imageMaxWidth,
           allowEscalation: config.allowEscalation,
           verifyWithEscalationModel: config.verifyWithEscalationModel,
+          keepAwakeActive: keepAwake.isActive(),
           monthlyUsd: budget.getMonthlyUsd(),
           warnUsd: config.warnUsd,
           limitUsd: config.limitUsd,
@@ -183,6 +189,7 @@ export function startSoftdiveServer(
             budget,
             getShellSession: () => latestSession,
             send: sendLive,
+            keepAwake,
           });
           liveControllers.set(ws, controller);
           activeLiveControllers.add(controller);
@@ -201,6 +208,7 @@ export function startSoftdiveServer(
           provider,
           budget,
           send,
+          keepAwake,
           onTaskEvent: (evt) => {
             for (const lc of activeLiveControllers) {
               lc.notifyTaskEvent(evt);
@@ -290,6 +298,8 @@ export function startSoftdiveServer(
         lc.dispose();
       }
       activeLiveControllers.clear();
+      keepAwake.releaseAll();
+      process.off("exit", onExitCleanup);
       server.stop(true);
     },
     budget,
