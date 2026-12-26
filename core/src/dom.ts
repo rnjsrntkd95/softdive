@@ -1,0 +1,476 @@
+export interface DomSelectOption {
+  value: string;
+  label: string;
+  selected?: boolean;
+}
+
+export interface DomElementSnapshot {
+  ref: string;
+  tag: string;
+  role?: string;
+  text: string;
+  id?: string;
+  name?: string;
+  type?: string;
+  value?: string;
+  context?: string;
+  options?: DomSelectOption[];
+  disabled?: boolean;
+  selector: string;
+}
+
+export interface DomSnapshot {
+  url: string;
+  title: string;
+  textSummary: string;
+  elements: DomElementSnapshot[];
+  hasInteractiveCanvas: boolean;
+}
+
+export interface DomAction {
+  op: "click" | "fill" | "select" | "press";
+  ref?: string;
+  value?: string;
+  key?: string;
+  intent: string;
+}
+
+export interface DomBatchResult {
+  ok: boolean;
+  executed: number;
+  total: number;
+  error?: string;
+  snapshot: DomSnapshot;
+}
+
+export interface DomBridge {
+  isAvailable(activeApp: string): Promise<boolean>;
+  captureSnapshot(): Promise<DomSnapshot>;
+  executeBatch(actions: DomAction[]): Promise<DomBatchResult>;
+  releaseControl?(): Promise<void>;
+}
+
+export function isVisualCanvasPrompt(prompt: string): boolean {
+  return /그림|그려|드로잉|캔버스|스케치|오밀조밀|순수\s*캔버스|draw|canvas|sketch/i.test(
+    prompt,
+  );
+}
+
+export function formatDomSnapshotForPrompt(snap: DomSnapshot): string {
+  const lines: string[] = [];
+  lines.push(`[DOM Snapshot] ${snap.title || "(untitled)"} (${snap.url})`);
+  if (snap.hasInteractiveCanvas) {
+    lines.push("NOTE: Page contains a visible large <canvas> element.");
+  }
+
+  const trimmedSummary = snap.textSummary.trim().slice(0, 2000);
+  if (trimmedSummary) {
+    lines.push("## Visible Text");
+    lines.push(trimmedSummary);
+  }
+
+  lines.push(`## Interactive Elements (${snap.elements.length})`);
+  for (const el of snap.elements) {
+    const parts: string[] = [`${el.ref} <${el.tag}${el.type ? ` type=${el.type}` : ""}>`];
+    if (el.role && el.role !== el.tag) parts.push(`role=${el.role}`);
+    if (el.text) parts.push(`"${el.text}"`);
+    if (el.context) parts.push(`ctx="${el.context}"`);
+    if (el.value !== undefined && el.value !== "") parts.push(`val="${el.value}"`);
+    if (el.disabled) parts.push("(disabled)");
+    if (el.options && el.options.length > 0) {
+      const optText = el.options
+        .map((o) => `${o.value}="${o.label}"${o.selected ? "*" : ""}`)
+        .join(", ");
+      parts.push(`options=[${optText}]`);
+    }
+    lines.push(parts.join(" "));
+  }
+  return lines.join("\n");
+}
+
+const CAPTURE_SNAPSHOT_FN = `function __sdCaptureSnapshot() {
+  document.querySelectorAll("[data-sd-ref]").forEach((n) => n.removeAttribute("data-sd-ref"));
+
+  function isVisible(el) {
+    const style = window.getComputedStyle(el);
+    if (style.display === "none" || style.visibility === "hidden" || Number(style.opacity) === 0) {
+      return false;
+    }
+    const rect = el.getBoundingClientRect();
+    return rect.width > 0 && rect.height > 0;
+  }
+
+  function cssEscape(str) {
+    if (typeof CSS !== "undefined" && typeof CSS.escape === "function") return CSS.escape(str);
+    return String(str).replace(/[^a-zA-Z0-9_-]/g, "\\\\$&");
+  }
+
+  function buildSelector(el, ref) {
+    if (el.id) return "#" + cssEscape(el.id);
+
+    const tr = el.closest("tr");
+    const tbody = el.closest("tbody");
+    if (tr && tbody) {
+      const rowIdx = Array.prototype.indexOf.call(tbody.children, tr) + 1;
+      const tag = el.tagName.toLowerCase();
+      const sameTags = Array.from(tr.querySelectorAll(tag));
+      const tagIdx = sameTags.indexOf(el) + 1;
+      const tbodyPrefix = tbody.id
+        ? "#" + cssEscape(tbody.id)
+        : tbody.closest("table")?.id
+          ? "#" + cssEscape(tbody.closest("table").id) + " tbody"
+          : "tbody";
+      if (rowIdx > 0 && tagIdx > 0) {
+        return tbodyPrefix + " > tr:nth-child(" + rowIdx + ") " + tag + ":nth-of-type(" + tagIdx + ")";
+      }
+    }
+
+    const parts = [];
+    let cur = el;
+    while (cur && cur.nodeType === 1 && cur !== document.body && parts.length < 5) {
+      if (cur.id) {
+        parts.unshift("#" + cssEscape(cur.id));
+        break;
+      }
+      const tag = cur.tagName.toLowerCase();
+      const parent = cur.parentElement;
+      if (!parent) {
+        parts.unshift(tag);
+        break;
+      }
+      const siblings = Array.from(parent.children).filter((s) => s.tagName === cur.tagName);
+      const idx = siblings.indexOf(cur) + 1;
+      parts.unshift(siblings.length > 1 ? tag + ":nth-of-type(" + idx + ")" : tag);
+      cur = parent;
+    }
+    return parts.length > 0 ? parts.join(" > ") : '[data-sd-ref="' + ref + '"]';
+  }
+
+  function getContext(el, ownText) {
+    if (el.id) {
+      const lbl = document.querySelector('label[for="' + cssEscape(el.id) + '"]');
+      if (lbl) {
+        const t = (lbl.textContent || "").replace(/\\s+/g, " ").trim();
+        if (t) return t.slice(0, 80);
+      }
+    }
+    const wrapLabel = el.closest("label");
+    if (wrapLabel) {
+      const clone = wrapLabel.cloneNode(true);
+      clone.querySelectorAll("input,select,textarea,button").forEach((n) => n.remove());
+      const t = (clone.textContent || "").replace(/\\s+/g, " ").trim();
+      if (t) return t.slice(0, 80);
+    }
+    const tr = el.closest("tr");
+    if (tr) {
+      const cells = Array.from(tr.querySelectorAll("th,td"))
+        .map((c) => (c.textContent || "").replace(/\\s+/g, " ").trim())
+        .filter((t) => t && t !== ownText);
+      if (cells.length > 0) return cells.join(" | ").slice(0, 120);
+    }
+    return "";
+  }
+
+  const selectorQuery = 'button, input, select, textarea, a[href], [role="button"], [role="tab"]';
+  const nodes = Array.from(document.querySelectorAll(selectorQuery)).filter(isVisible).slice(0, 80);
+  const elements = [];
+
+  for (let i = 0; i < nodes.length; i++) {
+    const el = nodes[i];
+    const ref = "@e" + (i + 1);
+    el.setAttribute("data-sd-ref", ref);
+    const tag = el.tagName.toLowerCase();
+    const role = el.getAttribute("role") || undefined;
+    const type = el.getAttribute("type") || undefined;
+    const id = el.id || undefined;
+    const name = el.getAttribute("name") || undefined;
+    const disabled = Boolean(el.disabled);
+
+    let text = "";
+    if (tag === "input" || tag === "textarea") {
+      text = (el.getAttribute("aria-label") || el.getAttribute("placeholder") || "").trim();
+    } else if (tag === "select") {
+      text = (el.getAttribute("aria-label") || "").trim();
+    } else {
+      text = (el.getAttribute("aria-label") || el.textContent || "").replace(/\\s+/g, " ").trim();
+    }
+    text = text.slice(0, 80);
+
+    let value = undefined;
+    if (tag === "input" || tag === "textarea" || tag === "select") {
+      value = String(el.value ?? "").slice(0, 120);
+    }
+
+    let options = undefined;
+    if (tag === "select") {
+      options = Array.from(el.options || []).slice(0, 30).map((o) => ({
+        value: String(o.value ?? ""),
+        label: String((o.textContent || "").trim()),
+        selected: Boolean(o.selected),
+      }));
+    }
+
+    const context = getContext(el, text) || undefined;
+    elements.push({
+      ref,
+      tag,
+      role,
+      text,
+      id,
+      name,
+      type,
+      value,
+      context,
+      options,
+      disabled,
+      selector: buildSelector(el, ref),
+    });
+  }
+
+  const activePanel = document.querySelector(".tab-panel.active") || document.body;
+  const textSummary = String(activePanel?.innerText || "")
+    .replace(/[ \\t]+/g, " ")
+    .replace(/\\n{3,}/g, "\\n\\n")
+    .trim()
+    .slice(0, 2000);
+
+  const hasInteractiveCanvas = Array.from(document.querySelectorAll("canvas")).some((c) => {
+    if (!isVisible(c)) return false;
+    const r = c.getBoundingClientRect();
+    return r.width >= 100 && r.height >= 100;
+  });
+
+  return {
+    url: location.href,
+    title: document.title || "",
+    textSummary,
+    elements,
+    hasInteractiveCanvas,
+  };
+}`;
+
+export class EgoBrowserDomBridge implements DomBridge {
+  private readonly spaceName: string;
+  private readonly pageLabel: string;
+  private lastRefMap = new Map<string, DomElementSnapshot>();
+
+  constructor(options: { spaceName: string; pageLabel?: string }) {
+    this.spaceName = options.spaceName.trim();
+    this.pageLabel = options.pageLabel?.trim() || "p1";
+  }
+
+  public async isAvailable(activeApp: string): Promise<boolean> {
+    if (!this.spaceName) return false;
+    return activeApp.toLowerCase().includes("ego");
+  }
+
+  public getLastElement(ref?: string): DomElementSnapshot | undefined {
+    if (!ref) return undefined;
+    return this.lastRefMap.get(ref);
+  }
+
+  private rememberSnapshot(snapshot: DomSnapshot): DomSnapshot {
+    const next = new Map<string, DomElementSnapshot>();
+    for (const el of snapshot.elements) {
+      next.set(el.ref, el);
+    }
+    this.lastRefMap = next;
+    return snapshot;
+  }
+
+  private buildAcquireHeader(): string {
+    return `
+const SPACE_NAME = ${JSON.stringify(this.spaceName)};
+const PAGE_LABEL = ${JSON.stringify(this.pageLabel)};
+const spaces = await listTaskSpaces();
+const existing = spaces.find((s) => s.name === SPACE_NAME);
+if (!existing) throw new Error("Task space not found: " + SPACE_NAME);
+let task;
+if (existing.ownership === "agentDelegatedToUser" || existing.ownership === "user") {
+  task = await takeOverTaskSpace(SPACE_NAME);
+} else if (existing.state === "finished") {
+  task = await claimTaskSpace(SPACE_NAME);
+} else {
+  task = await useTaskSpace(SPACE_NAME);
+}
+const page = task.page(PAGE_LABEL);
+`;
+  }
+
+  private async runEgoScript<T>(script: string, timeoutMs = 15_000): Promise<T> {
+    const proc = Bun.spawn(["ego-browser", "nodejs"], {
+      stdin: "pipe",
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+
+    const timer = setTimeout(() => {
+      try {
+        proc.kill();
+      } catch {
+        // Already exited
+      }
+    }, timeoutMs);
+
+    try {
+      proc.stdin.write(script);
+      proc.stdin.end();
+      const [stdout, stderr, exitCode] = await Promise.all([
+        new Response(proc.stdout).text(),
+        new Response(proc.stderr).text(),
+        proc.exited,
+      ]);
+
+      const lines = stdout.split(/\r?\n/);
+      let jsonLine: string | undefined;
+      for (let i = lines.length - 1; i >= 0; i--) {
+        if (lines[i].startsWith("__SD_JSON__:")) {
+          jsonLine = lines[i].slice("__SD_JSON__:".length);
+          break;
+        }
+      }
+
+      if (exitCode !== 0 || !jsonLine) {
+        throw new Error(
+          `ego-browser failed (code=${exitCode}): ${(stderr || stdout).trim().slice(0, 400)}`,
+        );
+      }
+
+      return JSON.parse(jsonLine) as T;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  public async captureSnapshot(): Promise<DomSnapshot> {
+    const script = `
+${this.buildAcquireHeader()}
+const snap = await page.evaluate(() => {
+  ${CAPTURE_SNAPSHOT_FN}
+  return __sdCaptureSnapshot();
+});
+console.log("__SD_JSON__:" + JSON.stringify(snap));
+`;
+    const snap = await this.runEgoScript<DomSnapshot>(script);
+    return this.rememberSnapshot(snap);
+  }
+
+  public async executeBatch(actions: DomAction[]): Promise<DomBatchResult> {
+    const resolved = actions.map((a) => {
+      const el = a.ref ? this.lastRefMap.get(a.ref) : undefined;
+      return {
+        op: a.op,
+        ref: a.ref ?? "",
+        selector: el?.selector ?? (a.ref ? `[data-sd-ref="${a.ref}"]` : ""),
+        value: a.value ?? "",
+        key: a.key ?? "Enter",
+      };
+    });
+
+    const script = `
+${this.buildAcquireHeader()}
+const ACTIONS = ${JSON.stringify(resolved)};
+let executed = 0;
+let errMsg = null;
+
+async function resolveTarget(act) {
+  if (!act.ref && !act.selector) return null;
+  const info = await page.evaluate(({ ref, selector }) => {
+    const byRef = ref ? document.querySelector('[data-sd-ref="' + ref + '"]') : null;
+    if (byRef) return '[data-sd-ref="' + ref + '"]';
+    const bySel = selector ? document.querySelector(selector) : null;
+    if (bySel) return selector;
+    return null;
+  }, { ref: act.ref, selector: act.selector });
+  return info;
+}
+
+for (const act of ACTIONS) {
+  try {
+    if (act.op === "press") {
+      await page.keyboard.press(act.key || "Enter");
+      executed += 1;
+      continue;
+    }
+    const target = await resolveTarget(act);
+    if (!target) {
+      errMsg = "element_not_found:" + (act.ref || act.selector);
+      break;
+    }
+    if (act.op === "click") {
+      await page.click(target);
+    } else if (act.op === "fill") {
+      await page.fill(target, act.value);
+    } else if (act.op === "select") {
+      let selected = false;
+      try {
+        await page.selectOption(target, act.value);
+        selected = true;
+      } catch {
+        selected = await page.evaluate(({ sel, val }) => {
+          const el = document.querySelector(sel);
+          if (!el || el.tagName.toLowerCase() !== "select") return false;
+          const opts = Array.from(el.options || []);
+          const hit = opts.find((o) => o.value === val || (o.textContent || "").trim() === val);
+          if (!hit) return false;
+          el.value = hit.value;
+          el.dispatchEvent(new Event("input", { bubbles: true }));
+          el.dispatchEvent(new Event("change", { bubbles: true }));
+          return true;
+        }, { sel: target, val: act.value });
+      }
+      if (!selected) {
+        errMsg = "select_option_not_found:" + act.value;
+        break;
+      }
+    } else {
+      errMsg = "unsupported_dom_op:" + act.op;
+      break;
+    }
+    executed += 1;
+  } catch (e) {
+    errMsg = e instanceof Error ? e.message : String(e);
+    break;
+  }
+}
+
+const snapshot = await page.evaluate(() => {
+  ${CAPTURE_SNAPSHOT_FN}
+  return __sdCaptureSnapshot();
+});
+console.log("__SD_JSON__:" + JSON.stringify({
+  ok: errMsg === null,
+  executed,
+  total: ACTIONS.length,
+  error: errMsg || undefined,
+  snapshot,
+}));
+`;
+
+    const res = await this.runEgoScript<DomBatchResult>(script, 20_000);
+    this.rememberSnapshot(res.snapshot);
+    return res;
+  }
+
+  public async releaseControl(): Promise<void> {
+    const script = `
+const SPACE_NAME = ${JSON.stringify(this.spaceName)};
+try {
+  const spaces = await listTaskSpaces();
+  const existing = spaces.find((s) => s.name === SPACE_NAME);
+  if (existing && existing.ownership === "agent") {
+    const task = await useTaskSpace(SPACE_NAME);
+    await task.handOff("Softdive DOM task complete");
+  }
+} catch {
+  // Ignore if already handed off or closed
+}
+console.log("__SD_JSON__:" + JSON.stringify({ ok: true }));
+`;
+    try {
+      await this.runEgoScript<{ ok: boolean }>(script, 8_000);
+    } catch {
+      // Never break task completion on handOff cleanup failure
+    }
+  }
+}

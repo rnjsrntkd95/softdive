@@ -55,9 +55,32 @@ export interface ProviderStepOutput {
   modelContent?: Content;
 }
 
+export interface DomStepInput {
+  taskId: string;
+  model: string;
+  prompt: string;
+  step: number;
+  activeApp: string;
+  history: Content[];
+  thinkingLevel?: ThinkingLevelSetting;
+  timeoutMs?: number;
+}
+
 export interface ComputerUseProvider {
   nextStep(input: ProviderStepInput): Promise<ProviderStepOutput>;
+  nextDomStep?(input: DomStepInput): Promise<ProviderStepOutput>;
 }
+
+/**
+ * Concise system instruction for Stage 3 DOM Text-First Hybrid mode.
+ */
+export const SOFTDIVE_DOM_SYSTEM_INSTRUCTION = `You are Softdive, a calm, safe, accurate browser assistant operating in DOM text-first mode. Always include a short Korean \`intent\` explaining each action.
+- Inspect the \`[DOM Snapshot]\` text and \`@eN\` interactive element refs.
+- Batch deterministic clicks, fills, selects, and key presses in ONE \`dom_act_batch\` call whenever targets are already listed in the snapshot. Note: for \`<select>\`, pass the option \`value\` or visible \`label\`.
+- Strictly evaluate multi-condition filters (exclude trap rows), double-check sums and branch thresholds (< vs <=).
+- After each batch, inspect the refreshed \`[DOM Snapshot]\` carefully. Never finish until every requested row, input value, select option, and checklist badge (\`PASS\`) is satisfied.
+- If a task requires drawing, visual canvas interaction, or targets missing from DOM, call \`fallback_to_vision\`.
+- For irreversible final actions (submit/delete/payment), still issue the click cleanly — Softdive's Safety Guard handles user confirmation automatically (do NOT ask in plain text instead of calling the action).`;
 
 /**
  * Concise, deterministic system instruction tuned for low cold-start tokens
@@ -401,6 +424,154 @@ export class GeminiComputerUseProvider implements ComputerUseProvider {
 
     throw lastErr instanceof Error ? lastErr : new Error(String(lastErr));
   }
+
+  public async nextDomStep(input: DomStepInput): Promise<ProviderStepOutput> {
+    const timeoutMs = input.timeoutMs ?? 25_000;
+    const level = this.resolveThinkingLevel({
+      ...input,
+      screenshotBase64: "",
+      windowId: "",
+      maxScreenshotsInContext: 1,
+    });
+
+    let lastErr: unknown;
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => {
+        controller.abort(new Error(`Gemini DOM step timeout after ${timeoutMs}ms`));
+      }, timeoutMs);
+
+      try {
+        const response = await this.ai.models.generateContent({
+          model: input.model,
+          contents: input.history,
+          config: {
+            abortSignal: controller.signal,
+            thinkingConfig: {
+              thinkingLevel: level,
+            },
+            systemInstruction: SOFTDIVE_DOM_SYSTEM_INSTRUCTION,
+            tools: [
+              {
+                functionDeclarations: [
+                  {
+                    name: "dom_act_batch",
+                    description:
+                      "Execute 1 to 12 deterministic DOM actions sequentially in ONE browser round using @eN refs from the latest [DOM Snapshot], then return a fresh [DOM Snapshot].",
+                    parameters: {
+                      type: Type.OBJECT,
+                      properties: {
+                        actions: {
+                          type: Type.ARRAY,
+                          items: {
+                            type: Type.OBJECT,
+                            properties: {
+                              op: {
+                                type: Type.STRING,
+                                description: "One of: click, fill, select, press",
+                              },
+                              ref: {
+                                type: Type.STRING,
+                                description: "Element ref such as @e1 from the latest snapshot.",
+                              },
+                              value: {
+                                type: Type.STRING,
+                                description: "Text for fill, or option value/label for select.",
+                              },
+                              key: {
+                                type: Type.STRING,
+                                description: "Key name for press (e.g. Enter, Tab).",
+                              },
+                              intent: {
+                                type: Type.STRING,
+                                description: "Short Korean explanation of this action.",
+                              },
+                            },
+                            required: ["op", "intent"],
+                          },
+                        },
+                        intent: {
+                          type: Type.STRING,
+                          description: "Short Korean summary of this batch.",
+                        },
+                      },
+                      required: ["actions", "intent"],
+                    },
+                  },
+                  {
+                    name: "fallback_to_vision",
+                    description:
+                      "Switch from DOM mode to screenshot Vision mode when the target is on a canvas, image, or missing from the DOM snapshot.",
+                    parameters: {
+                      type: Type.OBJECT,
+                      properties: {
+                        reason: {
+                          type: Type.STRING,
+                          description: "Short reason why Vision mode is needed.",
+                        },
+                      },
+                      required: ["reason"],
+                    },
+                  },
+                ],
+              },
+            ],
+          },
+        });
+
+        clearTimeout(timer);
+
+        const candidate = response.candidates?.[0];
+        const modelContent = candidate?.content;
+        const parts: Part[] = modelContent?.parts ?? [];
+
+        const actions: PlannedAction[] = [];
+        for (const part of parts) {
+          if (part.functionCall?.name) {
+            actions.push({
+              id: part.functionCall.id,
+              name: part.functionCall.name,
+              args: (part.functionCall.args as Record<string, unknown>) ?? {},
+            });
+          }
+        }
+
+        const usageMeta = response.usageMetadata;
+        const usage: TokenUsage = {
+          promptTokens: usageMeta?.promptTokenCount ?? 0,
+          cachedTokens: usageMeta?.cachedContentTokenCount ?? 0,
+          outputTokens: usageMeta?.candidatesTokenCount ?? 0,
+          thinkingTokens: usageMeta?.thoughtsTokenCount ?? 0,
+        };
+
+        const textParts = parts
+          .filter((p) => typeof p.text === "string" && !p.thought)
+          .map((p) => p.text!)
+          .join("\n")
+          .trim();
+
+        return {
+          actions,
+          finalText:
+            actions.length === 0 ? textParts || "작업을 완료했습니다." : undefined,
+          usage,
+          modelContent,
+        };
+      } catch (err) {
+        clearTimeout(timer);
+        lastErr = err;
+        if (attempt === 1 && this.isRetryableError(err)) {
+          console.log(
+            `[Softdive] retrying dom-step=${input.step} on model=${input.model} after error: ${err instanceof Error ? err.message : String(err)}`,
+          );
+          continue;
+        }
+        throw err;
+      }
+    }
+
+    throw lastErr instanceof Error ? lastErr : new Error(String(lastErr));
+  }
 }
 
 export class MockComputerUseProvider implements ComputerUseProvider {
@@ -621,6 +792,78 @@ export class MockComputerUseProvider implements ComputerUseProvider {
         cachedTokens: 4200,
         outputTokens: 140,
         thinkingTokens: 80,
+      },
+    };
+  }
+
+  public async nextDomStep(input: DomStepInput): Promise<ProviderStepOutput> {
+    await new Promise((r) => setTimeout(r, 20));
+    if (/폴백|fallback/i.test(input.prompt)) {
+      return {
+        actions: [
+          {
+            id: `mock-dom-fb-${input.step}`,
+            name: "fallback_to_vision",
+            args: { reason: "DOM에서 대상을 찾을 수 없어 Vision으로 전환" },
+          },
+        ],
+        usage: {
+          promptTokens: 420,
+          cachedTokens: 0,
+          outputTokens: 40,
+          thinkingTokens: 20,
+        },
+      };
+    }
+
+    if (input.step === 1) {
+      const sensitive = /결제|삭제|전송|pay|delete|send/i.test(input.prompt);
+      return {
+        actions: [
+          {
+            id: `mock-dom-${input.taskId}-1`,
+            name: "dom_act_batch",
+            args: {
+              intent: "DOM 요소 일괄 처리",
+              actions: [
+                {
+                  op: "click",
+                  ref: "@e1",
+                  intent: sensitive ? "최종 결제 버튼 클릭" : "항목 승인 클릭",
+                },
+                {
+                  op: "fill",
+                  ref: "@e2",
+                  value: "16",
+                  intent: "합계 입력",
+                },
+                {
+                  op: "select",
+                  ref: "@e3",
+                  value: "team_lead",
+                  intent: "팀장 전결 선택",
+                },
+              ],
+            },
+          },
+        ],
+        usage: {
+          promptTokens: 680,
+          cachedTokens: 0,
+          outputTokens: 90,
+          thinkingTokens: 120,
+        },
+      };
+    }
+
+    return {
+      actions: [],
+      finalText: `[Mock DOM] '${input.prompt}' 작업을 완료했습니다.`,
+      usage: {
+        promptTokens: 820,
+        cachedTokens: 420,
+        outputTokens: 35,
+        thinkingTokens: 20,
       },
     };
   }

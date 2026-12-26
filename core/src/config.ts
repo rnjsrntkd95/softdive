@@ -109,6 +109,8 @@ export interface SoftdiveConfig {
   usageFilePath: string;
   mockMode: boolean;
   disableAX: boolean;
+  hybridDomEnabled: boolean;
+  hybridDomSpace: string;
 }
 
 function parseNumber(value: string | undefined, fallback: number): number {
@@ -253,6 +255,12 @@ export function loadConfig(overrides?: Partial<SoftdiveConfig>): SoftdiveConfig 
     resolve(process.cwd(), ".softdive-usage.json");
   const mockMode = overrides?.mockMode ?? false;
   const disableAX = overrides?.disableAX ?? process.env.SOFTDIVE_DISABLE_AX === "1";
+  const hybridDomEnabled =
+    overrides?.hybridDomEnabled ?? process.env.SOFTDIVE_HYBRID_DOM === "1";
+  const hybridDomSpace =
+    overrides?.hybridDomSpace ??
+    process.env.SOFTDIVE_DOM_SPACE ??
+    "softdive precision bench";
 
   return {
     port,
@@ -285,6 +293,8 @@ export function loadConfig(overrides?: Partial<SoftdiveConfig>): SoftdiveConfig 
     usageFilePath,
     mockMode,
     disableAX,
+    hybridDomEnabled,
+    hybridDomSpace,
   };
 }
 

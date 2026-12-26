@@ -1,0 +1,331 @@
+import { describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { BudgetTracker } from "../src/budget.ts";
+import { loadConfig } from "../src/config.ts";
+import {
+  formatDomSnapshotForPrompt,
+  isVisualCanvasPrompt,
+  type DomAction,
+  type DomBridge,
+  type DomSnapshot,
+} from "../src/dom.ts";
+import { MockComputerUseProvider } from "../src/gemini.ts";
+import type { CoreToShellMessage } from "../src/protocol.ts";
+import { TaskSession } from "../src/session.ts";
+
+function makeSampleSnapshot(overrides?: Partial<DomSnapshot>): DomSnapshot {
+  return {
+    url: "http://127.0.0.1:4789/bench",
+    title: "Softdive 정밀도 벤치마크",
+    textSummary: "월간 비용 감사\n조건 일치 항목: WAIT\n합계: WAIT",
+    hasInteractiveCanvas: false,
+    elements: [
+      {
+        ref: "@e1",
+        tag: "button",
+        text: "승인",
+        context: "테스트 API 크레딧 | 인프라 | $9 | 대기",
+        selector: "#reason-tbody > tr:nth-child(3) button:nth-of-type(1)",
+      },
+      {
+        ref: "@e2",
+        tag: "input",
+        type: "text",
+        text: "숫자 입력",
+        context: "승인 합계 ($):",
+        value: "",
+        selector: "#reason-sum",
+      },
+      {
+        ref: "@e3",
+        tag: "select",
+        text: "",
+        context: "결재 등급:",
+        value: "",
+        options: [
+          { value: "", label: "선택하세요", selected: true },
+          { value: "team_lead", label: "팀장 전결", selected: false },
+          { value: "executive", label: "임원 승인", selected: false },
+        ],
+        selector: "#reason-tier",
+      },
+    ],
+    ...overrides,
+  };
+}
+
+function createFakeBridge(initial?: DomSnapshot) {
+  let released = false;
+  let capturedCount = 0;
+  const executedBatches: DomAction[][] = [];
+  const snap = initial ?? makeSampleSnapshot();
+
+  const bridge: DomBridge = {
+    async isAvailable(activeApp: string) {
+      return activeApp.toLowerCase().includes("ego");
+    },
+    async captureSnapshot() {
+      capturedCount += 1;
+      return snap;
+    },
+    async executeBatch(actions: DomAction[]) {
+      executedBatches.push(actions);
+      return {
+        ok: true,
+        executed: actions.length,
+        total: actions.length,
+        snapshot: {
+          ...snap,
+          textSummary: "월간 비용 감사\n조건 일치 항목: PASS\n합계: PASS\n결재 등급: PASS",
+        },
+      };
+    },
+    async releaseControl() {
+      released = true;
+    },
+  };
+
+  return {
+    bridge,
+    getReleased: () => released,
+    getCapturedCount: () => capturedCount,
+    executedBatches,
+  };
+}
+
+describe("Stage 3 DOM text-first helpers", () => {
+  test("formats row context, input labels, and select options compactly", () => {
+    const formatted = formatDomSnapshotForPrompt(makeSampleSnapshot());
+    expect(formatted).toContain("[DOM Snapshot] Softdive 정밀도 벤치마크");
+    expect(formatted).toContain('@e1 <button> "승인" ctx="테스트 API 크레딧 | 인프라 | $9 | 대기"');
+    expect(formatted).toContain('@e2 <input type=text> "숫자 입력" ctx="승인 합계 ($):"');
+    expect(formatted).toContain('options=[="선택하세요"*, team_lead="팀장 전결", executive="임원 승인"]');
+  });
+
+  test("routes drawing/canvas prompts to Vision and form/table prompts to DOM", () => {
+    expect(isVisualCanvasPrompt("캔버스에 집 그림 그려줘")).toBe(true);
+    expect(isVisualCanvasPrompt("순수 캔버스 오밀조밀 버튼 클릭")).toBe(true);
+    expect(isVisualCanvasPrompt("복합 추론 탭 월간 비용 감사 완료해줘")).toBe(false);
+    expect(isVisualCanvasPrompt("인프라 항목 승인하고 합계 입력")).toBe(false);
+  });
+});
+
+describe("TaskSession Stage 3 DOM hybrid integration", () => {
+  test("completes a multi-action form in 2 DOM turns with 1 initial screenshot and releases control", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "softdive-dom-ok-"));
+    try {
+      const cfg = loadConfig({
+        hybridDomEnabled: true,
+        mockMode: true,
+        disableAX: true,
+        usageFilePath: join(dir, "usage.json"),
+      });
+      const budget = new BudgetTracker({ filePath: cfg.usageFilePath, warnUsd: 30, limitUsd: 35 });
+      const fake = createFakeBridge();
+      const events: CoreToShellMessage[] = [];
+      let screenshotCount = 0;
+
+      let session!: TaskSession;
+      session = new TaskSession({
+        config: cfg,
+        provider: new MockComputerUseProvider(),
+        budget,
+        domBridge: fake.bridge,
+        send: (msg) => {
+          events.push(msg);
+          if (msg.type === "capture_screenshot") {
+            screenshotCount += 1;
+            queueMicrotask(() => {
+              session.handleShellMessage({
+                type: "screenshot_result",
+                requestId: msg.requestId,
+                base64Jpeg: "AAAA",
+                screenWidth: 1440,
+                screenHeight: 900,
+                activeApp: "ego lite",
+                windowId: "w1",
+                frameHash: "h1",
+              });
+            });
+          }
+        },
+      });
+
+      await session.startTask("dom-ok-1", "복합 추론 탭에서 인프라 항목 승인하고 합계 입력해줘");
+
+      expect(screenshotCount).toBe(1); // Only initial screenshot (lock-screen guard + activeApp)
+      expect(fake.getCapturedCount()).toBe(1);
+      expect(fake.executedBatches.length).toBe(1);
+      expect(fake.executedBatches[0].length).toBe(3);
+      expect(fake.getReleased()).toBe(true);
+      expect(budget.getTaskUsd("dom-ok-1")).toBeGreaterThan(0);
+
+      const finished = events.find((e) => e.type === "task_finished");
+      expect(finished).toBeDefined();
+      if (finished?.type === "task_finished") {
+        expect(finished.status).toBe("completed");
+        expect(finished.steps).toBe(3);
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("enforces Safety Guard approval in DOM mode and stops cleanly on rejection", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "softdive-dom-safe-"));
+    try {
+      const cfg = loadConfig({
+        hybridDomEnabled: true,
+        mockMode: true,
+        disableAX: true,
+        usageFilePath: join(dir, "usage.json"),
+      });
+      const budget = new BudgetTracker({ filePath: cfg.usageFilePath, warnUsd: 30, limitUsd: 35 });
+      const fake = createFakeBridge();
+      const events: CoreToShellMessage[] = [];
+      let sawApproval = false;
+
+      let session!: TaskSession;
+      session = new TaskSession({
+        config: cfg,
+        provider: new MockComputerUseProvider(),
+        budget,
+        domBridge: fake.bridge,
+        send: (msg) => {
+          events.push(msg);
+          if (msg.type === "capture_screenshot") {
+            queueMicrotask(() => {
+              session.handleShellMessage({
+                type: "screenshot_result",
+                requestId: msg.requestId,
+                base64Jpeg: "AAAA",
+                screenWidth: 1440,
+                screenHeight: 900,
+                activeApp: "ego lite",
+                windowId: "w1",
+                frameHash: "h1",
+              });
+            });
+          } else if (msg.type === "request_approval") {
+            sawApproval = true;
+            queueMicrotask(() => {
+              session.handleShellMessage({
+                type: "approval_response",
+                requestId: msg.requestId,
+                approved: false,
+              });
+            });
+          }
+        },
+      });
+
+      await session.startTask("dom-safe-1", "최종 결제 버튼 클릭해서 처리해줘");
+
+      expect(sawApproval).toBe(true);
+      expect(fake.executedBatches.length).toBe(0);
+      expect(fake.getReleased()).toBe(true);
+
+      const finished = events.find((e) => e.type === "task_finished");
+      expect(finished?.type).toBe("task_finished");
+      if (finished?.type === "task_finished") {
+        expect(finished.status).toBe("stopped");
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("falls back seamlessly to Vision on fallback_to_vision and skips DOM for canvas prompts", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "softdive-dom-fb-"));
+    try {
+      const cfg = loadConfig({
+        hybridDomEnabled: true,
+        mockMode: true,
+        disableAX: true,
+        usageFilePath: join(dir, "usage.json"),
+      });
+      const budget = new BudgetTracker({ filePath: cfg.usageFilePath, warnUsd: 30, limitUsd: 35 });
+
+      const fake1 = createFakeBridge();
+      let actionCount1 = 0;
+      let session1!: TaskSession;
+      session1 = new TaskSession({
+        config: cfg,
+        provider: new MockComputerUseProvider(),
+        budget,
+        domBridge: fake1.bridge,
+        send: (msg) => {
+          if (msg.type === "capture_screenshot") {
+            queueMicrotask(() => {
+              session1.handleShellMessage({
+                type: "screenshot_result",
+                requestId: msg.requestId,
+                base64Jpeg: "AAAA",
+                screenWidth: 1440,
+                screenHeight: 900,
+                activeApp: "ego lite",
+                windowId: "w1",
+                frameHash: `h-${actionCount1}`,
+              });
+            });
+          } else if (msg.type === "execute_action") {
+            actionCount1 += 1;
+            queueMicrotask(() => {
+              session1.handleShellMessage({
+                type: "action_result",
+                requestId: msg.requestId,
+                ok: true,
+              });
+            });
+          }
+        },
+      });
+      await session1.startTask("dom-fb-1", "폴백 테스트 작업");
+      expect(fake1.getCapturedCount()).toBe(1);
+      expect(fake1.getReleased()).toBe(true);
+      expect(actionCount1).toBeGreaterThan(0); // Vision took over and executed clicks
+
+      const fake2 = createFakeBridge();
+      let actionCount2 = 0;
+      let session2!: TaskSession;
+      session2 = new TaskSession({
+        config: cfg,
+        provider: new MockComputerUseProvider(),
+        budget,
+        domBridge: fake2.bridge,
+        send: (msg) => {
+          if (msg.type === "capture_screenshot") {
+            queueMicrotask(() => {
+              session2.handleShellMessage({
+                type: "screenshot_result",
+                requestId: msg.requestId,
+                base64Jpeg: "AAAA",
+                screenWidth: 1440,
+                screenHeight: 900,
+                activeApp: "ego lite",
+                windowId: "w1",
+                frameHash: `c-${actionCount2}`,
+              });
+            });
+          } else if (msg.type === "execute_action") {
+            actionCount2 += 1;
+            queueMicrotask(() => {
+              session2.handleShellMessage({
+                type: "action_result",
+                requestId: msg.requestId,
+                ok: true,
+              });
+            });
+          }
+        },
+      });
+      await session2.startTask("dom-canvas-1", "캔버스에 집 그림 그려줘");
+      expect(fake2.getCapturedCount()).toBe(0); // DOM skipped entirely
+      expect(actionCount2).toBeGreaterThan(0); // Handled by Vision directly
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});

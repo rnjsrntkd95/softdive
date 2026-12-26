@@ -2,6 +2,7 @@ import { resolve } from "node:path";
 import { KeepAwakeGuard } from "./awake.ts";
 import { BudgetTracker } from "./budget.ts";
 import { loadConfig, type SoftdiveConfig } from "./config.ts";
+import { EgoBrowserDomBridge, type DomBridge } from "./dom.ts";
 import {
   GeminiComputerUseProvider,
   MockComputerUseProvider,
@@ -69,6 +70,11 @@ export function startSoftdiveServer(
     disabled: config.mockMode,
     enabled: config.keepAwakeEnabled,
   });
+
+  const domBridge: DomBridge | undefined =
+    config.hybridDomEnabled && !config.mockMode
+      ? new EgoBrowserDomBridge({ spaceName: config.hybridDomSpace })
+      : undefined;
   const onExitCleanup = () => keepAwake.releaseAll();
   process.once("exit", onExitCleanup);
 
@@ -109,6 +115,8 @@ export function startSoftdiveServer(
           verifyWithEscalationModel: config.verifyWithEscalationModel,
           keepAwakeEnabled: keepAwake.isEnabled(),
           keepAwakeActive: keepAwake.isActive(),
+          hybridDomEnabled: config.hybridDomEnabled,
+          hybridDomSpace: config.hybridDomSpace,
           pendingApproval: latestSession?.getPendingApproval() ?? null,
           monthlyUsd: budget.getMonthlyUsd(),
           warnUsd: config.warnUsd,
@@ -236,6 +244,7 @@ export function startSoftdiveServer(
           budget,
           send,
           keepAwake,
+          domBridge,
           onTaskEvent: (evt) => {
             for (const lc of activeLiveControllers) {
               lc.notifyTaskEvent(evt);
