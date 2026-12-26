@@ -2,7 +2,11 @@ import type { Content, Part } from "@google/genai";
 import { BudgetTracker } from "./budget.ts";
 import { shortModelName, type SoftdiveConfig } from "./config.ts";
 import { normalizedToScreen } from "./coordinates.ts";
-import type { ComputerUseProvider, PlannedAction } from "./gemini.ts";
+import {
+  toPartMediaResolution,
+  type ComputerUseProvider,
+  type PlannedAction,
+} from "./gemini.ts";
 import { ensurePngBase64 } from "./image.ts";
 import type {
   AXElementInfo,
@@ -15,7 +19,7 @@ import type {
   ShellToCoreMessage,
 } from "./protocol.ts";
 import { ModelRouter } from "./router.ts";
-import { evaluateActionSafety } from "./safety.ts";
+import { evaluateActionSafety, hasSafetyDecision } from "./safety.ts";
 
 interface PendingRequest<T> {
   resolve: (value: T) => void;
@@ -510,6 +514,7 @@ export class TaskSession {
           },
           hasCoords,
         };
+      case "key_combo":
       case "key_combination":
       case "press_key":
       case "key": {
@@ -615,6 +620,7 @@ export class TaskSession {
         currentShot.base64Jpeg,
         this.config.imageMaxWidth,
       );
+      const mediaResolution = toPartMediaResolution(this.config.mediaResolution);
       history.push({
         role: "user",
         parts: [
@@ -626,6 +632,7 @@ export class TaskSession {
               mimeType: "image/png",
               data: initialPngB64,
             },
+            ...(mediaResolution ? { mediaResolution } : {}),
           },
         ],
       });
@@ -681,6 +688,7 @@ export class TaskSession {
           windowId: currentShot.windowId,
           history,
           maxScreenshotsInContext: this.config.maxScreenshotsInContext,
+          pruneKeepScreenshots: this.config.pruneKeepScreenshots,
           thinkingLevel: this.config.thinkingLevel,
           timeoutMs: this.config.stepTimeoutMs,
         });
@@ -732,6 +740,223 @@ export class TaskSession {
 
         for (const planned of stepOut.actions) {
           if (this.aborted) break;
+
+          if (planned.name === "run_action_batch") {
+            const batchNeedsSafetyAck = hasSafetyDecision(planned.args ?? {});
+            const batchSafety = evaluateActionSafety(planned.name, planned.args ?? {});
+            if (batchSafety.requiresApproval) {
+              const batchIntent =
+                typeof planned.args?.intent === "string" && planned.args.intent.trim().length > 0
+                  ? planned.args.intent.trim()
+                  : "배치 작업";
+              this.emitStatus(
+                "waiting_approval",
+                model,
+                step,
+                `사용자 승인 대기: ${batchSafety.reason}`,
+              );
+              const approved = await this.requestApproval(
+                batchIntent,
+                batchSafety.reason ?? "민감 작업 확인",
+                "run_action_batch",
+              );
+              if (this.aborted) break;
+              if (!approved) {
+                const summary = `사용자 거부로 '${batchIntent}' 작업을 중단했습니다.`;
+                this.send({ type: "overlay_clear" });
+                this.send({
+                  type: "task_finished",
+                  taskId,
+                  status: "stopped",
+                  summary,
+                  steps: stepsDone,
+                  estimatedUsd: this.budget.getTaskUsd(taskId),
+                });
+                this.emitStatus("stopped", model, step, "사용자 거부로 중단");
+                this.onTaskEvent?.({ type: "stopped", taskId, summary });
+                return;
+              }
+              this.emitStatus("running", model, step, "승인됨 - 배치 실행 중...");
+            }
+
+            const rawActions = Array.isArray(planned.args?.actions)
+              ? planned.args.actions.slice(0, 10)
+              : [];
+            let executed = 0;
+            let stoppedReason: string | undefined;
+            const batchActStart = performance.now();
+
+            for (let subIdx = 0; subIdx < rawActions.length; subIdx++) {
+              if (this.aborted) break;
+              const rawSub = rawActions[subIdx];
+              if (!rawSub || typeof rawSub !== "object") continue;
+              const subArgs = rawSub as Record<string, unknown>;
+              const subType =
+                typeof subArgs.type === "string" ? subArgs.type : "wait";
+              const subPlanned: PlannedAction = { name: subType, args: subArgs };
+              const subMapped = this.mapPlannedAction(
+                subPlanned,
+                currentShot.screenWidth,
+                currentShot.screenHeight,
+              );
+              const subIntent = subMapped.params.intent ?? subType;
+
+              let subAxInfo: AXElementInfo | undefined;
+              if (
+                !this.config.disableAX &&
+                subMapped.hasCoords &&
+                subMapped.params.x !== undefined &&
+                subMapped.params.y !== undefined
+              ) {
+                subAxInfo = await this.inspectAX(
+                  subMapped.params.x,
+                  subMapped.params.y,
+                );
+                if (
+                  subAxInfo.available &&
+                  prevWindowId &&
+                  subAxInfo.windowId &&
+                  subAxInfo.windowId !== prevWindowId
+                ) {
+                  axMismatchThisStep = true;
+                  stoppedReason = "stale_window_mismatch";
+                  break;
+                }
+              }
+
+              const subSafety = evaluateActionSafety(
+                subPlanned.name,
+                subPlanned.args,
+                subAxInfo,
+              );
+              if (subSafety.requiresApproval) {
+                this.emitStatus(
+                  "waiting_approval",
+                  model,
+                  step,
+                  `사용자 승인 대기: ${subSafety.reason}`,
+                );
+                const approved = await this.requestApproval(
+                  subIntent,
+                  subSafety.reason ?? "민감 작업 확인",
+                  `${subMapped.action}${subMapped.params.text ? `: "${subMapped.params.text}"` : ""}`,
+                );
+                if (this.aborted) break;
+                if (!approved) {
+                  const summary = `사용자 거부로 '${subIntent}' 작업을 중단했습니다.`;
+                  this.send({ type: "overlay_clear" });
+                  this.send({
+                    type: "task_finished",
+                    taskId,
+                    status: "stopped",
+                    summary,
+                    steps: stepsDone,
+                    estimatedUsd: this.budget.getTaskUsd(taskId),
+                  });
+                  this.emitStatus("stopped", model, step, "사용자 거부로 중단");
+                  this.onTaskEvent?.({ type: "stopped", taskId, summary });
+                  return;
+                }
+                this.emitStatus("running", model, step, "승인됨 - 배치 실행 중...");
+              }
+
+              if (
+                subMapped.hasCoords &&
+                subMapped.params.x !== undefined &&
+                subMapped.params.y !== undefined
+              ) {
+                this.send({
+                  type: "overlay_show",
+                  x: subMapped.params.x,
+                  y: subMapped.params.y,
+                  width: 52,
+                  height: 52,
+                  intent: `${subIntent} (${subIdx + 1}/${rawActions.length})`,
+                  model: shortModelName(model),
+                  step,
+                });
+              }
+
+              const subRes = await this.executeAction(
+                subMapped.action,
+                subMapped.params,
+              );
+              executed += 1;
+              stepsDone += 1;
+              if (!subRes.ok) {
+                stoppedReason = subRes.error ?? "action_failed";
+                break;
+              }
+
+              const rawDelay =
+                typeof subArgs.delay_after_ms === "number"
+                  ? subArgs.delay_after_ms
+                  : this.config.mockMode
+                    ? 0
+                    : subIdx < rawActions.length - 1
+                      ? 80
+                      : 0;
+              const delayMs = Math.min(2000, Math.max(0, Math.round(rawDelay)));
+              if (delayMs > 0 && !this.aborted) {
+                await new Promise((r) => setTimeout(r, delayMs));
+              }
+            }
+
+            if (this.aborted) break;
+            const actMs = Math.round(performance.now() - batchActStart);
+
+            const shotStart = performance.now();
+            currentShot = await this.captureScreenshot();
+            const shotMs = Math.round(performance.now() - shotStart);
+
+            const pngStart = performance.now();
+            const nextPngB64 = await ensurePngBase64(
+              currentShot.base64Jpeg,
+              this.config.imageMaxWidth,
+            );
+            const pngMs = Math.round(performance.now() - pngStart);
+            const pngKB = Math.round((nextPngB64.length * 0.75) / 1024);
+            const stepMs = Math.round(performance.now() - stepStart);
+
+            console.log(
+              `[Softdive] step=${step} model=${shortModelName(model)} thinking=${this.config.thinkingLevel} res=${this.config.mediaResolution} imgW=${this.config.imageMaxWidth} pngKB=${pngKB} batch=${executed}/${rawActions.length}${stoppedReason ? ` stop=${stoppedReason}` : ""} in=${stepOut.usage.promptTokens} cached=${stepOut.usage.cachedTokens} out=${stepOut.usage.outputTokens} think=${stepOut.usage.thinkingTokens} api=${apiMs}ms act=${actMs}ms shot=${shotMs}ms png=${pngMs}ms total=${stepMs}ms cost=$${usageRes.stepUsd.toFixed(4)} ax=${this.config.disableAX ? "off" : "on"}`,
+            );
+
+            responseParts.push({
+              functionResponse: {
+                id: planned.id,
+                name: planned.name,
+                response: stoppedReason
+                  ? {
+                      output: "partial",
+                      executed,
+                      total: rawActions.length,
+                      error: stoppedReason,
+                      activeApp: currentShot.activeApp,
+                      windowId: currentShot.windowId,
+                      ...(batchNeedsSafetyAck ? { safety_acknowledgement: "true" } : {}),
+                    }
+                  : {
+                      output: "ok",
+                      executed,
+                      total: rawActions.length,
+                      activeApp: currentShot.activeApp,
+                      windowId: currentShot.windowId,
+                      ...(batchNeedsSafetyAck ? { safety_acknowledgement: "true" } : {}),
+                    },
+                parts: [
+                  {
+                    inlineData: {
+                      mimeType: "image/png",
+                      data: nextPngB64,
+                    },
+                    ...(mediaResolution ? { mediaResolution } : {}),
+                  },
+                ],
+              },
+            });
+            continue;
+          }
 
           if (planned.name === "annotate_screen") {
             const rawShapes = Array.isArray(planned.args?.shapes)
@@ -811,6 +1036,7 @@ export class TaskSession {
             continue;
           }
 
+          const needsSafetyAck = hasSafetyDecision(planned.args ?? {});
           const mapped = this.mapPlannedAction(
             planned,
             currentShot.screenWidth,
@@ -841,6 +1067,7 @@ export class TaskSession {
                   response: {
                     error: "stale_window_mismatch",
                     message: "활성 창이 변경되어 클릭을 취소하고 화면을 다시 확인합니다.",
+                    ...(needsSafetyAck ? { safety_acknowledgement: "true" } : {}),
                   },
                 },
               });
@@ -921,7 +1148,7 @@ export class TaskSession {
               ? `(${mapped.params.x},${mapped.params.y})`
               : "-";
           console.log(
-            `[Softdive] step=${step} model=${shortModelName(model)} thinking=${this.config.thinkingLevel} imgW=${this.config.imageMaxWidth} pngKB=${pngKB} raw=${planned.name} action=${mapped.action} ${coordText} api=${apiMs}ms act=${actMs}ms shot=${shotMs}ms png=${pngMs}ms total=${stepMs}ms cost=$${usageRes.stepUsd.toFixed(4)} ax=${this.config.disableAX ? "off" : "on"}`,
+            `[Softdive] step=${step} model=${shortModelName(model)} thinking=${this.config.thinkingLevel} res=${this.config.mediaResolution} imgW=${this.config.imageMaxWidth} pngKB=${pngKB} raw=${planned.name} action=${mapped.action} ${coordText} in=${stepOut.usage.promptTokens} cached=${stepOut.usage.cachedTokens} out=${stepOut.usage.outputTokens} think=${stepOut.usage.thinkingTokens} api=${apiMs}ms act=${actMs}ms shot=${shotMs}ms png=${pngMs}ms total=${stepMs}ms cost=$${usageRes.stepUsd.toFixed(4)} ax=${this.config.disableAX ? "off" : "on"}`,
           );
 
           responseParts.push({
@@ -933,14 +1160,19 @@ export class TaskSession {
                     output: "ok",
                     activeApp: currentShot.activeApp,
                     windowId: currentShot.windowId,
+                    ...(needsSafetyAck ? { safety_acknowledgement: "true" } : {}),
                   }
-                : { error: actionRes.error ?? "action_failed" },
+                : {
+                    error: actionRes.error ?? "action_failed",
+                    ...(needsSafetyAck ? { safety_acknowledgement: "true" } : {}),
+                  },
               parts: [
                 {
                   inlineData: {
                     mimeType: "image/png",
                     data: nextPngB64,
                   },
+                  ...(mediaResolution ? { mediaResolution } : {}),
                 },
               ],
             },

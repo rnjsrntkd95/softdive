@@ -3,6 +3,13 @@ import type { AXElementInfo } from "./protocol.ts";
 export interface SafetyEvaluation {
   requiresApproval: boolean;
   reason?: string;
+  hasModelSafetyDecision?: boolean;
+}
+
+export function hasSafetyDecision(args: Record<string, unknown>): boolean {
+  const sd = args.safety_decision;
+  if (typeof sd === "string") return sd.trim().length > 0;
+  return Boolean(sd && typeof sd === "object");
 }
 
 interface SafetyRule {
@@ -86,9 +93,28 @@ export function evaluateActionSafety(
   args: Record<string, unknown>,
   axInfo?: AXElementInfo,
 ): SafetyEvaluation {
+  const modelSafety = hasSafetyDecision(args);
+  const rawSd = args.safety_decision;
+  if (rawSd && typeof rawSd === "object") {
+    const sd = rawSd as { decision?: unknown; explanation?: unknown };
+    if (sd.decision === "require_confirmation") {
+      const explanation =
+        typeof sd.explanation === "string" && sd.explanation.trim().length > 0
+          ? sd.explanation.trim()
+          : "";
+      return {
+        requiresApproval: true,
+        reason: explanation
+          ? `Gemini 안전 확인: ${explanation}`
+          : "Gemini 안전 확인 요청",
+        hasModelSafetyDecision: true,
+      };
+    }
+  }
+
   const candidates = extractCandidateStrings(args, axInfo);
   if (candidates.length === 0) {
-    return { requiresApproval: false };
+    return { requiresApproval: false, hasModelSafetyDecision: modelSafety };
   }
 
   // Always scrutinize typing/keys/clicks/submits against safety rules
@@ -100,10 +126,11 @@ export function evaluateActionSafety(
         return {
           requiresApproval: true,
           reason: rule.label,
+          hasModelSafetyDecision: modelSafety,
         };
       }
     }
   }
 
-  return { requiresApproval: false };
+  return { requiresApproval: false, hasModelSafetyDecision: modelSafety };
 }

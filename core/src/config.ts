@@ -60,6 +60,8 @@ export const LIVE_MODEL_PRICING: Record<string, LiveModelPricing> = {
 
 export type ThinkingLevelSetting = "MINIMAL" | "LOW" | "MEDIUM";
 
+export type MediaResolutionSetting = "LOW" | "MEDIUM" | "HIGH" | "UNSPECIFIED";
+
 export interface SoftdiveConfig {
   port: number;
   host: string;
@@ -73,6 +75,7 @@ export interface SoftdiveConfig {
   liveVideoFps: number;
   liveVoiceName: string;
   thinkingLevel: ThinkingLevelSetting;
+  mediaResolution: MediaResolutionSetting;
   stepTimeoutMs: number;
   imageMaxWidth: number;
   allowEscalation: boolean;
@@ -80,6 +83,7 @@ export interface SoftdiveConfig {
   warnUsd: number;
   limitUsd: number;
   maxScreenshotsInContext: number;
+  pruneKeepScreenshots: number;
   maxStepsPerTask: number;
   usageFilePath: string;
   mockMode: boolean;
@@ -131,6 +135,18 @@ export function loadConfig(overrides?: Partial<SoftdiveConfig>): SoftdiveConfig 
   ).toUpperCase();
   const thinkingLevel: ThinkingLevelSetting =
     rawThinking === "MINIMAL" || rawThinking === "MEDIUM" ? rawThinking : "LOW";
+  const rawMediaRes = (
+    overrides?.mediaResolution ??
+    process.env.SOFTDIVE_MEDIA_RESOLUTION ??
+    "MEDIUM"
+  ).toUpperCase();
+  const mediaResolution: MediaResolutionSetting =
+    rawMediaRes === "LOW" ||
+    rawMediaRes === "MEDIUM" ||
+    rawMediaRes === "HIGH" ||
+    rawMediaRes === "UNSPECIFIED"
+      ? rawMediaRes
+      : "MEDIUM";
   const stepTimeoutMs =
     overrides?.stepTimeoutMs ?? parseNumber(process.env.SOFTDIVE_STEP_TIMEOUT_MS, 18_000);
   const rawMaxW = overrides?.imageMaxWidth ?? parseNumber(process.env.SOFTDIVE_IMAGE_MAX_WIDTH, 960);
@@ -142,7 +158,26 @@ export function loadConfig(overrides?: Partial<SoftdiveConfig>): SoftdiveConfig 
     Math.max(2, Math.round(parseNumber(process.env.SOFTDIVE_ESCALATION_THRESHOLD, 4)));
   const warnUsd = overrides?.warnUsd ?? parseNumber(process.env.SOFTDIVE_WARN_USD, 30);
   const limitUsd = overrides?.limitUsd ?? parseNumber(process.env.SOFTDIVE_LIMIT_USD, 35);
-  const maxScreenshotsInContext = overrides?.maxScreenshotsInContext ?? 4;
+  const maxScreenshotsInContext = Math.min(
+    16,
+    Math.max(
+      2,
+      Math.round(
+        overrides?.maxScreenshotsInContext ??
+          parseNumber(process.env.SOFTDIVE_MAX_SCREENSHOTS, 8),
+      ),
+    ),
+  );
+  const pruneKeepScreenshots = Math.min(
+    maxScreenshotsInContext,
+    Math.max(
+      1,
+      Math.round(
+        overrides?.pruneKeepScreenshots ??
+          parseNumber(process.env.SOFTDIVE_PRUNE_KEEP_SCREENSHOTS, 2),
+      ),
+    ),
+  );
   const maxStepsPerTask = overrides?.maxStepsPerTask ?? 20;
   const usageFilePath =
     overrides?.usageFilePath ??
@@ -163,6 +198,7 @@ export function loadConfig(overrides?: Partial<SoftdiveConfig>): SoftdiveConfig 
     liveVideoFps,
     liveVoiceName,
     thinkingLevel,
+    mediaResolution,
     stepTimeoutMs,
     imageMaxWidth,
     allowEscalation,
@@ -170,6 +206,7 @@ export function loadConfig(overrides?: Partial<SoftdiveConfig>): SoftdiveConfig 
     warnUsd,
     limitUsd,
     maxScreenshotsInContext,
+    pruneKeepScreenshots,
     maxStepsPerTask,
     usageFilePath,
     mockMode,

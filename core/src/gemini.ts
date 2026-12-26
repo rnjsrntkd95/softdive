@@ -1,13 +1,31 @@
 import {
   Environment,
   GoogleGenAI,
+  PartMediaResolutionLevel,
   ThinkingLevel,
   Type,
   type Content,
   type Part,
+  type PartMediaResolution,
 } from "@google/genai";
 import type { TokenUsage } from "./budget.ts";
-import type { ThinkingLevelSetting } from "./config.ts";
+import type { MediaResolutionSetting, ThinkingLevelSetting } from "./config.ts";
+
+export function toPartMediaResolution(
+  setting: MediaResolutionSetting,
+): PartMediaResolution | undefined {
+  switch (setting) {
+    case "LOW":
+      return { level: PartMediaResolutionLevel.MEDIA_RESOLUTION_LOW };
+    case "MEDIUM":
+      return { level: PartMediaResolutionLevel.MEDIA_RESOLUTION_MEDIUM };
+    case "HIGH":
+      return { level: PartMediaResolutionLevel.MEDIA_RESOLUTION_HIGH };
+    case "UNSPECIFIED":
+    default:
+      return undefined;
+  }
+}
 
 export interface PlannedAction {
   id?: string;
@@ -25,6 +43,7 @@ export interface ProviderStepInput {
   windowId: string;
   history: Content[];
   maxScreenshotsInContext: number;
+  pruneKeepScreenshots?: number;
   thinkingLevel?: ThinkingLevelSetting;
   timeoutMs?: number;
 }
@@ -41,12 +60,16 @@ export interface ComputerUseProvider {
 }
 
 /**
- * Keeps only the most recent `maxImages` inline images across conversation
- * history while preserving text, functionCall, and functionResponse structure.
+ * Prefix-cache-friendly screenshot pruner.
+ * - Keeps `history` completely untouched while image count <= `maxImages`
+ *   so Gemini's implicit prefix cache hits across turns.
+ * - When image count exceeds `maxImages`, compacts down to `keepAfterPrune`
+ *   (defaults to `maxImages` for backward compatibility).
  */
 export function pruneOldScreenshots(
   history: Content[],
   maxImages: number,
+  keepAfterPrune?: number,
 ): Content[] {
   const limit = Math.max(1, maxImages);
   const locations: Array<{
@@ -77,7 +100,11 @@ export function pruneOldScreenshots(
     return history;
   }
 
-  const dropCount = locations.length - limit;
+  const keep =
+    keepAfterPrune !== undefined
+      ? Math.max(1, Math.min(limit, keepAfterPrune))
+      : limit;
+  const dropCount = locations.length - keep;
   const toDrop = locations.slice(0, dropCount);
 
   // Clone only what we need to mutate
@@ -148,6 +175,7 @@ export class GeminiComputerUseProvider implements ComputerUseProvider {
     const contents = pruneOldScreenshots(
       input.history,
       input.maxScreenshotsInContext,
+      input.pruneKeepScreenshots,
     );
     const timeoutMs = input.timeoutMs ?? 18_000;
     const level = this.resolveThinkingLevel(input);
@@ -169,7 +197,7 @@ export class GeminiComputerUseProvider implements ComputerUseProvider {
               thinkingLevel: level,
             },
             systemInstruction:
-              "You are Softdive, a calm, safe, accurate macOS desktop assistant. Always include a short Korean `intent` explaining what you are about to do. Prefer accurate single steps over reckless rapid clicks. For drawing on a canvas, use `drag_and_drop` for single lines or `draw_path` for multi-point strokes in one turn. To visually highlight or sketch guides directly on the screen overlay without clicking, use `annotate_screen`.",
+              "You are Softdive, a calm, safe, accurate macOS desktop assistant. Always include a short Korean `intent` explaining what you are about to do. Prefer `run_action_batch` whenever 2+ consecutive actions are deterministic and all targets are already visible on screen (for example: clicking a spreadsheet cell, typing, pressing Tab, typing the next cell, pressing Enter, or click+type+Enter) to minimize API calls and latency. Use single-step actions when the next target depends on dynamic UI that is not yet visible. For drawing on a canvas, use `drag_and_drop` for single lines or `draw_path` for multi-point strokes in one turn. To visually highlight or sketch guides directly on the screen overlay without clicking, use `annotate_screen`.",
             tools: [
               {
                 computerUse: {
@@ -179,6 +207,49 @@ export class GeminiComputerUseProvider implements ComputerUseProvider {
               },
               {
                 functionDeclarations: [
+                  {
+                    name: "run_action_batch",
+                    description:
+                      "Execute up to 10 deterministic desktop actions sequentially in ONE turn (reduces API calls and cost). Stops early if a window changes or an action fails, then returns a single fresh screenshot.",
+                    parameters: {
+                      type: Type.OBJECT,
+                      properties: {
+                        actions: {
+                          type: Type.ARRAY,
+                          description: "Ordered list of actions (max 10).",
+                          items: {
+                            type: Type.OBJECT,
+                            properties: {
+                              type: {
+                                type: Type.STRING,
+                                description:
+                                  "One of: click, double_click, right_click, move, drag, type, key_combo, scroll, wait",
+                              },
+                              x: { type: Type.NUMBER },
+                              y: { type: Type.NUMBER },
+                              end_x: { type: Type.NUMBER },
+                              end_y: { type: Type.NUMBER },
+                              text: { type: Type.STRING },
+                              clear_before_typing: { type: Type.BOOLEAN },
+                              press_enter: { type: Type.BOOLEAN },
+                              keys: { type: Type.STRING },
+                              direction: { type: Type.STRING },
+                              magnitude: { type: Type.NUMBER },
+                              duration_ms: { type: Type.NUMBER },
+                              delay_after_ms: { type: Type.NUMBER },
+                              intent: { type: Type.STRING },
+                            },
+                            required: ["type"],
+                          },
+                        },
+                        intent: {
+                          type: Type.STRING,
+                          description: "Short Korean summary of the batch.",
+                        },
+                      },
+                      required: ["actions", "intent"],
+                    },
+                  },
                   {
                     name: "draw_path",
                     description:
@@ -325,6 +396,58 @@ export class MockComputerUseProvider implements ComputerUseProvider {
 
     const isSensitivePrompt = /결제|삭제|전송|pay|delete|send/i.test(input.prompt);
     const isDrawingPrompt = /그림|그려|드로잉|draw|canvas|스케치/i.test(input.prompt);
+    const isBatchPrompt = /배치|엑셀|batch|excel/i.test(input.prompt);
+
+    if (isBatchPrompt) {
+      if (input.step === 1) {
+        return {
+          actions: [
+            {
+              id: `mock-batch-${input.taskId}-1`,
+              name: "run_action_batch",
+              args: {
+                intent: "엑셀 셀 3개 연속 입력 배치",
+                actions: [
+                  {
+                    type: "click",
+                    x: 400,
+                    y: 300,
+                    intent: "첫 번째 셀 클릭",
+                  },
+                  {
+                    type: "type",
+                    text: isSensitivePrompt ? "최종 결제 확인" : "Softdive",
+                    intent: isSensitivePrompt ? "결제 확인 문구 입력" : "이름 입력",
+                  },
+                  {
+                    type: "key_combo",
+                    keys: "Tab",
+                    intent: "다음 셀로 이동",
+                  },
+                ],
+              },
+            },
+          ],
+          usage: {
+            promptTokens: 3200,
+            cachedTokens: 0,
+            outputTokens: 200,
+            thinkingTokens: 80,
+          },
+        };
+      }
+
+      return {
+        actions: [],
+        finalText: `[Mock] '${input.prompt}' 배치 작업을 1턴에 완료했습니다.`,
+        usage: {
+          promptTokens: 3800,
+          cachedTokens: 3100,
+          outputTokens: 90,
+          thinkingTokens: 40,
+        },
+      };
+    }
 
     if (isDrawingPrompt) {
       if (input.step === 1) {

@@ -3,12 +3,14 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BudgetTracker, calculateCostUsd } from "../src/budget.ts";
+import { loadConfig } from "../src/config.ts";
 import { normalizedToScreen } from "../src/coordinates.ts";
-import { pruneOldScreenshots } from "../src/gemini.ts";
+import { pruneOldScreenshots, type ComputerUseProvider } from "../src/gemini.ts";
 import { startSoftdiveServer } from "../src/index.ts";
 import type { CoreToShellMessage } from "../src/protocol.ts";
 import { ModelRouter } from "../src/router.ts";
 import { evaluateActionSafety } from "../src/safety.ts";
+import { TaskSession } from "../src/session.ts";
 import type { Content } from "@google/genai";
 
 describe("coordinates", () => {
@@ -118,6 +120,122 @@ describe("safety", () => {
       }).requiresApproval,
     ).toBe(false);
   });
+
+  test("handles Gemini safety_decision require_confirmation and regular flags", () => {
+    const confirmEval = evaluateActionSafety("click", {
+      x: 500,
+      y: 500,
+      intent: "버튼 클릭",
+      safety_decision: {
+        decision: "require_confirmation",
+        explanation: "Potential sensitive click",
+      },
+    });
+    expect(confirmEval.requiresApproval).toBe(true);
+    expect(confirmEval.hasModelSafetyDecision).toBe(true);
+    expect(confirmEval.reason).toContain("Potential sensitive click");
+
+    const regularEval = evaluateActionSafety("click", {
+      x: 500,
+      y: 500,
+      intent: "일반 클릭",
+      safety_decision: { decision: "regular" },
+    });
+    expect(regularEval.requiresApproval).toBe(false);
+    expect(regularEval.hasModelSafetyDecision).toBe(true);
+  });
+
+  test("acknowledges safety_decision with safety_acknowledgement='true' in functionResponse after approval", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "softdive-safety-ack-"));
+    try {
+      let capturedAck: unknown = undefined;
+      let approvalSeen = false;
+      const provider: ComputerUseProvider = {
+        async nextStep(input) {
+          if (input.step === 1) {
+            return {
+              actions: [
+                {
+                  id: "sd-call-1",
+                  name: "click",
+                  args: {
+                    x: 400,
+                    y: 400,
+                    intent: "확인 클릭",
+                    safety_decision: {
+                      decision: "require_confirmation",
+                      explanation: "confirm",
+                    },
+                  },
+                },
+              ],
+              usage: { promptTokens: 100, cachedTokens: 0, outputTokens: 20, thinkingTokens: 0 },
+            };
+          }
+          const lastMsg = input.history[input.history.length - 1];
+          const fr = lastMsg?.parts?.[0]?.functionResponse?.response as
+            | Record<string, unknown>
+            | undefined;
+          capturedAck = fr?.safety_acknowledgement;
+          return {
+            actions: [],
+            finalText: "완료",
+            usage: { promptTokens: 100, cachedTokens: 0, outputTokens: 10, thinkingTokens: 0 },
+          };
+        },
+      };
+
+      const budget = new BudgetTracker({
+        filePath: join(dir, "usage.json"),
+        warnUsd: 30,
+        limitUsd: 35,
+      });
+      const config = loadConfig({
+        mockMode: true,
+        disableAX: true,
+        usageFilePath: join(dir, "usage.json"),
+      });
+
+      const session = new TaskSession({
+        config,
+        provider,
+        budget,
+        send: (msg) => {
+          if (msg.type === "capture_screenshot") {
+            session.handleShellMessage({
+              type: "screenshot_result",
+              requestId: msg.requestId,
+              base64Jpeg: "ZmFrZQ==",
+              frameHash: "h1",
+              activeApp: "Test",
+              windowId: "w1",
+              screenWidth: 1440,
+              screenHeight: 900,
+            });
+          } else if (msg.type === "request_approval") {
+            approvalSeen = true;
+            session.handleShellMessage({
+              type: "approval_response",
+              requestId: msg.requestId,
+              approved: true,
+            });
+          } else if (msg.type === "execute_action") {
+            session.handleShellMessage({
+              type: "action_result",
+              requestId: msg.requestId,
+              ok: true,
+            });
+          }
+        },
+      });
+
+      await session.startTask("sd-task-1", "안전 확인 테스트");
+      expect(approvalSeen).toBe(true);
+      expect(capturedAck).toBe("true");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });
 
 describe("router", () => {
@@ -165,6 +283,37 @@ describe("screenshot sliding window", () => {
     expect(remainingImages.length).toBe(4);
     expect(remainingImages[0].inlineData?.data).toBe("img-2");
     expect(remainingImages[3].inlineData?.data).toBe("img-5");
+  });
+
+  test("preserves prefix untouched up to high-water mark then compacts to keepAfterPrune", () => {
+    const history8: Content[] = Array.from({ length: 8 }, (_, i) => ({
+      role: "user",
+      parts: [
+        { text: `step ${i}` },
+        { inlineData: { mimeType: "image/png", data: `img-${i}` } },
+      ],
+    }));
+
+    const untouched = pruneOldScreenshots(history8, 8, 2);
+    expect(untouched).toBe(history8); // exact same reference -> prefix cache intact
+
+    const history9: Content[] = [
+      ...history8,
+      {
+        role: "user",
+        parts: [
+          { text: "step 8" },
+          { inlineData: { mimeType: "image/png", data: "img-8" } },
+        ],
+      },
+    ];
+    const compacted = pruneOldScreenshots(history9, 8, 2);
+    const remainingImages = compacted.flatMap((c) =>
+      (c.parts ?? []).filter((p) => p.inlineData?.mimeType?.startsWith("image/")),
+    );
+    expect(remainingImages.length).toBe(2);
+    expect(remainingImages[0].inlineData?.data).toBe("img-7");
+    expect(remainingImages[1].inlineData?.data).toBe("img-8");
   });
 });
 
@@ -551,6 +700,233 @@ describe("mock websocket integration", () => {
       expect(receivedTypes).toContain("overlay_draw");
       expect(receivedActions).toEqual(["drag", "draw_path"]);
       expect(drawPathPoints).toBe(3);
+    } finally {
+      srv.stop();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("runs run_action_batch in 1 turn with only 2 screenshots total (initial + post-batch)", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "softdive-batch-"));
+    const srv = startSoftdiveServer({
+      port: 0,
+      mockMode: true,
+      usageFilePath: join(dir, "usage.json"),
+    });
+
+    const executedActions: string[] = [];
+    let screenshotCount = 0;
+
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const ws = new WebSocket(`ws://${srv.host}:${srv.port}`);
+        const timer = setTimeout(() => {
+          ws.close();
+          reject(new Error("batch integration test timed out"));
+        }, 5000);
+
+        ws.onopen = () => {
+          ws.send(JSON.stringify({ type: "hello", screenWidth: 1440, screenHeight: 900, scaleFactor: 2 }));
+          ws.send(JSON.stringify({ type: "start_task", taskId: "batch-1", prompt: "미니 엑셀 배치 입력" }));
+        };
+
+        ws.onmessage = (event) => {
+          const msg = JSON.parse(String(event.data)) as CoreToShellMessage;
+          if (msg.type === "capture_screenshot") {
+            screenshotCount += 1;
+            ws.send(
+              JSON.stringify({
+                type: "screenshot_result",
+                requestId: msg.requestId,
+                base64Jpeg: "ZmFrZQ==",
+                frameHash: `hash-batch-${screenshotCount}`,
+                activeApp: "Google Chrome",
+                windowId: "win-excel",
+                screenWidth: 1440,
+                screenHeight: 900,
+              }),
+            );
+          } else if (msg.type === "ax_inspect") {
+            ws.send(
+              JSON.stringify({
+                type: "ax_inspect_result",
+                requestId: msg.requestId,
+                role: "AXTextField",
+                title: "셀",
+                label: "",
+                windowId: "win-excel",
+                available: true,
+              }),
+            );
+          } else if (msg.type === "execute_action") {
+            executedActions.push(msg.action);
+            ws.send(JSON.stringify({ type: "action_result", requestId: msg.requestId, ok: true }));
+          } else if (msg.type === "task_finished") {
+            clearTimeout(timer);
+            expect(msg.status).toBe("completed");
+            expect(msg.steps).toBe(3);
+            ws.close();
+            resolve();
+          }
+        };
+
+        ws.onerror = () => reject(new Error("WebSocket error"));
+      });
+
+      expect(executedActions).toEqual(["click", "type", "key_combo"]);
+      expect(screenshotCount).toBe(2);
+    } finally {
+      srv.stop();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("stops run_action_batch mid-batch when user rejects sensitive action approval", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "softdive-batch-safe-"));
+    const srv = startSoftdiveServer({
+      port: 0,
+      mockMode: true,
+      usageFilePath: join(dir, "usage.json"),
+    });
+
+    const executedActions: string[] = [];
+    let approvalRequested = false;
+
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const ws = new WebSocket(`ws://${srv.host}:${srv.port}`);
+        const timer = setTimeout(() => {
+          ws.close();
+          reject(new Error("batch safety test timed out"));
+        }, 5000);
+
+        ws.onopen = () => {
+          ws.send(JSON.stringify({ type: "hello", screenWidth: 1440, screenHeight: 900, scaleFactor: 2 }));
+          ws.send(JSON.stringify({ type: "start_task", taskId: "batch-safe-1", prompt: "미니 엑셀 배치 결제" }));
+        };
+
+        ws.onmessage = (event) => {
+          const msg = JSON.parse(String(event.data)) as CoreToShellMessage;
+          if (msg.type === "capture_screenshot") {
+            ws.send(
+              JSON.stringify({
+                type: "screenshot_result",
+                requestId: msg.requestId,
+                base64Jpeg: "ZmFrZQ==",
+                frameHash: "hash-safe-1",
+                activeApp: "Google Chrome",
+                windowId: "win-excel",
+                screenWidth: 1440,
+                screenHeight: 900,
+              }),
+            );
+          } else if (msg.type === "ax_inspect") {
+            ws.send(
+              JSON.stringify({
+                type: "ax_inspect_result",
+                requestId: msg.requestId,
+                role: "AXTextField",
+                title: "셀",
+                label: "",
+                windowId: "win-excel",
+                available: true,
+              }),
+            );
+          } else if (msg.type === "request_approval") {
+            approvalRequested = true;
+            ws.send(JSON.stringify({ type: "approval_response", requestId: msg.requestId, approved: false }));
+          } else if (msg.type === "execute_action") {
+            executedActions.push(msg.action);
+            ws.send(JSON.stringify({ type: "action_result", requestId: msg.requestId, ok: true }));
+          } else if (msg.type === "task_finished") {
+            clearTimeout(timer);
+            expect(msg.status).toBe("stopped");
+            ws.close();
+            resolve();
+          }
+        };
+
+        ws.onerror = () => reject(new Error("WebSocket error"));
+      });
+
+      expect(approvalRequested).toBe(true);
+      expect(executedActions).toEqual(["click"]);
+    } finally {
+      srv.stop();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("aborts run_action_batch immediately on AX stale_window_mismatch without executing actions", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "softdive-batch-ax-"));
+    const srv = startSoftdiveServer({
+      port: 0,
+      mockMode: true,
+      usageFilePath: join(dir, "usage.json"),
+    });
+
+    const executedActions: string[] = [];
+    let shotCount = 0;
+
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const ws = new WebSocket(`ws://${srv.host}:${srv.port}`);
+        const timer = setTimeout(() => {
+          ws.close();
+          reject(new Error("batch AX mismatch test timed out"));
+        }, 5000);
+
+        ws.onopen = () => {
+          ws.send(JSON.stringify({ type: "hello", screenWidth: 1440, screenHeight: 900, scaleFactor: 2 }));
+          ws.send(JSON.stringify({ type: "start_task", taskId: "batch-ax-1", prompt: "미니 엑셀 배치 입력" }));
+        };
+
+        ws.onmessage = (event) => {
+          const msg = JSON.parse(String(event.data)) as CoreToShellMessage;
+          if (msg.type === "capture_screenshot") {
+            shotCount += 1;
+            ws.send(
+              JSON.stringify({
+                type: "screenshot_result",
+                requestId: msg.requestId,
+                base64Jpeg: "ZmFrZQ==",
+                frameHash: `hash-ax-${shotCount}`,
+                activeApp: "Google Chrome",
+                windowId: "win-excel",
+                screenWidth: 1440,
+                screenHeight: 900,
+              }),
+            );
+          } else if (msg.type === "ax_inspect") {
+            // Different windowId triggers stale_window_mismatch
+            ws.send(
+              JSON.stringify({
+                type: "ax_inspect_result",
+                requestId: msg.requestId,
+                role: "AXButton",
+                title: "다른 창",
+                label: "",
+                windowId: "win-other-popup",
+                available: true,
+              }),
+            );
+          } else if (msg.type === "execute_action") {
+            executedActions.push(msg.action);
+            ws.send(JSON.stringify({ type: "action_result", requestId: msg.requestId, ok: true }));
+          } else if (msg.type === "task_finished") {
+            clearTimeout(timer);
+            expect(msg.status).toBe("completed");
+            expect(msg.steps).toBe(0);
+            ws.close();
+            resolve();
+          }
+        };
+
+        ws.onerror = () => reject(new Error("WebSocket error"));
+      });
+
+      expect(executedActions).toEqual([]);
+      expect(shotCount).toBe(2);
     } finally {
       srv.stop();
       rmSync(dir, { recursive: true, force: true });
