@@ -91,8 +91,10 @@ export interface SoftdiveConfig {
   liveVideoFps: number;
   liveVoiceName: string;
   thinkingLevel: ThinkingLevelSetting;
+  cruiseThinkingLevel: ThinkingLevelSetting;
   adaptiveThinking: boolean;
   recoveryThinkingLevel: ThinkingLevelSetting;
+  fastDomModel: string;
   mediaResolution: MediaResolutionSetting;
   stepTimeoutMs: number;
   imageMaxWidth: number;
@@ -167,6 +169,18 @@ export function loadConfig(overrides?: Partial<SoftdiveConfig>): SoftdiveConfig 
     rawThinking === "HIGH"
       ? rawThinking
       : "MEDIUM";
+  const rawCruiseThinking = (
+    overrides?.cruiseThinkingLevel ??
+    process.env.SOFTDIVE_CRUISE_THINKING_LEVEL ??
+    "LOW"
+  ).toUpperCase();
+  const cruiseThinkingLevel: ThinkingLevelSetting =
+    rawCruiseThinking === "MINIMAL" ||
+    rawCruiseThinking === "LOW" ||
+    rawCruiseThinking === "MEDIUM" ||
+    rawCruiseThinking === "HIGH"
+      ? rawCruiseThinking
+      : "LOW";
   const adaptiveThinking =
     overrides?.adaptiveThinking ??
     process.env.SOFTDIVE_ADAPTIVE_THINKING !== "0";
@@ -182,6 +196,11 @@ export function loadConfig(overrides?: Partial<SoftdiveConfig>): SoftdiveConfig 
     rawRecoveryThinking === "HIGH"
       ? rawRecoveryThinking
       : "HIGH";
+  const fastDomModel = (
+    overrides?.fastDomModel ??
+    process.env.SOFTDIVE_FAST_DOM_MODEL ??
+    ""
+  ).trim();
   const rawMediaRes = (
     overrides?.mediaResolution ??
     process.env.SOFTDIVE_MEDIA_RESOLUTION ??
@@ -275,8 +294,10 @@ export function loadConfig(overrides?: Partial<SoftdiveConfig>): SoftdiveConfig 
     liveVideoFps,
     liveVoiceName,
     thinkingLevel,
+    cruiseThinkingLevel,
     adaptiveThinking,
     recoveryThinkingLevel,
+    fastDomModel,
     mediaResolution,
     stepTimeoutMs,
     imageMaxWidth,

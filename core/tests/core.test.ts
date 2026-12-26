@@ -67,8 +67,10 @@ describe("budget", () => {
       "SOFTDIVE_DEFAULT_MODEL",
       "SOFTDIVE_ESCALATION_MODEL",
       "SOFTDIVE_THINKING_LEVEL",
+      "SOFTDIVE_CRUISE_THINKING_LEVEL",
       "SOFTDIVE_ADAPTIVE_THINKING",
       "SOFTDIVE_RECOVERY_THINKING_LEVEL",
+      "SOFTDIVE_FAST_DOM_MODEL",
       "SOFTDIVE_STEP_TIMEOUT_MS",
       "SOFTDIVE_MEDIA_RESOLUTION",
       "SOFTDIVE_ALLOW_ESCALATION",
@@ -88,9 +90,11 @@ describe("budget", () => {
       expect(def.defaultModel).toBe("gemini-helium");
       expect(def.escalationModel).toBe("gemini-helium");
       expect(def.thinkingLevel).toBe("MEDIUM");
+      expect(def.cruiseThinkingLevel).toBe("LOW");
       expect(def.stepTimeoutMs).toBe(25_000);
       expect(def.adaptiveThinking).toBe(true);
       expect(def.recoveryThinkingLevel).toBe("HIGH");
+      expect(def.fastDomModel).toBe("");
       expect(def.mediaResolution).toBe("MEDIUM");
       expect(def.maxScreenshotsInContext).toBe(20);
       expect(def.pruneKeepScreenshots).toBe(4);
@@ -1603,11 +1607,42 @@ describe("thinking level router", () => {
     expect(alreadyHigh.update({ frameChanged: true, axMismatch: false }).level).toBe("HIGH");
   });
 
+  test("supports 3-gear cruise MEDIUM -> LOW -> HIGH (stuck) -> MEDIUM (recovered)", () => {
+    const tr = new ThinkingLevelRouter("MEDIUM", "HIGH", {
+      enabled: true,
+      unchangedThreshold: 2,
+      cruiseLevel: "LOW",
+    });
+    expect(tr.getCurrentLevel()).toBe("MEDIUM");
+    expect(tr.update({ frameChanged: true, axMismatch: false })).toEqual({
+      level: "LOW",
+      changed: true,
+      reason: "cruise",
+    });
+    expect(tr.isEscalated()).toBe(false);
+
+    expect(tr.update({ frameChanged: false, axMismatch: false }).level).toBe("LOW");
+    expect(tr.update({ frameChanged: false, axMismatch: false })).toEqual({
+      level: "HIGH",
+      changed: true,
+      reason: "stuck_frames",
+    });
+    expect(tr.isEscalated()).toBe(true);
+
+    expect(tr.update({ frameChanged: true, axMismatch: false }).level).toBe("HIGH");
+    expect(tr.update({ frameChanged: true, axMismatch: false })).toEqual({
+      level: "MEDIUM",
+      changed: true,
+      reason: "recovered",
+    });
+  });
+
   test("TaskSession passes MEDIUM (25s) -> HIGH (35s) on stuck frames -> MEDIUM on recovery", async () => {
     const dir = mkdtempSync(join(tmpdir(), "softdive-adaptive-"));
     try {
       const cfg = loadConfig({
         thinkingLevel: "MEDIUM",
+        cruiseThinkingLevel: "MEDIUM",
         adaptiveThinking: true,
         recoveryThinkingLevel: "HIGH",
         stepTimeoutMs: 25_000,

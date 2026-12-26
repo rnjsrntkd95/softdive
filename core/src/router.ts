@@ -136,6 +136,7 @@ export interface ThinkingRouterSignal {
 export interface ThinkingLevelRouterOptions {
   enabled?: boolean;
   unchangedThreshold?: number;
+  cruiseLevel?: ThinkingLevelSetting;
 }
 
 export interface ThinkingRouterUpdate {
@@ -146,6 +147,7 @@ export interface ThinkingRouterUpdate {
 
 export class ThinkingLevelRouter {
   private readonly baseLevel: ThinkingLevelSetting;
+  private readonly cruiseLevel: ThinkingLevelSetting;
   private readonly recoveryLevel: ThinkingLevelSetting;
   private readonly enabled: boolean;
   private readonly unchangedThreshold: number;
@@ -160,6 +162,11 @@ export class ThinkingLevelRouter {
     options?: ThinkingLevelRouterOptions,
   ) {
     this.baseLevel = baseLevel;
+    const requestedCruise = options?.cruiseLevel ?? baseLevel;
+    this.cruiseLevel =
+      THINKING_RANK[requestedCruise] <= THINKING_RANK[baseLevel]
+        ? requestedCruise
+        : baseLevel;
     this.recoveryLevel =
       THINKING_RANK[recoveryLevel] >= THINKING_RANK[baseLevel]
         ? recoveryLevel
@@ -174,7 +181,7 @@ export class ThinkingLevelRouter {
   }
 
   public isEscalated(): boolean {
-    return this.currentLevel !== this.baseLevel;
+    return THINKING_RANK[this.currentLevel] > THINKING_RANK[this.baseLevel];
   }
 
   public getLastReason(): string | null {
@@ -252,7 +259,7 @@ export class ThinkingLevelRouter {
     this.consecutiveChangedFrames += 1;
 
     if (
-      this.currentLevel !== this.baseLevel &&
+      THINKING_RANK[this.currentLevel] > THINKING_RANK[this.baseLevel] &&
       this.consecutiveChangedFrames >= 2
     ) {
       this.currentLevel = this.baseLevel;
@@ -261,6 +268,20 @@ export class ThinkingLevelRouter {
         level: this.currentLevel,
         changed: true,
         reason: "recovered",
+      };
+    }
+
+    if (
+      this.currentLevel === this.baseLevel &&
+      this.cruiseLevel !== this.baseLevel &&
+      this.consecutiveChangedFrames >= 1
+    ) {
+      this.currentLevel = this.cruiseLevel;
+      this.lastReason = "cruise";
+      return {
+        level: this.currentLevel,
+        changed: true,
+        reason: "cruise",
       };
     }
 

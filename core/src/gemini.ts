@@ -74,11 +74,15 @@ export interface ComputerUseProvider {
 /**
  * Concise system instruction for Stage 3 DOM Text-First Hybrid mode.
  */
-export const SOFTDIVE_DOM_SYSTEM_INSTRUCTION = `You are Softdive, a calm, safe, accurate browser assistant operating in DOM text-first mode. Always include a short Korean \`intent\` explaining each action.
+export const SOFTDIVE_DOM_SYSTEM_INSTRUCTION = `You are Softdive, a calm, safe, fast, accurate browser assistant operating in DOM text-first mode. Always include a short Korean \`intent\` explaining each action.
 - Inspect the \`[DOM Snapshot]\` text and \`@eN\` interactive element refs.
-- Batch deterministic clicks, fills, selects, and key presses in ONE \`dom_act_batch\` call whenever targets are already listed in the snapshot. Note: for \`<select>\`, pass the option \`value\` or visible \`label\`.
+- Supported ops in \`dom_act_batch\`: \`goto(url)\`, \`click(ref)\`, \`fill(ref, value)\`, \`select(ref, value)\`, \`press(key)\`, \`scroll(direction, amount)\`, \`wait(duration_ms)\`.
+- Use \`goto(url)\` directly to navigate to a website (even from \`about:blank\`) without falling back to Vision!
+- Use \`scroll(direction="down", amount=650)\` to smoothly scroll feeds and read reviews. Avoid standalone \`wait\` turns unless a page clearly says "loading".
+- Batch deterministic sequences in ONE \`dom_act_batch\` call (e.g., \`fill\` search + \`press\` Enter, or multiple clicks + inputs). For \`<select>\`, pass option \`value\` or visible \`label\`.
 - Strictly evaluate multi-condition filters (exclude trap rows), double-check sums and branch thresholds (< vs <=).
 - After each batch, inspect the refreshed \`[DOM Snapshot]\` carefully. Never finish until every requested row, input value, select option, and checklist badge (\`PASS\`) is satisfied.
+- If a login wall or CAPTCHA blocks progress, stop immediately and report it without bypassing.
 - If a task requires drawing, visual canvas interaction, or targets missing from DOM, call \`fallback_to_vision\`.
 - For irreversible final actions (submit/delete/payment), still issue the click cleanly — Softdive's Safety Guard handles user confirmation automatically (do NOT ask in plain text instead of calling the action).`;
 
@@ -86,8 +90,9 @@ export const SOFTDIVE_DOM_SYSTEM_INSTRUCTION = `You are Softdive, a calm, safe, 
  * Concise, deterministic system instruction tuned for low cold-start tokens
  * while preserving batching, precision, reasoning, and verification quality.
  */
-export const SOFTDIVE_SYSTEM_INSTRUCTION = `You are Softdive, a calm, safe, accurate macOS desktop assistant. Always include a short Korean \`intent\` explaining each action.
-- Batching: prefer \`run_action_batch\` whenever 2+ consecutive actions are deterministic and targets stay fixed (e.g., spreadsheet cell click/type/Tab/Enter, clicking fixed-width table buttons + typing a sum, form fills, Command+L/URL/Return). Do NOT batch subsequent clicks if a click reflows/shifts table columns, and do NOT bundle native \`<select>\` dropdown option selection or the final Submit click into the same batch as earlier edits—open the dropdown separately (click option or Down/Return), confirm every row/selection/checklist badge reads \`PASS\` in the fresh screenshot, and only then submit and finish.
+export const SOFTDIVE_SYSTEM_INSTRUCTION = `You are Softdive, a calm, safe, fast, accurate macOS desktop assistant. Always include a short Korean \`intent\` explaining each action.
+- Batching: prefer \`run_action_batch\` whenever 2+ consecutive actions are deterministic and targets stay fixed (pack 4-12 actions for games, forms, scrolling, spreadsheet cells, or Command+L/URL/Return). Do NOT batch subsequent clicks if a click reflows/shifts table columns, and do NOT bundle native \`<select>\` dropdown option selection or the final Submit click into the same batch as earlier edits.
+- Speed: avoid standalone \`wait\` turns — Softdive auto-settles after Enter/navigation. Act decisively in batches for fluid motion.
 - Precision & recovery: aim at the exact center of 18-24px buttons and row-specific \`+\` icons. If a window is covered or off-center, scroll or drag its title bar first. Avoid reset/cancel buttons unless asked. If the screen is locked (\`loginwindow\`), stop and report it.
 - Reasoning & verification: strictly evaluate multi-condition filters (exclude trap rows), double-check sums and branch thresholds (< vs <=), and verify Korean text committed cleanly. Never finish until every requested cell, selection, and checklist badge (\`PASS\`) is visibly satisfied in the latest screenshot.
 - Drawing & overlays: use \`drag_and_drop\` for single lines, \`draw_path\` for multi-point strokes, and \`annotate_screen\` for non-interactive overlay guides.
@@ -468,7 +473,7 @@ export class GeminiComputerUseProvider implements ComputerUseProvider {
                             properties: {
                               op: {
                                 type: Type.STRING,
-                                description: "One of: click, fill, select, press",
+                                description: "One of: click, fill, select, press, goto, scroll, wait",
                               },
                               ref: {
                                 type: Type.STRING,
@@ -481,6 +486,22 @@ export class GeminiComputerUseProvider implements ComputerUseProvider {
                               key: {
                                 type: Type.STRING,
                                 description: "Key name for press (e.g. Enter, Tab).",
+                              },
+                              url: {
+                                type: Type.STRING,
+                                description: "Full https:// URL for goto.",
+                              },
+                              direction: {
+                                type: Type.STRING,
+                                description: "down or up for scroll.",
+                              },
+                              amount: {
+                                type: Type.NUMBER,
+                                description: "Scroll pixels (default 650).",
+                              },
+                              duration_ms: {
+                                type: Type.NUMBER,
+                                description: "Wait duration in ms (max 2000) for wait.",
                               },
                               intent: {
                                 type: Type.STRING,

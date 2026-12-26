@@ -726,4 +726,114 @@ describe("TaskSession Stage 3 DOM hybrid integration", () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  test("stays in DOM mode on about:blank and executes goto + scroll actions", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "softdive-dom-goto-"));
+    try {
+      const cfg = loadConfig({
+        hybridDomEnabled: true,
+        fastDomModel: "gemini-3.5-flash-lite",
+        mockMode: true,
+        disableAX: true,
+        usageFilePath: join(dir, "usage.json"),
+      });
+      const budget = new BudgetTracker({ filePath: cfg.usageFilePath, warnUsd: 30, limitUsd: 35 });
+
+      const blankSnap = makeSampleSnapshot({
+        url: "about:blank",
+        title: "",
+        textSummary: "",
+        elements: [],
+        hasInteractiveCanvas: false,
+      });
+      const loadedSnap = makeSampleSnapshot({
+        url: "https://www.threads.com/search?q=skydive",
+        title: "검색 • Threads",
+        textSummary: "skydive 리뷰 1",
+      });
+
+      const recordedOps: DomAction[] = [];
+      const seenModels: string[] = [];
+      const bridge: DomBridge = {
+        async isAvailable() {
+          return true;
+        },
+        async captureSnapshot() {
+          return blankSnap;
+        },
+        async executeBatch(actions) {
+          recordedOps.push(...actions);
+          return {
+            ok: true,
+            executed: actions.length,
+            total: actions.length,
+            snapshot: loadedSnap,
+          };
+        },
+      };
+
+      const provider: ComputerUseProvider = {
+        async nextStep() {
+          throw new Error("Should NOT fall back to Vision on about:blank with goto");
+        },
+        async nextDomStep(input) {
+          seenModels.push(input.model);
+          if (input.step === 1) {
+            return {
+              actions: [
+                {
+                  id: "g1",
+                  name: "dom_act_batch",
+                  args: {
+                    intent: "스레드 이동 및 스크롤",
+                    actions: [
+                      { op: "goto", url: "https://www.threads.com", intent: "스레드 접속" },
+                      { op: "scroll", direction: "down", amount: 650, intent: "아래로 스크롤" },
+                    ],
+                  },
+                },
+              ],
+              usage: { promptTokens: 150, cachedTokens: 0, outputTokens: 30, thinkingTokens: 10 },
+            };
+          }
+          return {
+            actions: [],
+            finalText: "완료",
+            usage: { promptTokens: 200, cachedTokens: 0, outputTokens: 20, thinkingTokens: 0 },
+          };
+        },
+      };
+
+      let session!: TaskSession;
+      session = new TaskSession({
+        config: cfg,
+        provider,
+        budget,
+        domBridge: bridge,
+        send: (msg) => {
+          if (msg.type === "capture_screenshot") {
+            queueMicrotask(() => {
+              session.handleShellMessage({
+                type: "screenshot_result",
+                requestId: msg.requestId,
+                base64Jpeg: "AAAA",
+                screenWidth: 1440,
+                screenHeight: 900,
+                activeApp: "ego lite",
+                windowId: "w1",
+                frameHash: "h1",
+              });
+            });
+          }
+        },
+      });
+
+      await session.startTask("dom-goto-1", "스레드 이동해서 스크롤해줘");
+      expect(recordedOps.map((o) => o.op)).toEqual(["goto", "scroll"]);
+      expect(recordedOps[0].url).toBe("https://www.threads.com");
+      expect(seenModels).toEqual(["gemini-helium", "gemini-3.5-flash-lite"]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

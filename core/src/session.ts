@@ -184,6 +184,7 @@ export class TaskSession {
       {
         enabled: this.config.adaptiveThinking,
         unchangedThreshold: this.config.escalationThreshold,
+        cruiseLevel: this.config.cruiseThinkingLevel,
       },
     );
   }
@@ -863,8 +864,15 @@ export class TaskSession {
           console.log(`[Softdive] steer applied task=${taskId}: ${instructions.join(" | ")}`);
         }
 
-        const model = this.router.getCurrentModel();
-        const stepThinkingLevel = this.thinkingRouter.getCurrentLevel();
+        const baseModel = this.router.getCurrentModel();
+        const useFastDomCruise =
+          step >= 2 &&
+          !this.thinkingRouter.isEscalated() &&
+          Boolean(this.config.fastDomModel);
+        const model = useFastDomCruise ? this.config.fastDomModel : baseModel;
+        const stepThinkingLevel = useFastDomCruise
+          ? "MINIMAL"
+          : this.thinkingRouter.getCurrentLevel();
         const stepTimeoutMs = Math.max(
           this.config.stepTimeoutMs,
           defaultStepTimeoutForThinking(stepThinkingLevel),
@@ -1045,10 +1053,11 @@ export class TaskSession {
             }
 
             const rawActions = Array.isArray(planned.args?.actions)
-              ? planned.args.actions.slice(0, 10)
+              ? planned.args.actions.slice(0, 12)
               : [];
             let executed = 0;
             let stoppedReason: string | undefined;
+            let lastBatchActionWasEnter = false;
             const batchActStart = performance.now();
 
             for (let subIdx = 0; subIdx < rawActions.length; subIdx++) {
@@ -1148,18 +1157,28 @@ export class TaskSession {
               );
               executed += 1;
               stepsDone += 1;
+              if (subMapped.action === "key_combo") {
+                const k = (subMapped.params.keys ?? "").toLowerCase();
+                lastBatchActionWasEnter = k.includes("enter") || k.includes("return");
+              } else {
+                lastBatchActionWasEnter = Boolean(subMapped.params.pressEnter);
+              }
               if (!subRes.ok) {
                 stoppedReason = subRes.error ?? "action_failed";
                 break;
               }
 
+              const defaultDelay =
+                subMapped.action === "key_combo" || subMapped.action === "scroll"
+                  ? 85
+                  : 140;
               const rawDelay =
                 typeof subArgs.delay_after_ms === "number"
                   ? subArgs.delay_after_ms
                   : this.config.mockMode
                     ? 0
                     : subIdx < rawActions.length - 1
-                      ? 140
+                      ? defaultDelay
                       : 0;
               const delayMs = Math.min(2000, Math.max(0, Math.round(rawDelay)));
               if (delayMs > 0 && !this.aborted) {
@@ -1170,8 +1189,20 @@ export class TaskSession {
             if (this.aborted) break;
             const actMs = Math.round(performance.now() - batchActStart);
 
+            if (lastBatchActionWasEnter && !this.config.mockMode && !this.aborted) {
+              await new Promise((r) => setTimeout(r, 450));
+            }
             const shotStart = performance.now();
             currentShot = await this.captureScreenshot();
+            if (
+              lastBatchActionWasEnter &&
+              !this.config.mockMode &&
+              !this.aborted &&
+              currentShot.frameHash === prevFrameHash
+            ) {
+              await new Promise((r) => setTimeout(r, 450));
+              currentShot = await this.captureScreenshot();
+            }
             const shotMs = Math.round(performance.now() - shotStart);
 
             const pngStart = performance.now();
@@ -1402,8 +1433,24 @@ export class TaskSession {
 
           if (this.aborted) break;
 
+          const isEnterNav =
+            (mapped.action === "key_combo" &&
+              /enter|return/i.test(mapped.params.keys ?? "")) ||
+            Boolean(mapped.params.pressEnter);
+          if (isEnterNav && !this.config.mockMode && !this.aborted) {
+            await new Promise((r) => setTimeout(r, 450));
+          }
           const shotStart = performance.now();
           currentShot = await this.captureScreenshot();
+          if (
+            isEnterNav &&
+            !this.config.mockMode &&
+            !this.aborted &&
+            currentShot.frameHash === prevFrameHash
+          ) {
+            await new Promise((r) => setTimeout(r, 450));
+            currentShot = await this.captureScreenshot();
+          }
           const shotMs = Math.round(performance.now() - shotStart);
 
           const pngStart = performance.now();
@@ -1580,7 +1627,7 @@ export class TaskSession {
     if (!this.domBridge || !this.provider.nextDomStep) {
       return { status: "fallback", executedIntents: [] };
     }
-    const maxDomSteps = 8;
+    const maxDomSteps = 16;
     const domHistory: Content[] = [];
     const executedIntents: string[] = [];
     let stepsDone = 0;
@@ -1595,9 +1642,13 @@ export class TaskSession {
         return { status: "fallback", reason: `DOM 스냅샷 실패: ${msg}`, executedIntents };
       }
 
+      const isBlankNavigable =
+        snap.url === "about:blank" ||
+        snap.url.startsWith("chrome://newtab") ||
+        snap.url.startsWith("edge://newtab");
       if (
-        snap.elements.length === 0 ||
-        (snap.hasInteractiveCanvas && snap.elements.length < 3)
+        (snap.hasInteractiveCanvas && snap.elements.length < 3) ||
+        (snap.elements.length === 0 && !isBlankNavigable)
       ) {
         console.log(
           `[Softdive] dom-skip elements=${snap.elements.length} canvas=${snap.hasInteractiveCanvas}`,
@@ -1673,8 +1724,15 @@ export class TaskSession {
           }
         }
 
-        const model = this.router.getCurrentModel();
-        const stepThinkingLevel = this.thinkingRouter.getCurrentLevel();
+        const baseModel = this.router.getCurrentModel();
+        const useFastDomCruise =
+          step >= 2 &&
+          !this.thinkingRouter.isEscalated() &&
+          Boolean(this.config.fastDomModel);
+        const model = useFastDomCruise ? this.config.fastDomModel : baseModel;
+        const stepThinkingLevel = useFastDomCruise
+          ? "MINIMAL"
+          : this.thinkingRouter.getCurrentLevel();
         const stepTimeoutMs = Math.max(
           this.config.stepTimeoutMs,
           defaultStepTimeoutForThinking(stepThinkingLevel),
@@ -1762,21 +1820,38 @@ export class TaskSession {
 
           for (const raw of rawActions.slice(0, 12)) {
             const op = raw.op;
-            if (op !== "click" && op !== "fill" && op !== "select" && op !== "press") {
+            if (
+              op !== "click" &&
+              op !== "fill" &&
+              op !== "select" &&
+              op !== "press" &&
+              op !== "goto" &&
+              op !== "scroll" &&
+              op !== "wait"
+            ) {
               continue;
             }
             const ref = typeof raw.ref === "string" ? raw.ref.trim() : undefined;
             const value = typeof raw.value === "string" ? raw.value : undefined;
             const key = typeof raw.key === "string" ? raw.key : undefined;
+            const url = typeof raw.url === "string" ? raw.url.trim() : undefined;
+            const direction =
+              raw.direction === "up" || raw.direction === "down"
+                ? raw.direction
+                : undefined;
+            const amount = typeof raw.amount === "number" ? raw.amount : undefined;
+            const durationMs =
+              typeof raw.duration_ms === "number" ? raw.duration_ms : undefined;
             const intent =
               typeof raw.intent === "string" && raw.intent.trim().length > 0
                 ? raw.intent.trim()
-                : `${op} ${ref ?? ""}`.trim();
+                : `${op} ${url ?? ref ?? ""}`.trim();
 
             const targetEl = ref ? snap.elements.find((e) => e.ref === ref) : undefined;
             const safety = evaluateActionSafety(`dom_${op}`, {
               intent,
               text: value,
+              url,
               description: targetEl?.text ?? "",
             });
             if (safety.requiresApproval) {
@@ -1838,7 +1913,7 @@ export class TaskSession {
               this.emitStatus("running", model, step, "승인됨 - DOM 작업 실행 중...");
             }
 
-            actionsToRun.push({ op, ref, value, key, intent });
+            actionsToRun.push({ op, ref, value, key, url, direction, amount, durationMs, intent });
           }
 
           if (responseParts.length > 0) continue;

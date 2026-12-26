@@ -29,10 +29,14 @@ export interface DomSnapshot {
 }
 
 export interface DomAction {
-  op: "click" | "fill" | "select" | "press";
+  op: "click" | "fill" | "select" | "press" | "goto" | "scroll" | "wait";
   ref?: string;
   value?: string;
   key?: string;
+  url?: string;
+  direction?: "down" | "up";
+  amount?: number;
+  durationMs?: number;
   intent: string;
 }
 
@@ -407,6 +411,10 @@ console.log("__SD_JSON__:" + JSON.stringify(snap));
         selector: el?.selector ?? (a.ref ? `[data-sd-ref="${a.ref}"]` : ""),
         value: a.value ?? "",
         key: a.key ?? "Enter",
+        url: a.url ?? "",
+        direction: a.direction ?? "down",
+        amount: typeof a.amount === "number" ? a.amount : 650,
+        durationMs: typeof a.durationMs === "number" ? a.durationMs : 500,
       };
     });
 
@@ -430,6 +438,36 @@ async function resolveTarget(act) {
 
 for (const act of ACTIONS) {
   try {
+    if (act.op === "goto") {
+      const url = String(act.url || "").trim();
+      if (!/^https?:\\/\\//i.test(url)) {
+        errMsg = "invalid_url:" + url;
+        break;
+      }
+      await page.goto(url);
+      await new Promise((r) => setTimeout(r, 350));
+      executed += 1;
+      continue;
+    }
+    if (act.op === "scroll") {
+      const dir = act.direction === "up" ? -1 : 1;
+      const total = Math.max(120, Math.min(3000, Number(act.amount) || 650));
+      const chunk = Math.round((total * dir) / 3);
+      for (let i = 0; i < 3; i++) {
+        await page.evaluate((dy) => {
+          window.scrollBy({ top: dy, behavior: "smooth" });
+        }, chunk);
+        await new Promise((r) => setTimeout(r, 140));
+      }
+      executed += 1;
+      continue;
+    }
+    if (act.op === "wait") {
+      const ms = Math.min(2000, Math.max(100, Math.round(Number(act.durationMs) || 500)));
+      await new Promise((r) => setTimeout(r, ms));
+      executed += 1;
+      continue;
+    }
     if (act.op === "press") {
       const keyMap = {
         left: "ArrowLeft",
@@ -439,7 +477,15 @@ for (const act of ACTIONS) {
       };
       const rawKey = String(act.key || "Enter").trim();
       const normKey = keyMap[rawKey.toLowerCase()] || rawKey;
+      const beforeUrl = await page.evaluate(() => location.href);
       await page.keyboard.press(normKey);
+      if (normKey.toLowerCase() === "enter") {
+        await new Promise((r) => setTimeout(r, 350));
+        const afterUrl = await page.evaluate(() => location.href);
+        if (afterUrl !== beforeUrl) {
+          await new Promise((r) => setTimeout(r, 300));
+        }
+      }
       executed += 1;
       continue;
     }
@@ -449,7 +495,12 @@ for (const act of ACTIONS) {
       break;
     }
     if (act.op === "click") {
+      const beforeUrl = await page.evaluate(() => location.href);
       await page.click(target);
+      const afterUrl = await page.evaluate(() => location.href);
+      if (afterUrl !== beforeUrl) {
+        await new Promise((r) => setTimeout(r, 350));
+      }
     } else if (act.op === "fill") {
       try {
         await page.fill(target, act.value);
