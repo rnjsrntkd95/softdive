@@ -1170,4 +1170,65 @@ describe("mock websocket integration", () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  test("aborts with $0 API spend when screenshot activeApp is loginwindow", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "softdive-lock-"));
+    try {
+      let providerCalls = 0;
+      let finishStatus = "";
+      let finishSummary = "";
+
+      const provider: ComputerUseProvider = {
+        async nextStep() {
+          providerCalls += 1;
+          return {
+            actions: [],
+            usage: { promptTokens: 1000, cachedTokens: 0, outputTokens: 20, thinkingTokens: 0 },
+          };
+        },
+      };
+
+      const budget = new BudgetTracker({
+        filePath: join(dir, "usage.json"),
+        warnUsd: 30,
+        limitUsd: 35,
+      });
+      const config = loadConfig({
+        mockMode: true,
+        disableAX: true,
+        usageFilePath: join(dir, "usage.json"),
+      });
+
+      const session = new TaskSession({
+        config,
+        provider,
+        budget,
+        send: (msg) => {
+          if (msg.type === "capture_screenshot") {
+            session.handleShellMessage({
+              type: "screenshot_result",
+              requestId: msg.requestId,
+              base64Jpeg: "ZmFrZQ==",
+              frameHash: "lock-hash",
+              activeApp: "loginwindow",
+              windowId: "lock",
+              screenWidth: 2560,
+              screenHeight: 1440,
+            });
+          } else if (msg.type === "task_finished") {
+            finishStatus = msg.status;
+            finishSummary = msg.summary;
+          }
+        },
+      });
+
+      await session.startTask("lock-1", "테스트 작업");
+      expect(providerCalls).toBe(0);
+      expect(finishStatus).toBe("error");
+      expect(finishSummary).toContain("loginwindow");
+      expect(budget.getMonthlyUsd()).toBe(0);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

@@ -644,6 +644,11 @@ export class TaskSession {
           "화면 캡처 실패(base64 비어 있음): 시스템 설정 → 개인정보 보호 및 보안 → 화면 및 시스템 오디오 녹음에서 Softdive 권한을 허용해 주세요.",
         );
       }
+      if (currentShot.activeApp.toLowerCase() === "loginwindow") {
+        throw new Error(
+          "Mac 화면이 잠금/절전 상태(loginwindow)입니다. 화면 잠금을 해제한 뒤 다시 실행해 주세요.",
+        );
+      }
 
       const warmImages = countImagesInHistory(this.warmHistory);
       const canReuseWarm =
