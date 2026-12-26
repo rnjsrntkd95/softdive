@@ -70,6 +70,12 @@ export const LIVE_MODEL_PRICING: Record<string, LiveModelPricing> = {
 
 export type ThinkingLevelSetting = "MINIMAL" | "LOW" | "MEDIUM" | "HIGH";
 
+export function defaultStepTimeoutForThinking(
+  level: ThinkingLevelSetting,
+): number {
+  return level === "HIGH" ? 35_000 : level === "MEDIUM" ? 25_000 : 18_000;
+}
+
 export type MediaResolutionSetting = "LOW" | "MEDIUM" | "HIGH" | "UNSPECIFIED";
 
 export interface SoftdiveConfig {
@@ -85,6 +91,8 @@ export interface SoftdiveConfig {
   liveVideoFps: number;
   liveVoiceName: string;
   thinkingLevel: ThinkingLevelSetting;
+  adaptiveThinking: boolean;
+  recoveryThinkingLevel: ThinkingLevelSetting;
   mediaResolution: MediaResolutionSetting;
   stepTimeoutMs: number;
   imageMaxWidth: number;
@@ -148,7 +156,7 @@ export function loadConfig(overrides?: Partial<SoftdiveConfig>): SoftdiveConfig 
   const rawThinking = (
     overrides?.thinkingLevel ??
     process.env.SOFTDIVE_THINKING_LEVEL ??
-    "HIGH"
+    "MEDIUM"
   ).toUpperCase();
   const thinkingLevel: ThinkingLevelSetting =
     rawThinking === "MINIMAL" ||
@@ -156,6 +164,21 @@ export function loadConfig(overrides?: Partial<SoftdiveConfig>): SoftdiveConfig 
     rawThinking === "MEDIUM" ||
     rawThinking === "HIGH"
       ? rawThinking
+      : "MEDIUM";
+  const adaptiveThinking =
+    overrides?.adaptiveThinking ??
+    process.env.SOFTDIVE_ADAPTIVE_THINKING !== "0";
+  const rawRecoveryThinking = (
+    overrides?.recoveryThinkingLevel ??
+    process.env.SOFTDIVE_RECOVERY_THINKING_LEVEL ??
+    "HIGH"
+  ).toUpperCase();
+  const recoveryThinkingLevel: ThinkingLevelSetting =
+    rawRecoveryThinking === "MINIMAL" ||
+    rawRecoveryThinking === "LOW" ||
+    rawRecoveryThinking === "MEDIUM" ||
+    rawRecoveryThinking === "HIGH"
+      ? rawRecoveryThinking
       : "HIGH";
   const rawMediaRes = (
     overrides?.mediaResolution ??
@@ -169,12 +192,7 @@ export function loadConfig(overrides?: Partial<SoftdiveConfig>): SoftdiveConfig 
     rawMediaRes === "UNSPECIFIED"
       ? rawMediaRes
       : "MEDIUM";
-  const defaultStepTimeout =
-    thinkingLevel === "HIGH"
-      ? 35_000
-      : thinkingLevel === "MEDIUM"
-        ? 25_000
-        : 18_000;
+  const defaultStepTimeout = defaultStepTimeoutForThinking(thinkingLevel);
   const stepTimeoutMs =
     overrides?.stepTimeoutMs ??
     parseNumber(process.env.SOFTDIVE_STEP_TIMEOUT_MS, defaultStepTimeout);
@@ -249,6 +267,8 @@ export function loadConfig(overrides?: Partial<SoftdiveConfig>): SoftdiveConfig 
     liveVideoFps,
     liveVoiceName,
     thinkingLevel,
+    adaptiveThinking,
+    recoveryThinkingLevel,
     mediaResolution,
     stepTimeoutMs,
     imageMaxWidth,

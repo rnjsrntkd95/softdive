@@ -9,7 +9,7 @@ import { normalizedToScreen } from "../src/coordinates.ts";
 import { pruneOldScreenshots, type ComputerUseProvider } from "../src/gemini.ts";
 import { startSoftdiveServer } from "../src/index.ts";
 import type { CoreToShellMessage } from "../src/protocol.ts";
-import { ModelRouter } from "../src/router.ts";
+import { ModelRouter, ThinkingLevelRouter } from "../src/router.ts";
 import { evaluateActionSafety } from "../src/safety.ts";
 import { TaskSession } from "../src/session.ts";
 import type { Content } from "@google/genai";
@@ -53,11 +53,13 @@ describe("budget", () => {
     expect(flashLiteCost).toBeCloseTo(0.665, 5);
   });
 
-  test("defaults to Helium thinking=HIGH (35s timeout) and res=MEDIUM with warm session TTL", () => {
+  test("defaults to Helium thinking=MEDIUM (25s timeout), adaptive HIGH recovery, and res=MEDIUM", () => {
     const keys = [
       "SOFTDIVE_DEFAULT_MODEL",
       "SOFTDIVE_ESCALATION_MODEL",
       "SOFTDIVE_THINKING_LEVEL",
+      "SOFTDIVE_ADAPTIVE_THINKING",
+      "SOFTDIVE_RECOVERY_THINKING_LEVEL",
       "SOFTDIVE_STEP_TIMEOUT_MS",
       "SOFTDIVE_MEDIA_RESOLUTION",
       "SOFTDIVE_ALLOW_ESCALATION",
@@ -76,8 +78,10 @@ describe("budget", () => {
       const def = loadConfig();
       expect(def.defaultModel).toBe("gemini-helium");
       expect(def.escalationModel).toBe("gemini-helium");
-      expect(def.thinkingLevel).toBe("HIGH");
-      expect(def.stepTimeoutMs).toBe(35_000);
+      expect(def.thinkingLevel).toBe("MEDIUM");
+      expect(def.stepTimeoutMs).toBe(25_000);
+      expect(def.adaptiveThinking).toBe(true);
+      expect(def.recoveryThinkingLevel).toBe("HIGH");
       expect(def.mediaResolution).toBe("MEDIUM");
       expect(def.maxScreenshotsInContext).toBe(20);
       expect(def.pruneKeepScreenshots).toBe(4);
@@ -86,6 +90,9 @@ describe("budget", () => {
       expect(def.verifyWithEscalationModel).toBe(false);
       expect(def.escalationThreshold).toBe(2);
       expect(shortModelName("gemini-3.5-flash-lite")).toBe("Flash-Lite");
+
+      const highCfg = loadConfig({ thinkingLevel: "HIGH" });
+      expect(highCfg.stepTimeoutMs).toBe(35_000);
 
       const lowCfg = loadConfig({ thinkingLevel: "LOW" });
       expect(lowCfg.stepTimeoutMs).toBe(18_000);
@@ -1464,6 +1471,181 @@ describe("keep-awake guard", () => {
       expect(h2.keepAwakeEnabled).toBe(false);
     } finally {
       srv.stop();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("thinking level router", () => {
+  test("stays at MEDIUM on progress, escalates to HIGH after 2 stuck frames, and recovers after 2 changed frames", () => {
+    const tr = new ThinkingLevelRouter("MEDIUM", "HIGH", {
+      enabled: true,
+      unchangedThreshold: 2,
+    });
+    expect(tr.getCurrentLevel()).toBe("MEDIUM");
+    expect(tr.isEscalated()).toBe(false);
+
+    expect(tr.update({ frameChanged: true, axMismatch: false })).toEqual({
+      level: "MEDIUM",
+      changed: false,
+      reason: null,
+    });
+    expect(tr.update({ frameChanged: false, axMismatch: false })).toEqual({
+      level: "MEDIUM",
+      changed: false,
+      reason: null,
+    });
+    expect(tr.update({ frameChanged: false, axMismatch: false })).toEqual({
+      level: "HIGH",
+      changed: true,
+      reason: "stuck_frames",
+    });
+    expect(tr.isEscalated()).toBe(true);
+
+    // 1 changed frame stays HIGH
+    expect(tr.update({ frameChanged: true, axMismatch: false })).toEqual({
+      level: "HIGH",
+      changed: false,
+      reason: null,
+    });
+    // 2nd changed frame recovers to MEDIUM
+    expect(tr.update({ frameChanged: true, axMismatch: false })).toEqual({
+      level: "MEDIUM",
+      changed: true,
+      reason: "recovered",
+    });
+    expect(tr.isEscalated()).toBe(false);
+  });
+
+  test("escalates immediately on axMismatch, batchStoppedEarly, and escalateNow", () => {
+    const tr = new ThinkingLevelRouter("MEDIUM", "HIGH", { enabled: true });
+    expect(tr.update({ frameChanged: true, axMismatch: true })).toEqual({
+      level: "HIGH",
+      changed: true,
+      reason: "ax_mismatch",
+    });
+
+    tr.reset();
+    expect(
+      tr.update({ frameChanged: true, axMismatch: false, batchStoppedEarly: true }),
+    ).toEqual({
+      level: "HIGH",
+      changed: true,
+      reason: "batch_stopped",
+    });
+
+    tr.reset();
+    expect(tr.escalateNow("user_steer")).toBe("HIGH");
+    expect(tr.getLastReason()).toBe("user_steer");
+  });
+
+  test("stays fixed when disabled and never downgrades when base is HIGH", () => {
+    const disabled = new ThinkingLevelRouter("MEDIUM", "HIGH", { enabled: false });
+    expect(disabled.update({ frameChanged: false, axMismatch: true })).toEqual({
+      level: "MEDIUM",
+      changed: false,
+      reason: null,
+    });
+    expect(disabled.escalateNow("user_steer")).toBe("MEDIUM");
+
+    const alreadyHigh = new ThinkingLevelRouter("HIGH", "LOW", { enabled: true });
+    expect(alreadyHigh.update({ frameChanged: false, axMismatch: true })).toEqual({
+      level: "HIGH",
+      changed: false,
+      reason: "ax_mismatch",
+    });
+    expect(alreadyHigh.update({ frameChanged: true, axMismatch: false }).level).toBe("HIGH");
+    expect(alreadyHigh.update({ frameChanged: true, axMismatch: false }).level).toBe("HIGH");
+  });
+
+  test("TaskSession passes MEDIUM (25s) -> HIGH (35s) on stuck frames -> MEDIUM on recovery", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "softdive-adaptive-"));
+    try {
+      const cfg = loadConfig({
+        thinkingLevel: "MEDIUM",
+        adaptiveThinking: true,
+        recoveryThinkingLevel: "HIGH",
+        stepTimeoutMs: 25_000,
+        escalationThreshold: 2,
+        disableAX: true,
+        mockMode: true,
+        warmSessionTtlMs: 0,
+        usageFilePath: join(dir, "usage.json"),
+      });
+      const budget = new BudgetTracker({
+        filePath: cfg.usageFilePath,
+        warnUsd: 30,
+        limitUsd: 35,
+      });
+
+      const observed: Array<{ step: number; thinkingLevel?: string; timeoutMs?: number }> = [];
+      const provider: ComputerUseProvider = {
+        async nextStep(input) {
+          observed.push({
+            step: input.step,
+            thinkingLevel: input.thinkingLevel,
+            timeoutMs: input.timeoutMs,
+          });
+          if (input.step >= 6) {
+            return {
+              actions: [],
+              finalText: "완료",
+              usage: { promptTokens: 100, cachedTokens: 0, outputTokens: 10, thinkingTokens: 0 },
+            };
+          }
+          return {
+            actions: [{ id: `c-${input.step}`, name: "click", args: { x: 400, y: 400, intent: "클릭" } }],
+            usage: { promptTokens: 100, cachedTokens: 0, outputTokens: 10, thinkingTokens: 0 },
+          };
+        },
+      };
+
+      const hashes = ["h0", "h0", "h0", "h1", "h2", "h3"];
+      let shotIdx = 0;
+      let session!: TaskSession;
+      session = new TaskSession({
+        config: cfg,
+        provider,
+        budget,
+        send: (msg: CoreToShellMessage) => {
+          if (msg.type === "capture_screenshot") {
+            const hash = hashes[Math.min(shotIdx, hashes.length - 1)];
+            shotIdx += 1;
+            queueMicrotask(() => {
+              session.handleShellMessage({
+                type: "screenshot_result",
+                requestId: msg.requestId,
+                base64Jpeg: "AAAA",
+                screenWidth: 1440,
+                screenHeight: 900,
+                activeApp: "Test",
+                windowId: "w1",
+                frameHash: hash,
+              });
+            });
+          } else if (msg.type === "execute_action") {
+            queueMicrotask(() => {
+              session.handleShellMessage({
+                type: "action_result",
+                requestId: msg.requestId,
+                ok: true,
+              });
+            });
+          }
+        },
+      });
+
+      await session.startTask("adapt-1", "적응형 사고 테스트");
+
+      expect(observed).toEqual([
+        { step: 1, thinkingLevel: "MEDIUM", timeoutMs: 25_000 },
+        { step: 2, thinkingLevel: "MEDIUM", timeoutMs: 25_000 },
+        { step: 3, thinkingLevel: "HIGH", timeoutMs: 35_000 },
+        { step: 4, thinkingLevel: "HIGH", timeoutMs: 35_000 },
+        { step: 5, thinkingLevel: "MEDIUM", timeoutMs: 25_000 },
+        { step: 6, thinkingLevel: "MEDIUM", timeoutMs: 25_000 },
+      ]);
+    } finally {
       rmSync(dir, { recursive: true, force: true });
     }
   });

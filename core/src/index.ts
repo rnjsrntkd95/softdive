@@ -98,6 +98,8 @@ export function startSoftdiveServer(
           liveVideoFps: config.liveVideoFps,
           liveSessions: activeLiveControllers.size,
           thinkingLevel: config.thinkingLevel,
+          adaptiveThinking: config.adaptiveThinking,
+          recoveryThinkingLevel: config.recoveryThinkingLevel,
           mediaResolution: config.mediaResolution,
           maxScreenshotsInContext: config.maxScreenshotsInContext,
           pruneKeepScreenshots: config.pruneKeepScreenshots,

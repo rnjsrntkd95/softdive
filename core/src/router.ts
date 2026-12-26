@@ -1,3 +1,5 @@
+import type { ThinkingLevelSetting } from "./config.ts";
+
 export interface RouterSignal {
   frameChanged: boolean;
   axMismatch: boolean;
@@ -113,5 +115,155 @@ export class ModelRouter {
     }
 
     return this.currentModel;
+  }
+}
+
+const THINKING_RANK: Record<ThinkingLevelSetting, number> = {
+  MINIMAL: 0,
+  LOW: 1,
+  MEDIUM: 2,
+  HIGH: 3,
+};
+
+export interface ThinkingRouterSignal {
+  frameChanged: boolean;
+  axMismatch: boolean;
+  batchStoppedEarly?: boolean;
+  steered?: boolean;
+  forceRecovery?: boolean;
+}
+
+export interface ThinkingLevelRouterOptions {
+  enabled?: boolean;
+  unchangedThreshold?: number;
+}
+
+export interface ThinkingRouterUpdate {
+  level: ThinkingLevelSetting;
+  changed: boolean;
+  reason: string | null;
+}
+
+export class ThinkingLevelRouter {
+  private readonly baseLevel: ThinkingLevelSetting;
+  private readonly recoveryLevel: ThinkingLevelSetting;
+  private readonly enabled: boolean;
+  private readonly unchangedThreshold: number;
+  private currentLevel: ThinkingLevelSetting;
+  private lastReason: string | null = null;
+  private consecutiveUnchangedFrames = 0;
+  private consecutiveChangedFrames = 0;
+
+  constructor(
+    baseLevel: ThinkingLevelSetting,
+    recoveryLevel: ThinkingLevelSetting,
+    options?: ThinkingLevelRouterOptions,
+  ) {
+    this.baseLevel = baseLevel;
+    this.recoveryLevel =
+      THINKING_RANK[recoveryLevel] >= THINKING_RANK[baseLevel]
+        ? recoveryLevel
+        : baseLevel;
+    this.enabled = options?.enabled ?? true;
+    this.unchangedThreshold = Math.max(1, options?.unchangedThreshold ?? 2);
+    this.currentLevel = baseLevel;
+  }
+
+  public getCurrentLevel(): ThinkingLevelSetting {
+    return this.currentLevel;
+  }
+
+  public isEscalated(): boolean {
+    return this.currentLevel !== this.baseLevel;
+  }
+
+  public getLastReason(): string | null {
+    return this.lastReason;
+  }
+
+  public reset(): void {
+    this.currentLevel = this.baseLevel;
+    this.lastReason = null;
+    this.consecutiveUnchangedFrames = 0;
+    this.consecutiveChangedFrames = 0;
+  }
+
+  public escalateNow(reason: string): ThinkingLevelSetting {
+    if (!this.enabled) return this.currentLevel;
+    this.currentLevel = this.recoveryLevel;
+    this.lastReason = reason;
+    this.consecutiveChangedFrames = 0;
+    return this.currentLevel;
+  }
+
+  public update(signal: ThinkingRouterSignal): ThinkingRouterUpdate {
+    const prev = this.currentLevel;
+
+    if (!this.enabled) {
+      this.currentLevel = this.baseLevel;
+      if (!signal.frameChanged) {
+        this.consecutiveUnchangedFrames += 1;
+        this.consecutiveChangedFrames = 0;
+      } else {
+        this.consecutiveUnchangedFrames = 0;
+        this.consecutiveChangedFrames += 1;
+      }
+      return { level: this.currentLevel, changed: false, reason: null };
+    }
+
+    const immediateReason = signal.forceRecovery
+      ? "verify_gate"
+      : signal.axMismatch
+        ? "ax_mismatch"
+        : signal.batchStoppedEarly
+          ? "batch_stopped"
+          : signal.steered
+            ? "user_steer"
+            : null;
+
+    if (immediateReason) {
+      this.currentLevel = this.recoveryLevel;
+      this.lastReason = immediateReason;
+      this.consecutiveChangedFrames = 0;
+      return {
+        level: this.currentLevel,
+        changed: this.currentLevel !== prev,
+        reason: immediateReason,
+      };
+    }
+
+    if (!signal.frameChanged) {
+      this.consecutiveUnchangedFrames += 1;
+      this.consecutiveChangedFrames = 0;
+      if (this.consecutiveUnchangedFrames >= this.unchangedThreshold) {
+        this.currentLevel = this.recoveryLevel;
+        this.lastReason = "stuck_frames";
+        return {
+          level: this.currentLevel,
+          changed: this.currentLevel !== prev,
+          reason: "stuck_frames",
+        };
+      }
+      return { level: this.currentLevel, changed: false, reason: null };
+    }
+
+    // Frame changed cleanly
+    this.consecutiveUnchangedFrames = 0;
+    this.consecutiveChangedFrames += 1;
+
+    if (
+      this.currentLevel !== this.baseLevel &&
+      this.consecutiveChangedFrames >= 2
+    ) {
+      this.currentLevel = this.baseLevel;
+      this.lastReason = "recovered";
+      return {
+        level: this.currentLevel,
+        changed: true,
+        reason: "recovered",
+      };
+    }
+
+    return { level: this.currentLevel, changed: false, reason: null };
   }
 }

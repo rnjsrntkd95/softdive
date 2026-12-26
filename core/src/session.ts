@@ -1,7 +1,11 @@
 import type { Content, Part } from "@google/genai";
 import type { KeepAwakeGuard } from "./awake.ts";
 import { BudgetTracker } from "./budget.ts";
-import { shortModelName, type SoftdiveConfig } from "./config.ts";
+import {
+  defaultStepTimeoutForThinking,
+  shortModelName,
+  type SoftdiveConfig,
+} from "./config.ts";
 import { normalizedToScreen } from "./coordinates.ts";
 import {
   toPartMediaResolution,
@@ -19,7 +23,7 @@ import type {
   Point2D,
   ShellToCoreMessage,
 } from "./protocol.ts";
-import { ModelRouter } from "./router.ts";
+import { ModelRouter, ThinkingLevelRouter } from "./router.ts";
 import { evaluateActionSafety, hasSafetyDecision } from "./safety.ts";
 
 interface PendingRequest<T> {
@@ -68,6 +72,7 @@ export class TaskSession {
   private onTaskEvent?: (evt: TaskEvent) => void;
 
   private router: ModelRouter;
+  private thinkingRouter: ThinkingLevelRouter;
   private activeTaskId: string | null = null;
   private activePrompt: string | null = null;
   private pendingSteering: string[] = [];
@@ -130,6 +135,14 @@ export class TaskSession {
       this.config.escalationModel,
       {
         allowEscalation: this.config.allowEscalation,
+        unchangedThreshold: this.config.escalationThreshold,
+      },
+    );
+    this.thinkingRouter = new ThinkingLevelRouter(
+      this.config.thinkingLevel,
+      this.config.recoveryThinkingLevel,
+      {
+        enabled: this.config.adaptiveThinking,
         unchangedThreshold: this.config.escalationThreshold,
       },
     );
@@ -666,6 +679,7 @@ export class TaskSession {
     this.aborted = false;
     this.abortReason = null;
     this.router.reset();
+    this.thinkingRouter.reset();
     this.keepAwake?.acquire(`task:${taskId}`);
     this.onTaskEvent?.({ type: "started", taskId, summary: prompt });
 
@@ -750,10 +764,22 @@ export class TaskSession {
           const instructions = this.pendingSteering.splice(0, this.pendingSteering.length);
           const merged = `[사용자 실시간 수정 지시]\n${instructions.join("\n")}`;
           history.push({ role: "user", parts: [{ text: merged }] });
+          const prevLvl = this.thinkingRouter.getCurrentLevel();
+          const nextLvl = this.thinkingRouter.escalateNow("user_steer");
+          if (nextLvl !== prevLvl) {
+            console.log(
+              `[Softdive] thinking-shift step=${step} ${prevLvl} -> ${nextLvl} reason=user_steer`,
+            );
+          }
           console.log(`[Softdive] steer applied task=${taskId}: ${instructions.join(" | ")}`);
         }
 
         const model = this.router.getCurrentModel();
+        const stepThinkingLevel = this.thinkingRouter.getCurrentLevel();
+        const stepTimeoutMs = Math.max(
+          this.config.stepTimeoutMs,
+          defaultStepTimeoutForThinking(stepThinkingLevel),
+        );
         const stepStart = performance.now();
         this.emitStatus(
           "running",
@@ -774,8 +800,8 @@ export class TaskSession {
           history,
           maxScreenshotsInContext: this.config.maxScreenshotsInContext,
           pruneKeepScreenshots: this.config.pruneKeepScreenshots,
-          thinkingLevel: this.config.thinkingLevel,
-          timeoutMs: this.config.stepTimeoutMs,
+          thinkingLevel: stepThinkingLevel,
+          timeoutMs: stepTimeoutMs,
         });
         const apiMs = Math.round(performance.now() - apiStart);
 
@@ -802,6 +828,7 @@ export class TaskSession {
 
           if (shouldVerifyWithEscalation) {
             verifiedByEscalation = true;
+            this.thinkingRouter.escalateNow("verify_gate");
             currentShot = await this.captureScreenshot();
             if (this.aborted) break;
             const verifyPngB64 = await ensurePngBase64(
@@ -883,6 +910,7 @@ export class TaskSession {
 
         const responseParts: Part[] = [];
         let axMismatchThisStep = false;
+        let batchStoppedEarlyThisStep = false;
         const prevFrameHash = currentShot.frameHash;
         const prevWindowId = currentShot.windowId;
 
@@ -1065,9 +1093,12 @@ export class TaskSession {
             const pngMs = Math.round(performance.now() - pngStart);
             const pngKB = Math.round((nextPngB64.length * 0.75) / 1024);
             const stepMs = Math.round(performance.now() - stepStart);
+            if (stoppedReason) {
+              batchStoppedEarlyThisStep = true;
+            }
 
             console.log(
-              `[Softdive] step=${step} model=${shortModelName(model)} thinking=${this.config.thinkingLevel} res=${this.config.mediaResolution} imgW=${this.config.imageMaxWidth} pngKB=${pngKB} batch=${executed}/${rawActions.length}${stoppedReason ? ` stop=${stoppedReason}` : ""} in=${stepOut.usage.promptTokens} cached=${stepOut.usage.cachedTokens}(${formatCachePct(stepOut.usage.promptTokens, stepOut.usage.cachedTokens)}) out=${stepOut.usage.outputTokens} think=${stepOut.usage.thinkingTokens} api=${apiMs}ms act=${actMs}ms shot=${shotMs}ms png=${pngMs}ms total=${stepMs}ms cost=$${usageRes.stepUsd.toFixed(4)} ax=${this.config.disableAX ? "off" : "on"}`,
+              `[Softdive] step=${step} model=${shortModelName(model)} thinking=${stepThinkingLevel} res=${this.config.mediaResolution} imgW=${this.config.imageMaxWidth} pngKB=${pngKB} batch=${executed}/${rawActions.length}${stoppedReason ? ` stop=${stoppedReason}` : ""} in=${stepOut.usage.promptTokens} cached=${stepOut.usage.cachedTokens}(${formatCachePct(stepOut.usage.promptTokens, stepOut.usage.cachedTokens)}) out=${stepOut.usage.outputTokens} think=${stepOut.usage.thinkingTokens} api=${apiMs}ms act=${actMs}ms shot=${shotMs}ms png=${pngMs}ms total=${stepMs}ms cost=$${usageRes.stepUsd.toFixed(4)} ax=${this.config.disableAX ? "off" : "on"}`,
             );
 
             responseParts.push({
@@ -1300,7 +1331,7 @@ export class TaskSession {
               ? `(${mapped.params.x},${mapped.params.y})`
               : "-";
           console.log(
-            `[Softdive] step=${step} model=${shortModelName(model)} thinking=${this.config.thinkingLevel} res=${this.config.mediaResolution} imgW=${this.config.imageMaxWidth} pngKB=${pngKB} raw=${planned.name} action=${mapped.action} ${coordText} in=${stepOut.usage.promptTokens} cached=${stepOut.usage.cachedTokens}(${formatCachePct(stepOut.usage.promptTokens, stepOut.usage.cachedTokens)}) out=${stepOut.usage.outputTokens} think=${stepOut.usage.thinkingTokens} api=${apiMs}ms act=${actMs}ms shot=${shotMs}ms png=${pngMs}ms total=${stepMs}ms cost=$${usageRes.stepUsd.toFixed(4)} ax=${this.config.disableAX ? "off" : "on"}`,
+            `[Softdive] step=${step} model=${shortModelName(model)} thinking=${stepThinkingLevel} res=${this.config.mediaResolution} imgW=${this.config.imageMaxWidth} pngKB=${pngKB} raw=${planned.name} action=${mapped.action} ${coordText} in=${stepOut.usage.promptTokens} cached=${stepOut.usage.cachedTokens}(${formatCachePct(stepOut.usage.promptTokens, stepOut.usage.cachedTokens)}) out=${stepOut.usage.outputTokens} think=${stepOut.usage.thinkingTokens} api=${apiMs}ms act=${actMs}ms shot=${shotMs}ms png=${pngMs}ms total=${stepMs}ms cost=$${usageRes.stepUsd.toFixed(4)} ax=${this.config.disableAX ? "off" : "on"}`,
           );
 
           responseParts.push({
@@ -1349,6 +1380,17 @@ export class TaskSession {
             nextModel,
             step,
             `모델 자동 전환: ${shortModelName(model)} → ${shortModelName(nextModel)}`,
+          );
+        }
+        const thinkingUpdate = this.thinkingRouter.update({
+          frameChanged,
+          axMismatch: axMismatchThisStep,
+          batchStoppedEarly: batchStoppedEarlyThisStep,
+          forceRecovery: verifiedByEscalation,
+        });
+        if (thinkingUpdate.changed) {
+          console.log(
+            `[Softdive] thinking-shift step=${step} ${stepThinkingLevel} -> ${thinkingUpdate.level} reason=${thinkingUpdate.reason}`,
           );
         }
       }
