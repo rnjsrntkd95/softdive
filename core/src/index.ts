@@ -6,8 +6,23 @@ import {
   MockComputerUseProvider,
   type ComputerUseProvider,
 } from "./gemini.ts";
-import type { CoreToShellMessage, ShellToCoreMessage } from "./protocol.ts";
+import {
+  GeminiLiveProvider,
+  LiveVoiceController,
+  MockLiveProvider,
+  type LiveProvider,
+} from "./live.ts";
+import type {
+  CoreToShellMessage,
+  LiveClientToCoreMessage,
+  LiveCoreToClientMessage,
+  ShellToCoreMessage,
+} from "./protocol.ts";
 import { TaskSession } from "./session.ts";
+
+interface WsData {
+  channel: "shell" | "live";
+}
 
 export interface RunningSoftdiveServer {
   port: number;
@@ -27,6 +42,7 @@ export function startSoftdiveServer(
     disableAX: overrides?.disableAX ?? (cliNoAx || undefined),
   });
   const benchPath = resolve(import.meta.dir, "../../tools/precision-bench.html");
+  const voicePath = resolve(import.meta.dir, "../../tools/voice-console.html");
 
   if (!config.mockMode && !config.apiKey) {
     throw new Error(
@@ -38,6 +54,10 @@ export function startSoftdiveServer(
     ? new MockComputerUseProvider()
     : new GeminiComputerUseProvider(config.apiKey);
 
+  const liveProvider: LiveProvider = config.mockMode
+    ? new MockLiveProvider()
+    : new GeminiLiveProvider(config.liveApiKey);
+
   const budget = new BudgetTracker({
     filePath: config.usageFilePath,
     warnUsd: config.warnUsd,
@@ -45,10 +65,12 @@ export function startSoftdiveServer(
   });
 
   const sessions = new WeakMap<object, TaskSession>();
+  const liveControllers = new WeakMap<object, LiveVoiceController>();
+  const activeLiveControllers = new Set<LiveVoiceController>();
   let latestSession: TaskSession | null = null;
   let lastBenchReport: unknown = null;
 
-  const server = Bun.serve({
+  const server = Bun.serve<WsData>({
     hostname: config.host,
     port: config.port,
     async fetch(req, srv) {
@@ -62,6 +84,11 @@ export function startSoftdiveServer(
           connectedShell: latestSession !== null,
           defaultModel: config.defaultModel,
           escalationModel: config.escalationModel,
+          liveModel: config.liveModel,
+          liveFreeTier: config.liveFreeTier,
+          liveIdleTimeoutMs: config.liveIdleTimeoutMs,
+          liveVideoFps: config.liveVideoFps,
+          liveSessions: activeLiveControllers.size,
           thinkingLevel: config.thinkingLevel,
           imageMaxWidth: config.imageMaxWidth,
           allowEscalation: config.allowEscalation,
@@ -105,6 +132,12 @@ export function startSoftdiveServer(
         });
       }
 
+      if (url.pathname === "/voice") {
+        return new Response(Bun.file(voicePath), {
+          headers: { "Content-Type": "text/html; charset=utf-8" },
+        });
+      }
+
       if (url.pathname === "/bench-report") {
         if (req.method === "POST") {
           try {
@@ -117,7 +150,13 @@ export function startSoftdiveServer(
         return Response.json({ ok: true, report: lastBenchReport });
       }
 
-      if (srv.upgrade(req)) {
+      if (url.pathname === "/live") {
+        if (srv.upgrade(req, { data: { channel: "live" } })) {
+          return undefined;
+        }
+      }
+
+      if (srv.upgrade(req, { data: { channel: "shell" } })) {
         return undefined;
       }
 
@@ -125,6 +164,26 @@ export function startSoftdiveServer(
     },
     websocket: {
       open(ws) {
+        if (ws.data.channel === "live") {
+          const sendLive = (msg: LiveCoreToClientMessage) => {
+            try {
+              ws.send(JSON.stringify(msg));
+            } catch {
+              // Socket already closed
+            }
+          };
+          const controller = new LiveVoiceController({
+            config,
+            provider: liveProvider,
+            budget,
+            getShellSession: () => latestSession,
+            send: sendLive,
+          });
+          liveControllers.set(ws, controller);
+          activeLiveControllers.add(controller);
+          return;
+        }
+
         const send = (msg: CoreToShellMessage) => {
           try {
             ws.send(JSON.stringify(msg));
@@ -137,6 +196,11 @@ export function startSoftdiveServer(
           provider,
           budget,
           send,
+          onTaskEvent: (evt) => {
+            for (const lc of activeLiveControllers) {
+              lc.notifyTaskEvent(evt);
+            }
+          },
         });
         sessions.set(ws, session);
         latestSession = session;
@@ -148,6 +212,31 @@ export function startSoftdiveServer(
         );
       },
       message(ws, raw) {
+        if (ws.data.channel === "live") {
+          const controller = liveControllers.get(ws);
+          if (!controller) return;
+          try {
+            const text =
+              typeof raw === "string" ? raw : new TextDecoder().decode(raw);
+            const msg = JSON.parse(text) as LiveClientToCoreMessage;
+            controller.handleClientMessage(msg);
+          } catch (err) {
+            try {
+              ws.send(
+                JSON.stringify({
+                  type: "live_transcript",
+                  role: "system",
+                  text: `Live 메시지 파싱 실패: ${err instanceof Error ? err.message : String(err)}`,
+                  final: true,
+                } satisfies LiveCoreToClientMessage),
+              );
+            } catch {
+              // Ignore
+            }
+          }
+          return;
+        }
+
         const session = sessions.get(ws);
         if (!session) return;
         try {
@@ -165,6 +254,16 @@ export function startSoftdiveServer(
         }
       },
       close(ws) {
+        if (ws.data.channel === "live") {
+          const controller = liveControllers.get(ws);
+          if (controller) {
+            controller.dispose();
+            activeLiveControllers.delete(controller);
+            liveControllers.delete(ws);
+          }
+          return;
+        }
+
         const session = sessions.get(ws);
         if (session && session.isRunning()) {
           session.abort("menu_stop");
@@ -181,7 +280,13 @@ export function startSoftdiveServer(
   return {
     port: actualPort,
     host: config.host,
-    stop: () => server.stop(true),
+    stop: () => {
+      for (const lc of activeLiveControllers) {
+        lc.dispose();
+      }
+      activeLiveControllers.clear();
+      server.stop(true);
+    },
     budget,
   };
 }
@@ -191,7 +296,7 @@ if (import.meta.main) {
   const modeLabel = process.argv.includes("--mock") ? "MOCK" : "LIVE";
   const axLabel = process.argv.includes("--no-ax") ? "AX=OFF (Pure Pixel)" : "AX=ON (Hybrid)";
   console.log(
-    `[Softdive Core] ${modeLabel} · ${axLabel} server listening on ws://${srv.host}:${srv.port} (health: /health, bench: http://${srv.host}:${srv.port}/bench)`,
+    `[Softdive Core] ${modeLabel} · ${axLabel} server listening on ws://${srv.host}:${srv.port} (health: /health, bench: http://${srv.host}:${srv.port}/bench, voice: http://${srv.host}:${srv.port}/voice)`,
   );
   console.log(
     `[Softdive Core] Monthly usage: $${srv.budget.getMonthlyUsd().toFixed(4)}`,

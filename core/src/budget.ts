@@ -1,10 +1,23 @@
+import type { UsageMetadata } from "@google/genai";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { getModelPricing } from "./config.ts";
+import { getLiveModelPricing, getModelPricing } from "./config.ts";
 
 export interface TokenUsage {
   promptTokens: number;
   cachedTokens: number;
   outputTokens: number;
+  thinkingTokens: number;
+}
+
+export interface LiveTokenUsage {
+  textInputTokens: number;
+  textCachedTokens: number;
+  audioInputTokens: number;
+  audioCachedTokens: number;
+  videoInputTokens: number;
+  videoCachedTokens: number;
+  textOutputTokens: number;
+  audioOutputTokens: number;
   thinkingTokens: number;
 }
 
@@ -36,6 +49,113 @@ export function calculateCostUsd(model: string, usage: TokenUsage): number {
     (uncachedInput / 1_000_000) * pricing.inputPer1M +
     (cached / 1_000_000) * pricing.cachedInputPer1M +
     (totalOutput / 1_000_000) * pricing.outputPer1M;
+
+  return Number(cost.toFixed(6));
+}
+
+export function extractLiveTokenUsage(meta?: UsageMetadata): LiveTokenUsage {
+  const usage: LiveTokenUsage = {
+    textInputTokens: 0,
+    textCachedTokens: 0,
+    audioInputTokens: 0,
+    audioCachedTokens: 0,
+    videoInputTokens: 0,
+    videoCachedTokens: 0,
+    textOutputTokens: 0,
+    audioOutputTokens: 0,
+    thinkingTokens: Math.max(0, meta?.thoughtsTokenCount ?? 0),
+  };
+
+  if (!meta) return usage;
+
+  const promptDetails = meta.promptTokensDetails ?? [];
+  if (promptDetails.length > 0) {
+    for (const d of promptDetails) {
+      const count = Math.max(0, d.tokenCount ?? 0);
+      const modality = String(d.modality ?? "TEXT").toUpperCase();
+      if (modality === "AUDIO") {
+        usage.audioInputTokens += count;
+      } else if (modality === "IMAGE" || modality === "VIDEO") {
+        usage.videoInputTokens += count;
+      } else {
+        usage.textInputTokens += count;
+      }
+    }
+  } else if ((meta.promptTokenCount ?? 0) > 0) {
+    usage.textInputTokens = Math.max(0, meta.promptTokenCount ?? 0);
+  }
+
+  const cacheDetails = meta.cacheTokensDetails ?? [];
+  if (cacheDetails.length > 0) {
+    for (const d of cacheDetails) {
+      const count = Math.max(0, d.tokenCount ?? 0);
+      const modality = String(d.modality ?? "TEXT").toUpperCase();
+      if (modality === "AUDIO") {
+        usage.audioCachedTokens += count;
+      } else if (modality === "IMAGE" || modality === "VIDEO") {
+        usage.videoCachedTokens += count;
+      } else {
+        usage.textCachedTokens += count;
+      }
+    }
+  } else if ((meta.cachedContentTokenCount ?? 0) > 0) {
+    usage.textCachedTokens = Math.max(0, meta.cachedContentTokenCount ?? 0);
+  }
+
+  const responseDetails = meta.responseTokensDetails ?? [];
+  if (responseDetails.length > 0) {
+    for (const d of responseDetails) {
+      const count = Math.max(0, d.tokenCount ?? 0);
+      const modality = String(d.modality ?? "AUDIO").toUpperCase();
+      if (modality === "AUDIO") {
+        usage.audioOutputTokens += count;
+      } else {
+        usage.textOutputTokens += count;
+      }
+    }
+  } else if ((meta.responseTokenCount ?? 0) > 0) {
+    usage.audioOutputTokens = Math.max(0, meta.responseTokenCount ?? 0);
+  }
+
+  return usage;
+}
+
+export function calculateLiveCostUsd(model: string, usage: LiveTokenUsage): number {
+  const pricing = getLiveModelPricing(model);
+
+  const textCached = Math.min(
+    Math.max(0, usage.textCachedTokens),
+    Math.max(0, usage.textInputTokens),
+  );
+  const textUncached = Math.max(0, usage.textInputTokens - textCached);
+
+  const audioCached = Math.min(
+    Math.max(0, usage.audioCachedTokens),
+    Math.max(0, usage.audioInputTokens),
+  );
+  const audioUncached = Math.max(0, usage.audioInputTokens - audioCached);
+
+  const videoCached = Math.min(
+    Math.max(0, usage.videoCachedTokens),
+    Math.max(0, usage.videoInputTokens),
+  );
+  const videoUncached = Math.max(0, usage.videoInputTokens - videoCached);
+
+  const thinkingRate =
+    usage.audioOutputTokens > 0 || usage.textOutputTokens === 0
+      ? pricing.audioOutputPer1M
+      : pricing.textOutputPer1M;
+
+  const cost =
+    (textUncached / 1_000_000) * pricing.textInputPer1M +
+    (textCached / 1_000_000) * pricing.textCachedPer1M +
+    (audioUncached / 1_000_000) * pricing.audioInputPer1M +
+    (audioCached / 1_000_000) * pricing.audioCachedPer1M +
+    (videoUncached / 1_000_000) * pricing.videoInputPer1M +
+    (videoCached / 1_000_000) * pricing.videoCachedPer1M +
+    (Math.max(0, usage.textOutputTokens) / 1_000_000) * pricing.textOutputPer1M +
+    (Math.max(0, usage.audioOutputTokens) / 1_000_000) * pricing.audioOutputPer1M +
+    (Math.max(0, usage.thinkingTokens) / 1_000_000) * thinkingRate;
 
   return Number(cost.toFixed(6));
 }
@@ -99,7 +219,23 @@ export class BudgetTracker {
     usage: TokenUsage,
     monthKey: string = currentMonthKey(),
   ): UsageRecordResult {
-    const stepUsd = calculateCostUsd(model, usage);
+    return this.addCost(taskId, calculateCostUsd(model, usage), monthKey);
+  }
+
+  public recordLiveUsage(
+    sessionId: string,
+    model: string,
+    usage: LiveTokenUsage,
+    monthKey: string = currentMonthKey(),
+  ): UsageRecordResult {
+    return this.addCost(sessionId, calculateLiveCostUsd(model, usage), monthKey);
+  }
+
+  private addCost(
+    taskId: string,
+    stepUsd: number,
+    monthKey: string,
+  ): UsageRecordResult {
     const prevMonth = this.data.months[monthKey] ?? 0;
     const monthlyUsd = Number((prevMonth + stepUsd).toFixed(6));
     this.data.months[monthKey] = monthlyUsd;

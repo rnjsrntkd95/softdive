@@ -23,14 +23,30 @@ interface PendingRequest<T> {
   timer: ReturnType<typeof setTimeout>;
 }
 
+export interface TaskEvent {
+  type: "started" | "finished" | "stopped" | "error";
+  taskId: string;
+  summary: string;
+}
+
 export class TaskSession {
   private readonly config: SoftdiveConfig;
   private readonly provider: ComputerUseProvider;
   private readonly budget: BudgetTracker;
   private readonly send: (msg: CoreToShellMessage) => void;
+  private onTaskEvent?: (evt: TaskEvent) => void;
 
   private router: ModelRouter;
   private activeTaskId: string | null = null;
+  private activePrompt: string | null = null;
+  private pendingSteering: string[] = [];
+  private lastShot: {
+    base64Jpeg: string;
+    activeApp: string;
+    screenWidth: number;
+    screenHeight: number;
+    capturedAt: number;
+  } | null = null;
   private aborted = false;
   private abortReason: KillReason | null = null;
   private requestCounter = 0;
@@ -60,11 +76,13 @@ export class TaskSession {
     provider: ComputerUseProvider;
     budget: BudgetTracker;
     send: (msg: CoreToShellMessage) => void;
+    onTaskEvent?: (evt: TaskEvent) => void;
   }) {
     this.config = options.config;
     this.provider = options.provider;
     this.budget = options.budget;
     this.send = options.send;
+    this.onTaskEvent = options.onTaskEvent;
     this.router = new ModelRouter(
       this.config.defaultModel,
       this.config.escalationModel,
@@ -75,8 +93,83 @@ export class TaskSession {
     );
   }
 
+  public setTaskEventListener(listener?: (evt: TaskEvent) => void): void {
+    this.onTaskEvent = listener;
+  }
+
   public isRunning(): boolean {
     return this.activeTaskId !== null;
+  }
+
+  public getActiveTaskInfo(): { taskId: string; prompt: string } | null {
+    if (!this.activeTaskId || !this.activePrompt) return null;
+    return { taskId: this.activeTaskId, prompt: this.activePrompt };
+  }
+
+  public getScreenSize(): { width: number; height: number } {
+    return { width: this.screenWidth, height: this.screenHeight };
+  }
+
+  public steerTask(instruction: string): boolean {
+    const trimmed = instruction.trim();
+    if (!this.isRunning() || !trimmed) return false;
+    this.pendingSteering.push(trimmed);
+    this.emitStatus(
+      "running",
+      this.router.getCurrentModel(),
+      0,
+      `실시간 지시 반영 예정: ${trimmed}`,
+    );
+    return true;
+  }
+
+  public drawOverlay(shapes: OverlayShape[]): void {
+    this.send({ type: "overlay_draw", shapes });
+  }
+
+  public async captureFrameForLive(): Promise<{
+    base64Jpeg: string;
+    activeApp: string;
+    screenWidth: number;
+    screenHeight: number;
+  } | null> {
+    if (this.lastShot && Date.now() - this.lastShot.capturedAt < 900) {
+      return {
+        base64Jpeg: this.lastShot.base64Jpeg,
+        activeApp: this.lastShot.activeApp,
+        screenWidth: this.lastShot.screenWidth,
+        screenHeight: this.lastShot.screenHeight,
+      };
+    }
+    if (this.aborted) return null;
+    try {
+      const requestId = this.nextRequestId("live");
+      const promise = this.waitForResponse(
+        this.pendingScreenshots,
+        requestId,
+        4_000,
+        "live_screenshot_result",
+      );
+      this.send({ type: "capture_screenshot", requestId });
+      const res = await promise;
+      this.updateScreenInfo(res.screenWidth, res.screenHeight);
+      if (!res.base64Jpeg) return null;
+      this.lastShot = {
+        base64Jpeg: res.base64Jpeg,
+        activeApp: res.activeApp,
+        screenWidth: res.screenWidth,
+        screenHeight: res.screenHeight,
+        capturedAt: Date.now(),
+      };
+      return {
+        base64Jpeg: res.base64Jpeg,
+        activeApp: res.activeApp,
+        screenWidth: res.screenWidth,
+        screenHeight: res.screenHeight,
+      };
+    } catch {
+      return null;
+    }
   }
 
   public updateScreenInfo(width: number, height: number): void {
@@ -211,6 +304,15 @@ export class TaskSession {
     this.send({ type: "capture_screenshot", requestId });
     const res = await promise;
     this.updateScreenInfo(res.screenWidth, res.screenHeight);
+    if (res.base64Jpeg) {
+      this.lastShot = {
+        base64Jpeg: res.base64Jpeg,
+        activeApp: res.activeApp,
+        screenWidth: res.screenWidth,
+        screenHeight: res.screenHeight,
+        capturedAt: Date.now(),
+      };
+    }
     return res;
   }
 
@@ -487,9 +589,12 @@ export class TaskSession {
     }
 
     this.activeTaskId = taskId;
+    this.activePrompt = prompt;
+    this.pendingSteering = [];
     this.aborted = false;
     this.abortReason = null;
     this.router.reset();
+    this.onTaskEvent?.({ type: "started", taskId, summary: prompt });
 
     const history: Content[] = [];
     let stepsDone = 0;
@@ -529,12 +634,13 @@ export class TaskSession {
         if (this.aborted) break;
 
         if (!this.budget.canSpend()) {
+          const summary = `작업 중 월 예산 상한($${this.config.limitUsd.toFixed(2)})에 도달해 중단했습니다.`;
           this.send({ type: "overlay_clear" });
           this.send({
             type: "task_finished",
             taskId,
             status: "blocked_budget",
-            summary: `작업 중 월 예산 상한($${this.config.limitUsd.toFixed(2)})에 도달해 중단했습니다.`,
+            summary,
             steps: stepsDone,
             estimatedUsd: this.budget.getTaskUsd(taskId),
           });
@@ -544,7 +650,15 @@ export class TaskSession {
             step,
             "예산 상한 도달로 중단",
           );
+          this.onTaskEvent?.({ type: "stopped", taskId, summary });
           return;
+        }
+
+        if (this.pendingSteering.length > 0) {
+          const instructions = this.pendingSteering.splice(0, this.pendingSteering.length);
+          const merged = `[사용자 실시간 수정 지시]\n${instructions.join("\n")}`;
+          history.push({ role: "user", parts: [{ text: merged }] });
+          console.log(`[Softdive] steer applied task=${taskId}: ${instructions.join(" | ")}`);
         }
 
         const model = this.router.getCurrentModel();
@@ -596,6 +710,7 @@ export class TaskSession {
             estimatedUsd: this.budget.getTaskUsd(taskId),
           });
           this.emitStatus("idle", model, step, "작업 완료");
+          this.onTaskEvent?.({ type: "finished", taskId, summary });
           return;
         }
 
@@ -758,6 +873,11 @@ export class TaskSession {
                 estimatedUsd: this.budget.getTaskUsd(taskId),
               });
               this.emitStatus("stopped", model, step, "사용자 거부로 중단");
+              this.onTaskEvent?.({
+                type: "stopped",
+                taskId,
+                summary: `사용자 거부로 '${intent}' 작업을 중단했습니다.`,
+              });
               return;
             }
             this.emitStatus("running", model, step, "승인됨 - 작업 실행 중...");
@@ -849,39 +969,45 @@ export class TaskSession {
       }
 
       if (this.aborted) {
+        const summary = `즉시 중단되었습니다 (${this.abortReason ?? "menu_stop"}).`;
         this.send({ type: "overlay_clear" });
         this.send({
           type: "task_finished",
           taskId,
           status: "stopped",
-          summary: `즉시 중단되었습니다 (${this.abortReason ?? "menu_stop"}).`,
+          summary,
           steps: stepsDone,
           estimatedUsd: this.budget.getTaskUsd(taskId),
         });
+        this.onTaskEvent?.({ type: "stopped", taskId, summary });
         return;
       }
 
+      const maxSummary = `최대 스텝(${this.config.maxStepsPerTask})에 도달해 작업을 종료했습니다.`;
       this.send({ type: "overlay_clear" });
       this.send({
         type: "task_finished",
         taskId,
         status: "completed",
-        summary: `최대 스텝(${this.config.maxStepsPerTask})에 도달해 작업을 종료했습니다.`,
+        summary: maxSummary,
         steps: stepsDone,
         estimatedUsd: this.budget.getTaskUsd(taskId),
       });
       this.emitStatus("idle", this.router.getCurrentModel(), stepsDone, "준비 완료");
+      this.onTaskEvent?.({ type: "finished", taskId, summary: maxSummary });
     } catch (err) {
       if (this.aborted) {
+        const summary = `즉시 중단되었습니다 (${this.abortReason ?? "menu_stop"}).`;
         this.send({ type: "overlay_clear" });
         this.send({
           type: "task_finished",
           taskId,
           status: "stopped",
-          summary: `즉시 중단되었습니다 (${this.abortReason ?? "menu_stop"}).`,
+          summary,
           steps: stepsDone,
           estimatedUsd: this.budget.getTaskUsd(taskId),
         });
+        this.onTaskEvent?.({ type: "stopped", taskId, summary });
         return;
       }
 
@@ -897,9 +1023,12 @@ export class TaskSession {
         steps: stepsDone,
         estimatedUsd: this.budget.getTaskUsd(taskId),
       });
+      this.onTaskEvent?.({ type: "error", taskId, summary: message });
     } finally {
       if (this.activeTaskId === taskId) {
         this.activeTaskId = null;
+        this.activePrompt = null;
+        this.pendingSteering = [];
       }
     }
   }

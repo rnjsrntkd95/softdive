@@ -1,0 +1,677 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Softdive Voice Console — Phase 3</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #0f1318;
+      --surface: #171c24;
+      --surface-elev: #1e2530;
+      --border: #2b3544;
+      --text: #e7edf5;
+      --muted: #a6b3c6;
+      --accent: #38bdf8;
+      --accent-soft: rgba(56, 189, 248, 0.14);
+      --ok: #34d399;
+      --ok-soft: rgba(52, 211, 153, 0.14);
+      --warn: #fbbf24;
+      --warn-soft: rgba(251, 191, 36, 0.16);
+      --danger: #f87171;
+      --danger-soft: rgba(248, 113, 113, 0.16);
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: -apple-system, BlinkMacSystemFont, "Pretendard", "Apple SD Gothic Neo", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+      padding: 20px;
+    }
+
+    .app {
+      max-width: 920px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px;
+    }
+
+    .header {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .title-group h1 {
+      margin: 0;
+      font-size: 20px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+    }
+
+    .subtitle {
+      margin: 4px 0 0;
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    .pills {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      font-weight: 600;
+      padding: 4px 10px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--surface-elev);
+      color: var(--muted);
+    }
+
+    .pill.active { color: var(--ok); border-color: rgba(52, 211, 153, 0.45); background: var(--ok-soft); }
+    .pill.warn { color: var(--warn); border-color: rgba(251, 191, 36, 0.45); background: var(--warn-soft); }
+    .pill.danger { color: var(--danger); border-color: rgba(248, 113, 113, 0.45); background: var(--danger-soft); }
+    .pill.accent { color: var(--accent); border-color: rgba(56, 189, 248, 0.45); background: var(--accent-soft); }
+
+    .metrics {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+      gap: 12px;
+      margin-top: 14px;
+    }
+
+    .metric {
+      background: var(--surface-elev);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px;
+    }
+
+    .metric-label {
+      font-size: 12px;
+      color: var(--muted);
+      margin-bottom: 4px;
+    }
+
+    .metric-value {
+      font-size: 16px;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .progress-track {
+      margin-top: 8px;
+      height: 6px;
+      border-radius: 999px;
+      background: #0d1117;
+      overflow: hidden;
+    }
+
+    .progress-fill {
+      height: 100%;
+      width: 0%;
+      background: var(--accent);
+      transition: width 220ms linear, background-color 220ms ease;
+    }
+
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+    }
+
+    button {
+      font-family: inherit;
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--text);
+      background: var(--surface-elev);
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      padding: 10px 14px;
+      cursor: pointer;
+      transition: background-color 140ms ease, border-color 140ms ease, transform 80ms ease;
+    }
+
+    button:hover:not(:disabled) {
+      border-color: #4b5d77;
+      background: #252e3b;
+    }
+
+    button:active:not(:disabled) { transform: scale(0.98); }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+
+    button.primary {
+      background: #0369a1;
+      border-color: #38bdf8;
+      color: #fff;
+    }
+    button.primary:hover:not(:disabled) { background: #075985; }
+
+    button.ptt-holding {
+      background: #047857;
+      border-color: #34d399;
+      color: #fff;
+    }
+
+    button.danger {
+      background: var(--danger-soft);
+      border-color: rgba(248, 113, 113, 0.45);
+      color: var(--danger);
+    }
+    button.danger:hover:not(:disabled) { background: rgba(248, 113, 113, 0.26); }
+
+    .toggle {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 12px;
+      color: var(--text);
+      padding: 8px 12px;
+      border-radius: 9px;
+      border: 1px solid var(--border);
+      background: var(--surface-elev);
+      cursor: pointer;
+      user-select: none;
+    }
+
+    .toggle input {
+      accent-color: var(--accent);
+      width: 15px;
+      height: 15px;
+    }
+
+    .status-note {
+      margin-top: 10px;
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    .transcript-box {
+      height: 320px;
+      overflow-y: auto;
+      background: #0c1015;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .msg {
+      padding: 10px 12px;
+      border-radius: 9px;
+      border: 1px solid var(--border);
+      font-size: 13px;
+      max-width: 86%;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+
+    .msg-role {
+      font-size: 12px;
+      font-weight: 700;
+      margin-bottom: 3px;
+      color: var(--muted);
+    }
+
+    .msg.user {
+      align-self: flex-end;
+      background: var(--accent-soft);
+      border-color: rgba(56, 189, 248, 0.35);
+    }
+    .msg.assistant {
+      align-self: flex-start;
+      background: var(--surface-elev);
+    }
+    .msg.tool {
+      align-self: flex-start;
+      background: var(--ok-soft);
+      border-color: rgba(52, 211, 153, 0.32);
+      font-size: 12px;
+    }
+    .msg.system {
+      align-self: center;
+      background: transparent;
+      border-color: rgba(147, 161, 181, 0.25);
+      color: var(--muted);
+      font-size: 12px;
+      max-width: 100%;
+    }
+
+    .text-row {
+      display: flex;
+      gap: 8px;
+      margin-top: 12px;
+    }
+
+    .text-row input {
+      flex: 1;
+      font-family: inherit;
+      font-size: 13px;
+      color: var(--text);
+      background: #0c1015;
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      padding: 10px 12px;
+      outline: none;
+    }
+    .text-row input:focus { border-color: var(--accent); }
+
+    .hint {
+      margin-top: 8px;
+      font-size: 12px;
+      color: var(--muted);
+    }
+  </style>
+</head>
+<body>
+  <main class="app">
+    <section class="card">
+      <div class="header">
+        <div class="title-group">
+          <h1>Softdive Voice Console</h1>
+          <p class="subtitle">Phase 3 · gemini-live-1 한국어 음성 + 1 FPS 화면 관찰 + 실시간 작업 수정</p>
+        </div>
+        <div class="pills">
+          <span id="live-pill" class="pill">연결 대기</span>
+          <span id="shell-pill" class="pill">Shell 미연결</span>
+          <span id="task-pill" class="pill">작업 대기</span>
+        </div>
+      </div>
+
+      <div class="metrics">
+        <div class="metric">
+          <div class="metric-label">무음 자동 절전 카운트다운</div>
+          <div id="idle-val" class="metric-value">--초</div>
+          <div class="progress-track">
+            <div id="idle-bar" class="progress-fill"></div>
+          </div>
+        </div>
+        <div class="metric">
+          <div class="metric-label">이번 음성 세션 비용</div>
+          <div id="session-usd" class="metric-value">$0.0000</div>
+        </div>
+        <div class="metric">
+          <div class="metric-label">이번 달 누적 (공용 한도)</div>
+          <div id="monthly-usd" class="metric-value">$0.0000 / $35</div>
+        </div>
+        <div class="metric">
+          <div class="metric-label">모델 구성</div>
+          <div id="model-val" class="metric-value">Live 1 + Helium</div>
+        </div>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="controls">
+        <button id="toggle-live-btn" class="primary">음성 시작</button>
+        <button id="ptt-btn" disabled>길게 눌러 말하기 (Space)</button>
+        <label class="toggle">
+          <input id="handsfree-chk" type="checkbox" />
+          핸즈프리(VAD)
+        </label>
+        <label class="toggle" title="무료 티어 키 사용 시 화면 프레임이 Google 모델 학습에 쓰일 수 있어 기본으로 꺼집니다.">
+          <input id="video-chk" type="checkbox" checked />
+          1 FPS 화면 공유
+        </label>
+        <button id="stop-task-btn" class="danger">작업 즉시 중단</button>
+      </div>
+      <div id="status-note" class="status-note">WebSocket 연결 준비 중...</div>
+    </section>
+
+    <section class="card">
+      <div id="transcript" class="transcript-box"></div>
+      <form id="text-form" class="text-row">
+        <input
+          id="text-input"
+          type="text"
+          placeholder="마이크 없이도 한국어 명령·수정 지시 입력 (예: '벤치마크 캔버스 열어줘', '멈춰')"
+        />
+        <button type="submit">전송</button>
+      </form>
+      <div class="hint">
+        절전 규칙: Push-to-Talk 해제 또는 무음 20초가 지나면 Live 스트림을 자동으로 닫아 대기 비용을 $0/분으로 유지합니다.
+      </div>
+    </section>
+  </main>
+
+  <script>
+    const wsUrl = `ws://${location.host}/live`;
+    const livePill = document.getElementById("live-pill");
+    const shellPill = document.getElementById("shell-pill");
+    const taskPill = document.getElementById("task-pill");
+    const idleVal = document.getElementById("idle-val");
+    const idleBar = document.getElementById("idle-bar");
+    const sessionUsdEl = document.getElementById("session-usd");
+    const monthlyUsdEl = document.getElementById("monthly-usd");
+    const modelVal = document.getElementById("model-val");
+    const statusNote = document.getElementById("status-note");
+    const toggleLiveBtn = document.getElementById("toggle-live-btn");
+    const pttBtn = document.getElementById("ptt-btn");
+    const handsfreeChk = document.getElementById("handsfree-chk");
+    const videoChk = document.getElementById("video-chk");
+    const stopTaskBtn = document.getElementById("stop-task-btn");
+    const transcriptEl = document.getElementById("transcript");
+    const textForm = document.getElementById("text-form");
+    const textInput = document.getElementById("text-input");
+
+    let ws = null;
+    let liveState = "disconnected";
+    let idleMaxSec = 20;
+    let videoSyncedFromServer = false;
+
+    // Mic capture state (16kHz Int16 mono PCM)
+    let micCtx = null;
+    let micStream = null;
+    let micProcessor = null;
+    let micSource = null;
+    let isHoldingPtt = false;
+
+    // Speaker playback state (24kHz Int16 mono PCM)
+    let playCtx = null;
+    let playHeadTime = 0;
+    const activeSources = new Set();
+
+    function sendMsg(payload) {
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify(payload));
+      }
+    }
+
+    function appendLog(kind, roleLabel, text) {
+      const box = document.createElement("div");
+      box.className = `msg ${kind}`;
+      if (roleLabel) {
+        const label = document.createElement("div");
+        label.className = "msg-role";
+        label.textContent = roleLabel;
+        box.appendChild(label);
+      }
+      const body = document.createElement("div");
+      body.textContent = text;
+      box.appendChild(body);
+      transcriptEl.appendChild(box);
+      transcriptEl.scrollTop = transcriptEl.scrollHeight;
+    }
+
+    function ensurePlayContext() {
+      if (!playCtx) {
+        playCtx = new AudioContext({ sampleRate: 24000 });
+        playHeadTime = playCtx.currentTime;
+      }
+      if (playCtx.state === "suspended") {
+        void playCtx.resume();
+      }
+      return playCtx;
+    }
+
+    function stopAllPlayback() {
+      for (const src of activeSources) {
+        try { src.stop(); } catch {}
+        activeSources.delete(src);
+      }
+      if (playCtx) {
+        playHeadTime = playCtx.currentTime;
+      }
+    }
+
+    function enqueuePcm24k(base64Data) {
+      const ctx = ensurePlayContext();
+      const raw = atob(base64Data);
+      const bytes = new Uint8Array(raw.length);
+      for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+      const sampleCount = Math.floor(bytes.byteLength / 2);
+      if (sampleCount === 0) return;
+
+      const view = new DataView(bytes.buffer);
+      const buffer = ctx.createBuffer(1, sampleCount, 24000);
+      const channel = buffer.getChannelData(0);
+      for (let i = 0; i < sampleCount; i++) {
+        channel[i] = view.getInt16(i * 2, true) / 32768;
+      }
+
+      const src = ctx.createBufferSource();
+      src.buffer = buffer;
+      src.connect(ctx.destination);
+      const startAt = Math.max(ctx.currentTime + 0.02, playHeadTime);
+      playHeadTime = startAt + buffer.duration;
+      activeSources.add(src);
+      src.onended = () => activeSources.delete(src);
+      src.start(startAt);
+    }
+
+    function downsampleToInt16Base64(float32, inputRate, targetRate) {
+      const ratio = inputRate / targetRate;
+      const outLen = Math.floor(float32.length / ratio);
+      const pcm = new Int16Array(outLen);
+      for (let i = 0; i < outLen; i++) {
+        const idx = Math.floor(i * ratio);
+        const clamped = Math.max(-1, Math.min(1, float32[idx] || 0));
+        pcm[i] = clamped < 0 ? clamped * 0x8000 : clamped * 0x7fff;
+      }
+      const bytes = new Uint8Array(pcm.buffer);
+      let binary = "";
+      for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
+      return btoa(binary);
+    }
+
+    async function startMic() {
+      if (micStream) return;
+      try {
+        micStream = await navigator.mediaDevices.getUserMedia({
+          audio: {
+            echoCancellation: true,
+            noiseSuppression: true,
+            autoGainControl: true,
+          },
+        });
+        micCtx = new AudioContext();
+        micSource = micCtx.createMediaStreamSource(micStream);
+        micProcessor = micCtx.createScriptProcessor(4096, 1, 1);
+        micProcessor.onaudioprocess = (ev) => {
+          if (liveState !== "active") return;
+          if (!isHoldingPtt && !handsfreeChk.checked) return;
+          const samples = ev.inputBuffer.getChannelData(0);
+          const b64 = downsampleToInt16Base64(samples, micCtx.sampleRate, 16000);
+          sendMsg({ type: "live_audio", base64Pcm16k: b64 });
+        };
+        micSource.connect(micProcessor);
+        micProcessor.connect(micCtx.destination);
+      } catch (err) {
+        appendLog("system", "시스템", `마이크 권한을 얻지 못했습니다: ${err.message}`);
+      }
+    }
+
+    function stopMic() {
+      if (micProcessor) { micProcessor.disconnect(); micProcessor = null; }
+      if (micSource) { micSource.disconnect(); micSource = null; }
+      if (micCtx) { void micCtx.close(); micCtx = null; }
+      if (micStream) {
+        for (const t of micStream.getTracks()) t.stop();
+        micStream = null;
+      }
+      isHoldingPtt = false;
+      pttBtn.classList.remove("ptt-holding");
+    }
+
+    function updateStatusUI(msg) {
+      liveState = msg.state;
+      const isActive = msg.state === "active";
+      const isConnecting = msg.state === "connecting";
+
+      livePill.className = "pill";
+      if (isActive) {
+        livePill.classList.add("active");
+        livePill.textContent = "Live 활성";
+      } else if (isConnecting) {
+        livePill.classList.add("accent");
+        livePill.textContent = "연결 중";
+      } else if (msg.state === "paused_idle") {
+        livePill.classList.add("warn");
+        livePill.textContent = "자동 절전 ($0/분)";
+      } else if (msg.state === "blocked_budget" || msg.state === "error") {
+        livePill.classList.add("danger");
+        livePill.textContent = msg.state === "blocked_budget" ? "예산 차단" : "오류";
+      } else {
+        livePill.textContent = "대기 중";
+      }
+
+      shellPill.className = `pill ${msg.shellConnected ? "active" : ""}`;
+      shellPill.textContent = msg.shellConnected ? "Shell 연결됨" : "Shell 미연결";
+
+      taskPill.className = `pill ${msg.activeTaskRunning ? "accent" : ""}`;
+      taskPill.textContent = msg.activeTaskRunning ? "Helium 작업 중" : "작업 대기";
+
+      toggleLiveBtn.textContent = isActive || isConnecting ? "음성 종료" : "음성 시작";
+      toggleLiveBtn.className = isActive || isConnecting ? "danger" : "primary";
+      pttBtn.disabled = !isActive;
+
+      if (isActive) {
+        idleMaxSec = Math.max(idleMaxSec, msg.idleRemainingSec || 20);
+        idleVal.textContent = `${msg.idleRemainingSec}초`;
+        const pct = Math.min(100, Math.round((msg.idleRemainingSec / idleMaxSec) * 100));
+        idleBar.style.width = `${pct}%`;
+        idleBar.style.backgroundColor = msg.idleRemainingSec <= 5 ? "var(--warn)" : "var(--accent)";
+      } else {
+        idleVal.textContent = "--초";
+        idleBar.style.width = "0%";
+      }
+
+      if (!videoSyncedFromServer && typeof msg.videoEnabled === "boolean") {
+        videoSyncedFromServer = true;
+        videoChk.checked = msg.videoEnabled;
+      }
+
+      sessionUsdEl.textContent = msg.liveFreeTier
+        ? "$0.0000 (무료)"
+        : `$${Number(msg.sessionUsd || 0).toFixed(4)}`;
+      monthlyUsdEl.textContent = `$${Number(msg.monthlyUsd || 0).toFixed(4)} / $${msg.limitUsd}`;
+      modelVal.textContent = msg.liveFreeTier
+        ? `${msg.model} (무료 키 · $0)`
+        : `${msg.model} (유료 크레딧)`;
+      statusNote.textContent = msg.message || "";
+
+      if (!isActive && !isConnecting) {
+        stopMic();
+      }
+    }
+
+    function connectWs() {
+      ws = new WebSocket(wsUrl);
+      ws.onopen = () => {
+        statusNote.textContent = "Core /live WebSocket 연결됨. '음성 시작'을 누르세요.";
+      };
+      ws.onmessage = (event) => {
+        let msg;
+        try { msg = JSON.parse(String(event.data)); } catch { return; }
+
+        if (msg.type === "live_status") {
+          updateStatusUI(msg);
+        } else if (msg.type === "live_audio_out") {
+          enqueuePcm24k(msg.base64Pcm24k);
+        } else if (msg.type === "live_interrupted") {
+          stopAllPlayback();
+          appendLog("system", "시스템", "끼어들기 감지 — 음성 출력을 즉시 중단했습니다.");
+        } else if (msg.type === "live_transcript") {
+          const roleLabel =
+            msg.role === "user" ? "나" : msg.role === "assistant" ? "Softdive" : "시스템";
+          appendLog(msg.role, roleLabel, msg.text);
+        } else if (msg.type === "live_tool_event") {
+          appendLog("tool", `도구 · ${msg.name} (${msg.status})`, msg.detail);
+        }
+      };
+      ws.onclose = () => {
+        livePill.className = "pill danger";
+        livePill.textContent = "연결 끊김";
+        statusNote.textContent = "Core 연결이 끊어졌습니다. 2초 후 재연결합니다...";
+        stopMic();
+        setTimeout(connectWs, 2000);
+      };
+    }
+
+    toggleLiveBtn.addEventListener("click", async () => {
+      if (liveState === "active" || liveState === "connecting") {
+        sendMsg({ type: "live_stop" });
+        stopMic();
+        stopAllPlayback();
+      } else {
+        ensurePlayContext();
+        await startMic();
+        idleMaxSec = 20;
+        sendMsg({ type: "live_start", videoEnabled: videoChk.checked });
+      }
+    });
+
+    function beginPtt() {
+      if (liveState !== "active" || isHoldingPtt) return;
+      isHoldingPtt = true;
+      pttBtn.classList.add("ptt-holding");
+      void startMic();
+    }
+
+    function endPtt() {
+      if (!isHoldingPtt) return;
+      isHoldingPtt = false;
+      pttBtn.classList.remove("ptt-holding");
+      sendMsg({ type: "live_audio_end" });
+    }
+
+    pttBtn.addEventListener("pointerdown", beginPtt);
+    window.addEventListener("pointerup", endPtt);
+    window.addEventListener("keydown", (e) => {
+      if (e.code === "Space" && document.activeElement !== textInput && !e.repeat) {
+        e.preventDefault();
+        beginPtt();
+      }
+    });
+    window.addEventListener("keyup", (e) => {
+      if (e.code === "Space" && isHoldingPtt) {
+        e.preventDefault();
+        endPtt();
+      }
+    });
+
+    videoChk.addEventListener("change", () => {
+      sendMsg({ type: "live_video_toggle", enabled: videoChk.checked });
+    });
+
+    stopTaskBtn.addEventListener("click", () => {
+      sendMsg({ type: "live_task_stop" });
+    });
+
+    textForm.addEventListener("submit", (e) => {
+      e.preventDefault();
+      const text = textInput.value.trim();
+      if (!text) return;
+      sendMsg({ type: "live_text", text });
+      textInput.value = "";
+    });
+
+    connectWs();
+  </script>
+</body>
+</html>

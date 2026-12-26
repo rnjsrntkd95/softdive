@@ -34,14 +34,44 @@ export const MODEL_PRICING: Record<string, ModelPricing> = {
   },
 };
 
+export interface LiveModelPricing {
+  textInputPer1M: number;
+  textCachedPer1M: number;
+  textOutputPer1M: number;
+  audioInputPer1M: number;
+  audioCachedPer1M: number;
+  audioOutputPer1M: number;
+  videoInputPer1M: number;
+  videoCachedPer1M: number;
+}
+
+export const LIVE_MODEL_PRICING: Record<string, LiveModelPricing> = {
+  "gemini-live-1": {
+    textInputPer1M: 0.75,
+    textCachedPer1M: 0.0375,
+    textOutputPer1M: 4.5,
+    audioInputPer1M: 3.0,
+    audioCachedPer1M: 0.15,
+    audioOutputPer1M: 12.0,
+    videoInputPer1M: 1.0,
+    videoCachedPer1M: 0.05,
+  },
+};
+
 export type ThinkingLevelSetting = "MINIMAL" | "LOW" | "MEDIUM";
 
 export interface SoftdiveConfig {
   port: number;
   host: string;
   apiKey: string;
+  liveApiKey: string;
+  liveFreeTier: boolean;
   defaultModel: string;
   escalationModel: string;
+  liveModel: string;
+  liveIdleTimeoutMs: number;
+  liveVideoFps: number;
+  liveVoiceName: string;
   thinkingLevel: ThinkingLevelSetting;
   stepTimeoutMs: number;
   imageMaxWidth: number;
@@ -66,10 +96,34 @@ export function loadConfig(overrides?: Partial<SoftdiveConfig>): SoftdiveConfig 
   const port = overrides?.port ?? parseNumber(process.env.SOFTDIVE_PORT, 4789);
   const host = overrides?.host ?? "127.0.0.1";
   const apiKey = overrides?.apiKey ?? process.env.GEMINI_API_KEY ?? "";
+  const rawLiveKey = (
+    overrides?.liveApiKey ??
+    process.env.GEMINI_LIVE_API_KEY ??
+    ""
+  ).trim();
+  const liveApiKey = rawLiveKey || apiKey;
+  const liveFreeTier =
+    overrides?.liveFreeTier ??
+    ((Boolean(rawLiveKey) && rawLiveKey !== apiKey) ||
+      process.env.SOFTDIVE_LIVE_FREE_TIER === "1");
   const defaultModel =
     overrides?.defaultModel ?? process.env.SOFTDIVE_DEFAULT_MODEL ?? "gemini-helium";
   const escalationModel =
     overrides?.escalationModel ?? process.env.SOFTDIVE_ESCALATION_MODEL ?? "gemini-4-neon";
+  const liveModel =
+    overrides?.liveModel ?? process.env.SOFTDIVE_LIVE_MODEL ?? "gemini-live-1";
+  const liveIdleTimeoutMs =
+    overrides?.liveIdleTimeoutMs !== undefined
+      ? Math.min(300_000, Math.max(200, Math.round(overrides.liveIdleTimeoutMs)))
+      : Math.min(
+          300_000,
+          Math.max(5_000, Math.round(parseNumber(process.env.SOFTDIVE_LIVE_IDLE_SEC, 20) * 1000)),
+        );
+  const rawLiveFps =
+    overrides?.liveVideoFps ?? parseNumber(process.env.SOFTDIVE_LIVE_VIDEO_FPS, 1);
+  const liveVideoFps = Math.min(2, Math.max(0.2, rawLiveFps));
+  const liveVoiceName =
+    overrides?.liveVoiceName ?? process.env.SOFTDIVE_LIVE_VOICE ?? "Kore";
   const rawThinking = (
     overrides?.thinkingLevel ??
     process.env.SOFTDIVE_THINKING_LEVEL ??
@@ -100,8 +154,14 @@ export function loadConfig(overrides?: Partial<SoftdiveConfig>): SoftdiveConfig 
     port,
     host,
     apiKey,
+    liveApiKey,
+    liveFreeTier,
     defaultModel,
     escalationModel,
+    liveModel,
+    liveIdleTimeoutMs,
+    liveVideoFps,
+    liveVoiceName,
     thinkingLevel,
     stepTimeoutMs,
     imageMaxWidth,
@@ -121,7 +181,12 @@ export function getModelPricing(model: string): ModelPricing {
   return MODEL_PRICING[model] ?? MODEL_PRICING["gemini-helium"];
 }
 
+export function getLiveModelPricing(model: string): LiveModelPricing {
+  return LIVE_MODEL_PRICING[model] ?? LIVE_MODEL_PRICING["gemini-live-1"];
+}
+
 export function shortModelName(model: string): string {
+  if (model.includes("live")) return "Live 1";
   if (model.includes("helium")) return "Helium";
   if (model.includes("hydrogen")) return "Hydrogen";
   if (model.includes("neon")) return "Neon";

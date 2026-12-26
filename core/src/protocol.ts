@@ -172,3 +172,78 @@ export type CoreToShellMessage =
       steps: number;
       estimatedUsd: number;
     };
+
+// Phase 3: Live Voice & 1 FPS Screen Protocol (/live)
+export type LiveSessionState =
+  | "disconnected"
+  | "connecting"
+  | "active"
+  | "paused_idle"
+  | "blocked_budget"
+  | "error";
+
+export type LiveClientToCoreMessage =
+  | {
+      type: "live_start";
+      videoEnabled?: boolean;
+      voiceName?: string;
+    }
+  | {
+      type: "live_stop";
+      reason?: string;
+    }
+  | {
+      type: "live_audio";
+      base64Pcm16k: string;
+    }
+  | {
+      type: "live_audio_end";
+    }
+  | {
+      type: "live_text";
+      text: string;
+    }
+  | {
+      type: "live_video_toggle";
+      enabled: boolean;
+    }
+  | {
+      type: "live_task_stop";
+    };
+
+export type LiveCoreToClientMessage =
+  | {
+      type: "live_status";
+      state: LiveSessionState;
+      model: string;
+      liveFreeTier: boolean;
+      videoEnabled: boolean;
+      shellConnected: boolean;
+      activeTaskRunning: boolean;
+      idleRemainingSec: number;
+      sessionUsd: number;
+      monthlyUsd: number;
+      warnUsd: number;
+      limitUsd: number;
+      message: string;
+    }
+  | {
+      type: "live_audio_out";
+      base64Pcm24k: string;
+      mimeType: string;
+    }
+  | {
+      type: "live_interrupted";
+    }
+  | {
+      type: "live_transcript";
+      role: "user" | "assistant" | "system";
+      text: string;
+      final: boolean;
+    }
+  | {
+      type: "live_tool_event";
+      name: string;
+      status: "started" | "completed" | "error";
+      detail: string;
+    };

@@ -1,0 +1,407 @@
+import { describe, expect, test } from "bun:test";
+import { MediaModality, type UsageMetadata } from "@google/genai";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  BudgetTracker,
+  calculateLiveCostUsd,
+  extractLiveTokenUsage,
+} from "../src/budget.ts";
+import { loadConfig } from "../src/config.ts";
+import { startSoftdiveServer } from "../src/index.ts";
+import { computePcm16Rms } from "../src/live.ts";
+import type {
+  CoreToShellMessage,
+  LiveCoreToClientMessage,
+} from "../src/protocol.ts";
+
+function makePcm16Base64(amplitude: number, sampleCount = 320): string {
+  const buf = Buffer.alloc(sampleCount * 2);
+  for (let i = 0; i < sampleCount; i++) {
+    const val = Math.round(Math.sin((i / sampleCount) * Math.PI * 4) * amplitude);
+    buf.writeInt16LE(val, i * 2);
+  }
+  return buf.toString("base64");
+}
+
+describe("live pricing & budget", () => {
+  test("extracts modality token breakdown and calculates gemini-live-1 cost accurately", () => {
+    const meta: UsageMetadata = {
+      promptTokensDetails: [
+        { modality: MediaModality.TEXT, tokenCount: 100_000 },
+        { modality: MediaModality.AUDIO, tokenCount: 1_000_000 },
+        { modality: MediaModality.IMAGE, tokenCount: 1_000_000 },
+      ],
+      cacheTokensDetails: [
+        { modality: MediaModality.AUDIO, tokenCount: 500_000 },
+        { modality: MediaModality.IMAGE, tokenCount: 950_000 },
+      ],
+      responseTokensDetails: [
+        { modality: MediaModality.AUDIO, tokenCount: 100_000 },
+      ],
+      thoughtsTokenCount: 50_000,
+    };
+
+    const usage = extractLiveTokenUsage(meta);
+    expect(usage.textInputTokens).toBe(100_000);
+    expect(usage.audioInputTokens).toBe(1_000_000);
+    expect(usage.audioCachedTokens).toBe(500_000);
+    expect(usage.videoInputTokens).toBe(1_000_000);
+    expect(usage.videoCachedTokens).toBe(950_000);
+    expect(usage.audioOutputTokens).toBe(100_000);
+    expect(usage.thinkingTokens).toBe(50_000);
+
+    // text: 0.1M * 0.75 = 0.075
+    // audio in: 0.5M * 3.0 + 0.5M * 0.15 = 1.575
+    // video in: 0.05M * 1.0 + 0.95M * 0.05 = 0.0975
+    // audio out + thinking: 0.15M * 12.0 = 1.8
+    // total = 3.5475
+    const cost = calculateLiveCostUsd("gemini-live-1", usage);
+    expect(cost).toBeCloseTo(3.5475, 5);
+  });
+
+  test("shares monthly warn ($30) and hard cap ($35) between Computer Use and Live", () => {
+    const dir = mkdtempSync(join(tmpdir(), "softdive-live-budget-"));
+    const usageFile = join(dir, "usage.json");
+    try {
+      const tracker = new BudgetTracker({
+        filePath: usageFile,
+        warnUsd: 30,
+        limitUsd: 35,
+      });
+
+      const r1 = tracker.recordUsage("cu-1", "gemini-4-neon", {
+        promptTokens: 10_000_000, // $30.00
+        cachedTokens: 0,
+        outputTokens: 0,
+        thinkingTokens: 0,
+      });
+      expect(r1.warning).toBe(true);
+      expect(r1.blocked).toBe(false);
+
+      const r2 = tracker.recordLiveUsage("live-1", "gemini-live-1", {
+        textInputTokens: 0,
+        textCachedTokens: 0,
+        audioInputTokens: 0,
+        audioCachedTokens: 0,
+        videoInputTokens: 0,
+        videoCachedTokens: 0,
+        textOutputTokens: 0,
+        audioOutputTokens: 500_000, // +$6.00 -> $36.00
+        thinkingTokens: 0,
+      });
+      expect(r2.blocked).toBe(true);
+      expect(tracker.canSpend()).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("detects optional GEMINI_LIVE_API_KEY as free tier and falls back to GEMINI_API_KEY when unset", () => {
+    const paidFallback = loadConfig({ apiKey: "paid-key", liveApiKey: "" });
+    expect(paidFallback.liveApiKey).toBe("paid-key");
+    expect(paidFallback.liveFreeTier).toBe(false);
+
+    const sameKey = loadConfig({ apiKey: "paid-key", liveApiKey: "paid-key" });
+    expect(sameKey.liveApiKey).toBe("paid-key");
+    expect(sameKey.liveFreeTier).toBe(false);
+
+    const freeKey = loadConfig({ apiKey: "paid-key", liveApiKey: "free-tier-key" });
+    expect(freeKey.liveApiKey).toBe("free-tier-key");
+    expect(freeKey.liveFreeTier).toBe(true);
+  });
+});
+
+describe("pcm rms silence detection", () => {
+  test("distinguishes silent PCM frames from voiced frames", () => {
+    const silentRms = computePcm16Rms(makePcm16Base64(0));
+    const quietRms = computePcm16Rms(makePcm16Base64(40));
+    const loudRms = computePcm16Rms(makePcm16Base64(4000));
+    expect(silentRms).toBe(0);
+    expect(quietRms).toBeLessThan(100);
+    expect(loudRms).toBeGreaterThan(2000);
+  });
+});
+
+describe("live websocket integration (mock mode)", () => {
+  test("serves /voice console HTML", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "softdive-voice-html-"));
+    const srv = startSoftdiveServer({
+      port: 0,
+      mockMode: true,
+      usageFilePath: join(dir, "usage.json"),
+    });
+    try {
+      const res = await fetch(`http://${srv.host}:${srv.port}/voice`);
+      expect(res.status).toBe(200);
+      expect(res.headers.get("content-type")).toContain("text/html");
+      const html = await res.text();
+      expect(html).toContain("Softdive Voice Console");
+      expect(html).toContain("gemini-live-1");
+      expect(html).toContain("길게 눌러 말하기");
+    } finally {
+      srv.stop();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("bridges run_desktop_task, steer_task, stop_task, and barge-in interruption", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "softdive-live-bridge-"));
+    const srv = startSoftdiveServer({
+      port: 0,
+      mockMode: true,
+      liveIdleTimeoutMs: 5_000,
+      usageFilePath: join(dir, "usage.json"),
+    });
+
+    const liveEvents: LiveCoreToClientMessage[] = [];
+    const shellEvents: string[] = [];
+
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const shellWs = new WebSocket(`ws://${srv.host}:${srv.port}`);
+        const liveWs = new WebSocket(`ws://${srv.host}:${srv.port}/live`);
+        const timer = setTimeout(() => {
+          shellWs.close();
+          liveWs.close();
+          reject(new Error("Live bridge test timed out"));
+        }, 5000);
+
+        let shellReady = false;
+        let liveReady = false;
+        let steerSent = false;
+        let stopSent = false;
+        let interruptedSeen = false;
+        let shellFinished = false;
+        let liveStopSeen = false;
+
+        const maybeFinish = () => {
+          if (shellFinished && liveStopSeen) {
+            clearTimeout(timer);
+            shellWs.close();
+            liveWs.close();
+            resolve();
+          }
+        };
+
+        const maybeStart = () => {
+          if (shellReady && liveReady) {
+            liveWs.send(JSON.stringify({ type: "live_start", videoEnabled: false }));
+          }
+        };
+
+        shellWs.onopen = () => {
+          shellWs.send(
+            JSON.stringify({
+              type: "hello",
+              screenWidth: 1440,
+              screenHeight: 900,
+              scaleFactor: 2,
+            }),
+          );
+          shellReady = true;
+          maybeStart();
+        };
+
+        shellWs.onmessage = (ev) => {
+          const msg = JSON.parse(String(ev.data)) as CoreToShellMessage;
+          shellEvents.push(msg.type);
+          if (msg.type === "capture_screenshot" && !steerSent) {
+            // Pause screenshot reply so task stays active while we send steer + stop
+            steerSent = true;
+            liveWs.send(JSON.stringify({ type: "live_text", text: "수정: 파란색 대신 초록색으로 해줘" }));
+          }
+          if (msg.type === "task_finished") {
+            expect(msg.status).toBe("stopped");
+            shellFinished = true;
+            maybeFinish();
+          }
+        };
+
+        liveWs.onopen = () => {
+          liveReady = true;
+          maybeStart();
+        };
+
+        liveWs.onmessage = (ev) => {
+          const msg = JSON.parse(String(ev.data)) as LiveCoreToClientMessage;
+          liveEvents.push(msg);
+
+          if (msg.type === "live_status" && msg.state === "active" && !interruptedSeen) {
+            interruptedSeen = true;
+            liveWs.send(JSON.stringify({ type: "live_text", text: "끼어들기" }));
+          }
+          if (msg.type === "live_interrupted") {
+            liveWs.send(JSON.stringify({ type: "live_text", text: "벤치마크 버튼 클릭해줘" }));
+          }
+          if (
+            msg.type === "live_tool_event" &&
+            msg.name === "steer_task" &&
+            msg.status === "completed" &&
+            !stopSent
+          ) {
+            stopSent = true;
+            liveWs.send(JSON.stringify({ type: "live_text", text: "멈춰" }));
+          }
+          if (msg.type === "live_tool_event" && msg.name === "stop_task") {
+            liveStopSeen = true;
+            maybeFinish();
+          }
+        };
+
+        shellWs.onerror = () => reject(new Error("shell ws error"));
+        liveWs.onerror = () => reject(new Error("live ws error"));
+      });
+
+      expect(liveEvents.some((e) => e.type === "live_interrupted")).toBe(true);
+      expect(liveEvents.some((e) => e.type === "live_audio_out")).toBe(true);
+      expect(
+        liveEvents.some(
+          (e) => e.type === "live_tool_event" && e.name === "run_desktop_task",
+        ),
+      ).toBe(true);
+      expect(
+        liveEvents.some(
+          (e) =>
+            e.type === "live_tool_event" &&
+            e.name === "steer_task" &&
+            e.status === "completed",
+        ),
+      ).toBe(true);
+      expect(
+        liveEvents.some(
+          (e) => e.type === "live_tool_event" && e.name === "stop_task",
+        ),
+      ).toBe(true);
+      expect(shellEvents).toContain("capture_screenshot");
+      expect(shellEvents).toContain("task_finished");
+    } finally {
+      srv.stop();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("auto-pauses to paused_idle when only silent audio frames arrive", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "softdive-live-idle-"));
+    const srv = startSoftdiveServer({
+      port: 0,
+      mockMode: true,
+      liveIdleTimeoutMs: 250,
+      usageFilePath: join(dir, "usage.json"),
+    });
+
+    try {
+      const silentChunk = makePcm16Base64(0);
+      await new Promise<void>((resolve, reject) => {
+        const ws = new WebSocket(`ws://${srv.host}:${srv.port}/live`);
+        let silenceInterval: ReturnType<typeof setInterval> | null = null;
+        const timer = setTimeout(() => {
+          if (silenceInterval) clearInterval(silenceInterval);
+          ws.close();
+          reject(new Error("Expected paused_idle within 1500ms"));
+        }, 1500);
+
+        ws.onopen = () => {
+          ws.send(JSON.stringify({ type: "live_start", videoEnabled: false }));
+        };
+
+        ws.onmessage = (ev) => {
+          const msg = JSON.parse(String(ev.data)) as LiveCoreToClientMessage;
+          if (msg.type === "live_status" && msg.state === "active" && !silenceInterval) {
+            silenceInterval = setInterval(() => {
+              ws.send(
+                JSON.stringify({
+                  type: "live_audio",
+                  base64Pcm16k: silentChunk,
+                }),
+              );
+            }, 60);
+          }
+          if (msg.type === "live_status" && msg.state === "paused_idle") {
+            if (silenceInterval) clearInterval(silenceInterval);
+            clearTimeout(timer);
+            expect(msg.message).toContain("$0/분");
+            ws.close();
+            resolve();
+          }
+        };
+
+        ws.onerror = () => reject(new Error("live ws error"));
+      });
+    } finally {
+      srv.stop();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("free-tier Live skips paid budget deduction, defaults videoEnabled=false, and runs even at $35 cap", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "softdive-live-free-"));
+    const usageFile = join(dir, "usage.json");
+    const preTracker = new BudgetTracker({ filePath: usageFile, warnUsd: 30, limitUsd: 35 });
+    preTracker.recordUsage("old-cu", "gemini-4-neon", {
+      promptTokens: 12_000_000, // $36.00 (over $35 paid cap)
+      cachedTokens: 0,
+      outputTokens: 0,
+      thinkingTokens: 0,
+    });
+
+    const srv = startSoftdiveServer({
+      port: 0,
+      mockMode: true,
+      apiKey: "paid-key",
+      liveApiKey: "free-tier-key",
+      liveFreeTier: true,
+      liveIdleTimeoutMs: 5_000,
+      usageFilePath: usageFile,
+    });
+
+    try {
+      const healthRes = await fetch(`http://${srv.host}:${srv.port}/health`);
+      const health = (await healthRes.json()) as { liveFreeTier: boolean };
+      expect(health.liveFreeTier).toBe(true);
+
+      const beforeMonthly = srv.budget.getMonthlyUsd();
+      await new Promise<void>((resolve, reject) => {
+        const ws = new WebSocket(`ws://${srv.host}:${srv.port}/live`);
+        const timer = setTimeout(() => {
+          ws.close();
+          reject(new Error("Free-tier Live test timed out"));
+        }, 4000);
+
+        let initialStatusChecked = false;
+        let turnSent = false;
+
+        ws.onopen = () => {
+          // Do not pass videoEnabled so server privacy default applies
+          ws.send(JSON.stringify({ type: "live_start" }));
+        };
+
+        ws.onmessage = (ev) => {
+          const msg = JSON.parse(String(ev.data)) as LiveCoreToClientMessage;
+          if (msg.type === "live_status" && !initialStatusChecked) {
+            initialStatusChecked = true;
+            expect(msg.liveFreeTier).toBe(true);
+            expect(msg.videoEnabled).toBe(false);
+          }
+          if (msg.type === "live_status" && msg.state === "active" && !turnSent) {
+            turnSent = true;
+            expect(msg.videoEnabled).toBe(false);
+            ws.send(JSON.stringify({ type: "live_text", text: "안녕 테스트" }));
+          }
+          if (msg.type === "live_transcript" && msg.role === "assistant") {
+            clearTimeout(timer);
+            expect(srv.budget.getMonthlyUsd()).toBe(beforeMonthly);
+            ws.close();
+            resolve();
+          }
+        };
+
+        ws.onerror = () => reject(new Error("free live ws error"));
+      });
+    } finally {
+      srv.stop();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
