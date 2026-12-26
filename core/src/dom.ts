@@ -431,7 +431,15 @@ async function resolveTarget(act) {
 for (const act of ACTIONS) {
   try {
     if (act.op === "press") {
-      await page.keyboard.press(act.key || "Enter");
+      const keyMap = {
+        left: "ArrowLeft",
+        right: "ArrowRight",
+        down: "ArrowDown",
+        up: "ArrowUp",
+      };
+      const rawKey = String(act.key || "Enter").trim();
+      const normKey = keyMap[rawKey.toLowerCase()] || rawKey;
+      await page.keyboard.press(normKey);
       executed += 1;
       continue;
     }

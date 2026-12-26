@@ -11,7 +11,7 @@ import { startSoftdiveServer } from "../src/index.ts";
 import type { CoreToShellMessage } from "../src/protocol.ts";
 import { ModelRouter, ThinkingLevelRouter } from "../src/router.ts";
 import { evaluateActionSafety } from "../src/safety.ts";
-import { TaskSession } from "../src/session.ts";
+import { normalizeShellKeyCombo, TaskSession } from "../src/session.ts";
 import type { Content } from "@google/genai";
 
 describe("coordinates", () => {
@@ -20,6 +20,15 @@ describe("coordinates", () => {
     expect(normalizedToScreen(500, 500, 1440, 900)).toEqual({ x: 720, y: 450 });
     expect(normalizedToScreen(1000, 1000, 1440, 900)).toEqual({ x: 1439, y: 899 });
     expect(normalizedToScreen(-50, 1200, 1920, 1080)).toEqual({ x: 0, y: 1079 });
+  });
+
+  test("normalizes arrow and special key names for macOS InputDriver", () => {
+    expect(normalizeShellKeyCombo("ArrowDown")).toBe("Down");
+    expect(normalizeShellKeyCombo("Cmd+ArrowLeft")).toBe("Cmd+Left");
+    expect(normalizeShellKeyCombo("arrowup")).toBe("Up");
+    expect(normalizeShellKeyCombo("right_arrow")).toBe("Right");
+    expect(normalizeShellKeyCombo("spacebar")).toBe("Space");
+    expect(normalizeShellKeyCombo("back_space")).toBe("Backspace");
   });
 });
 

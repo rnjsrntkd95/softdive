@@ -70,6 +70,32 @@ function formatCachePct(promptTokens: number, cachedTokens: number): string {
   return `${Math.round((cachedTokens / promptTokens) * 100)}%`;
 }
 
+export function normalizeShellKeyCombo(raw: string): string {
+  return raw
+    .split("+")
+    .map((part) => {
+      const trimmed = part.trim();
+      const lower = trimmed.toLowerCase();
+      if (lower === "arrowleft" || lower === "left_arrow" || lower === "leftarrow") {
+        return "Left";
+      }
+      if (lower === "arrowright" || lower === "right_arrow" || lower === "rightarrow") {
+        return "Right";
+      }
+      if (lower === "arrowdown" || lower === "down_arrow" || lower === "downarrow") {
+        return "Down";
+      }
+      if (lower === "arrowup" || lower === "up_arrow" || lower === "uparrow") {
+        return "Up";
+      }
+      if (lower === "back_space") return "Backspace";
+      if (lower === "spacebar") return "Space";
+      return trimmed;
+    })
+    .filter((tok) => tok.length > 0)
+    .join("+");
+}
+
 export class TaskSession {
   private readonly config: SoftdiveConfig;
   private readonly provider: ComputerUseProvider;
@@ -622,7 +648,7 @@ export class TaskSession {
         return {
           action: "key_combo",
           params: {
-            keys: keysStr,
+            keys: normalizeShellKeyCombo(keysStr),
             intent,
           },
           hasCoords: false,
