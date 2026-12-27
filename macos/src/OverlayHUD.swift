@@ -7,14 +7,7 @@ final class OverlayView: NSView {
     }
 
     var targetRect: CGRect?
-    var targetIntent: String = ""
-    var targetModel: String = ""
-    var targetStep: Int = 0
     var annotations: [OverlayShape] = []
-    var statusText: String?
-    var statusAccent: NSColor = NSColor(calibratedRed: 0.08, green: 0.72, blue: 0.65, alpha: 1.0)
-    var captionText: String?
-    var captionAccent: NSColor = NSColor(calibratedRed: 0.08, green: 0.72, blue: 0.65, alpha: 1.0)
 
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
@@ -26,86 +19,62 @@ final class OverlayView: NSView {
         }
 
         if let rect = targetRect {
-            let isNeon = targetModel.lowercased().contains("neon")
-            let accent = isNeon
-                ? NSColor(calibratedRed: 0.45, green: 0.36, blue: 0.96, alpha: 1.0)
-                : NSColor(calibratedRed: 0.08, green: 0.72, blue: 0.65, alpha: 1.0)
-
-            // Crisp target rounded rect with subtle fill
-            let mainPath = NSBezierPath(roundedRect: rect, xRadius: 9, yRadius: 9)
-            accent.withAlphaComponent(0.10).setFill()
-            mainPath.fill()
-            accent.withAlphaComponent(0.95).setStroke()
-            mainPath.lineWidth = 2.2
-            mainPath.stroke()
-
-            // Center crosshair dot
-            let center = CGPoint(x: rect.midX, y: rect.midY)
-            let dotRect = CGRect(x: center.x - 4, y: center.y - 4, width: 8, height: 8)
-            let dotPath = NSBezierPath(ovalIn: dotRect)
-            accent.setFill()
-            dotPath.fill()
-
-            // Intent pill label
-            let tag = targetModel.isEmpty ? "Softdive" : targetModel
-            let text = "[\(tag) #\(targetStep)] \(targetIntent)"
-            drawPill(
-                text: text,
-                anchor: CGPoint(x: rect.minX, y: max(12, rect.minY - 36)),
-                accent: accent,
-                maxX: bounds.width - 16,
-                maxWidth: 460,
-                fontSize: 12.5,
-                weight: .semibold,
-                textAlpha: 1.0
-            )
-        }
-
-        var nextTopRightY: CGFloat = 38
-        if let status = statusText, !status.isEmpty {
-            let attrs: [NSAttributedString.Key: Any] = [
-                .font: NSFont.monospacedDigitSystemFont(ofSize: 12.5, weight: .semibold),
-                .foregroundColor: NSColor.white
-            ]
-            let size = (status as NSString).size(withAttributes: attrs)
-            let pillWidth = min(size.width + 40, max(160, bounds.width - 36))
-            let x = max(16, bounds.width - pillWidth - 18)
-            let drawnHeight = drawPill(
-                text: status,
-                anchor: CGPoint(x: x, y: nextTopRightY),
-                accent: statusAccent,
-                maxX: bounds.width - 16,
-                maxWidth: 520,
-                fontSize: 12.5,
-                weight: .semibold,
-                textAlpha: 1.0
-            )
-            nextTopRightY += drawnHeight + 8
-        }
-
-        if let caption = captionText, !caption.isEmpty {
-            let attrs: [NSAttributedString.Key: Any] = [
-                .font: NSFont.systemFont(ofSize: 12.0, weight: .medium),
-                .foregroundColor: NSColor.white.withAlphaComponent(0.94)
-            ]
-            let size = (caption as NSString).size(withAttributes: attrs)
-            let pillWidth = min(size.width + 40, 420)
-            let x = max(16, bounds.width - pillWidth - 18)
-            drawPill(
-                text: caption,
-                anchor: CGPoint(x: x, y: max(76, nextTopRightY)),
-                accent: captionAccent,
-                maxX: bounds.width - 16,
-                maxWidth: 420,
-                fontSize: 12.0,
-                weight: .medium,
-                textAlpha: 0.94
-            )
+            drawLiquidFocusRing(in: rect)
         }
     }
 
+    private func drawLiquidFocusRing(in rect: CGRect) {
+        let isNearlySquare = abs(rect.width - rect.height) <= 18 && max(rect.width, rect.height) <= 92
+        let path: NSBezierPath
+        let outerPath: NSBezierPath
+        if isNearlySquare {
+            let size = max(rect.width, rect.height)
+            let centered = CGRect(x: rect.midX - size / 2, y: rect.midY - size / 2, width: size, height: size)
+            path = NSBezierPath(ovalIn: centered)
+            outerPath = NSBezierPath(ovalIn: centered.insetBy(dx: -4, dy: -4))
+        } else {
+            let radius = min(14, min(rect.width, rect.height) / 2)
+            path = NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius)
+            outerPath = NSBezierPath(roundedRect: rect.insetBy(dx: -4, dy: -4), xRadius: radius + 4, yRadius: radius + 4)
+        }
+
+        let mintGlow = NSColor(calibratedRed: 0.37, green: 0.92, blue: 0.83, alpha: 0.24)
+        let mintCore = NSColor(calibratedRed: 0.18, green: 0.83, blue: 0.75, alpha: 0.92)
+
+        // Soft outer luminous halo
+        mintGlow.setStroke()
+        outerPath.lineWidth = 6.0
+        outerPath.stroke()
+
+        // Translucent tint fill + crisp cyan-mint ring
+        NSColor(calibratedRed: 0.37, green: 0.92, blue: 0.83, alpha: 0.08).setFill()
+        path.fill()
+        mintCore.setStroke()
+        path.lineWidth = 2.2
+        path.stroke()
+
+        // Subtle inner white specular rim
+        let innerRect = rect.insetBy(dx: 1.5, dy: 1.5)
+        let innerPath: NSBezierPath
+        if isNearlySquare {
+            let s = max(8, max(rect.width, rect.height) - 3)
+            innerPath = NSBezierPath(ovalIn: CGRect(x: rect.midX - s / 2, y: rect.midY - s / 2, width: s, height: s))
+        } else {
+            let ir = max(4, min(12, min(innerRect.width, innerRect.height) / 2))
+            innerPath = NSBezierPath(roundedRect: innerRect, xRadius: ir, yRadius: ir)
+        }
+        NSColor.white.withAlphaComponent(0.75).setStroke()
+        innerPath.lineWidth = 0.8
+        innerPath.stroke()
+
+        // Delicate center focus dot
+        let dotRect = CGRect(x: rect.midX - 3, y: rect.midY - 3, width: 6, height: 6)
+        mintCore.setFill()
+        NSBezierPath(ovalIn: dotRect).fill()
+    }
+
     private func colorFromHex(_ hex: String?) -> NSColor {
-        let fallback = NSColor(calibratedRed: 0.08, green: 0.72, blue: 0.65, alpha: 1.0)
+        let fallback = NSColor(calibratedRed: 0.18, green: 0.83, blue: 0.75, alpha: 1.0)
         guard var raw = hex?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
             return fallback
         }
@@ -123,21 +92,18 @@ final class OverlayView: NSView {
 
     private func drawAnnotation(_ shape: OverlayShape) {
         let color = colorFromHex(shape.color)
-        var labelAnchor: CGPoint?
-
         switch shape.kind {
         case "rect":
             guard let x = shape.x, let y = shape.y else { return }
             let w = max(12, shape.width ?? 60)
             let h = max(12, shape.height ?? 40)
             let rect = CGRect(x: x, y: y, width: w, height: h)
-            let path = NSBezierPath(roundedRect: rect, xRadius: 8, yRadius: 8)
+            let path = NSBezierPath(roundedRect: rect, xRadius: 10, yRadius: 10)
             color.withAlphaComponent(0.10).setFill()
             path.fill()
-            color.withAlphaComponent(0.95).setStroke()
-            path.lineWidth = 2.6
+            color.withAlphaComponent(0.92).setStroke()
+            path.lineWidth = 2.4
             path.stroke()
-            labelAnchor = CGPoint(x: rect.minX, y: max(12, rect.minY - 32))
 
         case "circle":
             guard let x = shape.x, let y = shape.y else { return }
@@ -146,10 +112,9 @@ final class OverlayView: NSView {
             let path = NSBezierPath(ovalIn: rect)
             color.withAlphaComponent(0.10).setFill()
             path.fill()
-            color.withAlphaComponent(0.95).setStroke()
-            path.lineWidth = 2.6
+            color.withAlphaComponent(0.92).setStroke()
+            path.lineWidth = 2.4
             path.stroke()
-            labelAnchor = CGPoint(x: rect.minX, y: max(12, rect.minY - 32))
 
         case "arrow":
             guard let x1 = shape.x1, let y1 = shape.y1, let x2 = shape.x2, let y2 = shape.y2 else { return }
@@ -160,7 +125,7 @@ final class OverlayView: NSView {
             line.line(to: p2)
             line.lineWidth = 3.0
             line.lineCapStyle = .round
-            color.withAlphaComponent(0.95).setStroke()
+            color.withAlphaComponent(0.92).setStroke()
             line.stroke()
 
             let angle = atan2(p2.y - p1.y, p2.x - p1.x)
@@ -173,7 +138,6 @@ final class OverlayView: NSView {
             head.close()
             color.setFill()
             head.fill()
-            labelAnchor = CGPoint(x: p1.x, y: max(12, p1.y - 30))
 
         case "polyline":
             guard let pts = shape.points, pts.count >= 2 else { return }
@@ -185,98 +149,18 @@ final class OverlayView: NSView {
             path.lineWidth = 3.0
             path.lineCapStyle = .round
             path.lineJoinStyle = .round
-            color.withAlphaComponent(0.95).setStroke()
+            color.withAlphaComponent(0.92).setStroke()
             path.stroke()
-            labelAnchor = CGPoint(x: pts[0].x, y: max(12, pts[0].y - 30))
 
         default:
             return
         }
-
-        if let label = shape.label, !label.isEmpty, let anchor = labelAnchor {
-            drawPill(
-                text: label,
-                anchor: anchor,
-                accent: color,
-                maxX: bounds.width - 16,
-                maxWidth: 420,
-                fontSize: 12.0,
-                weight: .semibold,
-                textAlpha: 1.0
-            )
-        }
-    }
-
-    @discardableResult
-    private func drawPill(
-        text: String,
-        anchor: CGPoint,
-        accent: NSColor,
-        maxX: CGFloat,
-        maxWidth: CGFloat,
-        fontSize: CGFloat,
-        weight: NSFont.Weight,
-        textAlpha: CGFloat
-    ) -> CGFloat {
-        let attrs: [NSAttributedString.Key: Any] = [
-            .font: NSFont.monospacedDigitSystemFont(ofSize: fontSize, weight: weight),
-            .foregroundColor: NSColor.white.withAlphaComponent(textAlpha)
-        ]
-        let rawSize = (text as NSString).size(withAttributes: attrs)
-        let padH: CGFloat = 14
-        let padV: CGFloat = 7
-        let dotSpace: CGFloat = 14
-        let w = min(rawSize.width + padH * 2 + dotSpace, min(maxWidth, max(120, maxX - 16)))
-        let h = rawSize.height + padV * 2
-
-        var x = anchor.x
-        if x + w > maxX {
-            x = max(16, maxX - w)
-        }
-        var y = anchor.y
-        if y + h > bounds.height - 16 {
-            y = max(16, bounds.height - h - 16)
-        }
-
-        let pillRect = CGRect(x: x, y: y, width: w, height: h)
-        let pillPath = NSBezierPath(roundedRect: pillRect, xRadius: h / 2, yRadius: h / 2)
-
-        NSGraphicsContext.saveGraphicsState()
-        let shadow = NSShadow()
-        shadow.shadowOffset = NSSize(width: 0, height: -3)
-        shadow.shadowBlurRadius = 10
-        shadow.shadowColor = NSColor.black.withAlphaComponent(0.32)
-        shadow.set()
-        NSColor(calibratedRed: 0.07, green: 0.08, blue: 0.11, alpha: 0.90).setFill()
-        pillPath.fill()
-        NSGraphicsContext.restoreGraphicsState()
-
-        // Leading indicator dot
-        let indicator = CGRect(x: pillRect.minX + 12, y: pillRect.midY - 3.5, width: 7, height: 7)
-        accent.setFill()
-        NSBezierPath(ovalIn: indicator).fill()
-
-        let textRect = CGRect(
-            x: pillRect.minX + 26,
-            y: pillRect.minY + padV,
-            width: w - 38,
-            height: rawSize.height
-        )
-        (text as NSString).draw(
-            with: textRect,
-            options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine],
-            attributes: attrs
-        )
-
-        return h
     }
 }
 
 final class OverlayHUD {
     private var window: NSWindow!
     private var overlayView: OverlayView!
-    private var captionClearWorkItem: DispatchWorkItem?
-    private var stoppedClearWorkItem: DispatchWorkItem?
 
     func setup() {
         let frame = NSScreen.screens.first?.frame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
@@ -308,14 +192,11 @@ final class OverlayHUD {
         win.setFrame(screen.frame, display: true)
     }
 
-    func showTarget(x: Double, y: Double, width: Double, height: Double, intent: String, model: String, step: Int) {
+    func showTarget(x: Double, y: Double, width: Double, height: Double) {
         DispatchQueue.main.async {
-            let w = max(28, width)
-            let h = max(28, height)
+            let w = max(34, width)
+            let h = max(34, height)
             self.overlayView.targetRect = CGRect(x: x - w / 2, y: y - h / 2, width: w, height: h)
-            self.overlayView.targetIntent = intent
-            self.overlayView.targetModel = model
-            self.overlayView.targetStep = step
             self.overlayView.needsDisplay = true
         }
     }
@@ -330,100 +211,8 @@ final class OverlayHUD {
     func clearTarget() {
         DispatchQueue.main.async {
             self.overlayView.targetRect = nil
-            self.overlayView.targetIntent = ""
             self.overlayView.annotations = []
             self.overlayView.needsDisplay = true
-        }
-    }
-
-    func refreshStatusPill(
-        taskState: String,
-        voiceState: String,
-        isPttListening: Bool,
-        model: String,
-        monthlyUsd: Double,
-        limitUsd: Double
-    ) {
-        DispatchQueue.main.async {
-            self.stoppedClearWorkItem?.cancel()
-            self.stoppedClearWorkItem = nil
-
-            let usdStr = String(format: "$%.2f / $%.0f", monthlyUsd, limitUsd)
-            let shortName = model.lowercased().contains("neon") ? "Neon" : "Helium"
-
-            if isPttListening {
-                self.overlayView.statusAccent = NSColor(calibratedRed: 0.96, green: 0.25, blue: 0.37, alpha: 1.0)
-                self.overlayView.statusText = "Softdive · 듣는 중 (⌥Space 놓으면 전송) · \(usdStr)"
-            } else if taskState == "waiting_approval" {
-                self.overlayView.statusAccent = NSColor(calibratedRed: 0.96, green: 0.65, blue: 0.14, alpha: 1.0)
-                self.overlayView.statusText = "Softdive · 승인 대기 · 확인 팝업을 확인하세요"
-            } else if taskState == "running" {
-                self.overlayView.statusAccent = model.lowercased().contains("neon")
-                    ? NSColor(calibratedRed: 0.45, green: 0.36, blue: 0.96, alpha: 1.0)
-                    : NSColor(calibratedRed: 0.08, green: 0.72, blue: 0.65, alpha: 1.0)
-                self.overlayView.statusText = "Softdive · \(shortName) · \(usdStr) · Esc×2 중단"
-            } else if taskState == "stopped" || taskState == "error" {
-                self.overlayView.statusAccent = NSColor(calibratedRed: 0.90, green: 0.34, blue: 0.34, alpha: 1.0)
-                self.overlayView.statusText = "Softdive · 중단됨"
-                let clearWork = DispatchWorkItem { [weak self] in
-                    guard let self = self else { return }
-                    if voiceState == "active" || voiceState == "connecting" {
-                        self.overlayView.statusAccent = NSColor(calibratedRed: 0.06, green: 0.73, blue: 0.51, alpha: 1.0)
-                        self.overlayView.statusText = "Softdive · 음성 활성 (⌥Space 말하기) · \(usdStr)"
-                    } else {
-                        self.overlayView.statusText = nil
-                    }
-                    self.overlayView.needsDisplay = true
-                }
-                self.stoppedClearWorkItem = clearWork
-                DispatchQueue.main.asyncAfter(deadline: .now() + 2.5, execute: clearWork)
-            } else if voiceState == "active" || voiceState == "connecting" {
-                self.overlayView.statusAccent = NSColor(calibratedRed: 0.06, green: 0.73, blue: 0.51, alpha: 1.0)
-                let label = voiceState == "connecting" ? "음성 연결 중..." : "음성 활성 (⌥Space 말하기)"
-                self.overlayView.statusText = "Softdive · \(label) · \(usdStr)"
-            } else {
-                self.overlayView.statusText = nil
-            }
-            self.overlayView.needsDisplay = true
-        }
-    }
-
-    func showCaption(_ text: String, role: String, autoClearSec: TimeInterval = 5.0) {
-        DispatchQueue.main.async {
-            self.captionClearWorkItem?.cancel()
-            self.captionClearWorkItem = nil
-
-            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmed.isEmpty else {
-                self.overlayView.captionText = nil
-                self.overlayView.needsDisplay = true
-                return
-            }
-
-            let prefix: String
-            switch role {
-            case "user":
-                prefix = "나: "
-                self.overlayView.captionAccent = NSColor(calibratedRed: 0.38, green: 0.65, blue: 0.98, alpha: 1.0)
-            case "assistant":
-                prefix = "Softdive: "
-                self.overlayView.captionAccent = NSColor(calibratedRed: 0.08, green: 0.72, blue: 0.65, alpha: 1.0)
-            default:
-                prefix = ""
-                self.overlayView.captionAccent = NSColor(calibratedRed: 0.96, green: 0.65, blue: 0.14, alpha: 1.0)
-            }
-
-            self.overlayView.captionText = "\(prefix)\(trimmed)"
-            self.overlayView.needsDisplay = true
-
-            if autoClearSec > 0 {
-                let item = DispatchWorkItem { [weak self] in
-                    self?.overlayView.captionText = nil
-                    self?.overlayView.needsDisplay = true
-                }
-                self.captionClearWorkItem = item
-                DispatchQueue.main.asyncAfter(deadline: .now() + autoClearSec, execute: item)
-            }
         }
     }
 }

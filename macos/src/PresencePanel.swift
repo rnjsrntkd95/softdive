@@ -1,0 +1,179 @@
+import AppKit
+import Foundation
+import WebKit
+
+private final class FloatingGlassPanel: NSPanel {
+    var allowKeyFocus = false
+    override var canBecomeKey: Bool { return allowKeyFocus }
+    override var canBecomeMain: Bool { return false }
+}
+
+final class PresencePanel: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
+    private let panelWidth: CGFloat = 420
+    private let panelHeight: CGFloat = 128
+
+    private var panel: FloatingGlassPanel!
+    private var webView: WKWebView!
+    private var isLoaded = false
+    private var pendingPayloadJson: String?
+    private var hideWorkItem: DispatchWorkItem?
+    private var currentMode: String = "idle"
+
+    var onApprovalResponse: ((Bool) -> Void)?
+
+    override init() {
+        super.init()
+        setupPanel()
+    }
+
+    private func setupPanel() {
+        let initialRect = computePanelFrame()
+        let p = FloatingGlassPanel(
+            contentRect: initialRect,
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        p.isOpaque = false
+        p.backgroundColor = .clear
+        p.hasShadow = false
+        p.ignoresMouseEvents = true
+        p.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.floatingWindow)) + 3)
+        p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+        p.isReleasedWhenClosed = false
+
+        let config = WKWebViewConfiguration()
+        config.userContentController.add(self, name: "softdiveUI")
+
+        let wv = WKWebView(frame: NSRect(x: 0, y: 0, width: panelWidth, height: panelHeight), configuration: config)
+        wv.autoresizingMask = [.width, .height]
+        wv.navigationDelegate = self
+        wv.setValue(false, forKey: "drawsBackground")
+
+        p.contentView = wv
+
+        self.panel = p
+        self.webView = wv
+
+        loadPresenceHTML()
+    }
+
+    private func computePanelFrame() -> NSRect {
+        guard let screen = NSScreen.screens.first else {
+            return NSRect(x: 510, y: 740, width: panelWidth, height: panelHeight)
+        }
+        let x = screen.frame.midX - panelWidth / 2
+        let y = screen.visibleFrame.maxY - panelHeight
+        return NSRect(x: x, y: y, width: panelWidth, height: panelHeight)
+    }
+
+    private func resolvePresenceURL() -> URL? {
+        let fm = FileManager.default
+        // Dev repo path first so HTML/CSS/JS tweaks need ZERO Swift rebuilds / TCC resets
+        let devURL = Bundle.main.bundleURL
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appendingPathComponent("ui/presence.html")
+        if fm.fileExists(atPath: devURL.path) {
+            return devURL
+        }
+        if let resURL = Bundle.main.resourceURL?.appendingPathComponent("ui/presence.html"),
+           fm.fileExists(atPath: resURL.path) {
+            return resURL
+        }
+        return nil
+    }
+
+    private func loadPresenceHTML() {
+        guard let url = resolvePresenceURL() else { return }
+        webView.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
+    }
+
+    func updateScreenPosition() {
+        DispatchQueue.main.async {
+            self.panel.setFrame(self.computePanelFrame(), display: true)
+        }
+    }
+
+    func update(
+        mode: String,
+        level: Float,
+        handsFree: Bool,
+        approvalTitle: String = "",
+        approvalReason: String = ""
+    ) {
+        let payload: [String: Any] = [
+            "mode": mode,
+            "level": Double(max(0.0, min(1.0, level))),
+            "handsFree": handsFree,
+            "approvalTitle": approvalTitle,
+            "approvalReason": approvalReason
+        ]
+        guard let data = try? JSONSerialization.data(withJSONObject: payload, options: []),
+              let json = String(data: data, encoding: .utf8) else {
+            return
+        }
+
+        DispatchQueue.main.async {
+            self.hideWorkItem?.cancel()
+            self.hideWorkItem = nil
+            self.currentMode = mode
+
+            if mode == "approval" {
+                self.panel.ignoresMouseEvents = false
+                self.panel.allowKeyFocus = true
+                self.panel.orderFrontRegardless()
+                self.panel.makeKey()
+            } else if mode == "idle" {
+                self.panel.ignoresMouseEvents = true
+                self.panel.allowKeyFocus = false
+                let work = DispatchWorkItem { [weak self] in
+                    guard let self = self, self.currentMode == "idle" else { return }
+                    self.panel.orderOut(nil)
+                }
+                self.hideWorkItem = work
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.28, execute: work)
+            } else {
+                self.panel.ignoresMouseEvents = true
+                self.panel.allowKeyFocus = false
+                self.panel.orderFrontRegardless()
+            }
+
+            if self.isLoaded {
+                self.pushJson(json)
+            } else {
+                self.pendingPayloadJson = json
+            }
+        }
+    }
+
+    private func pushJson(_ json: String) {
+        let js = "window.SoftdivePresence && window.SoftdivePresence.update(\(json));"
+        webView.evaluateJavaScript(js, completionHandler: nil)
+    }
+
+    // MARK: - WKNavigationDelegate
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        isLoaded = true
+        if let json = pendingPayloadJson {
+            pendingPayloadJson = nil
+            pushJson(json)
+        }
+    }
+
+    // MARK: - WKScriptMessageHandler
+
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard message.name == "softdiveUI",
+              let body = message.body as? [String: Any],
+              let type = body["type"] as? String else {
+            return
+        }
+        if type == "approval", let approved = body["approved"] as? Bool {
+            DispatchQueue.main.async { [weak self] in
+                self?.onApprovalResponse?(approved)
+            }
+        }
+    }
+}

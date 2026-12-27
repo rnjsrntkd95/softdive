@@ -19,7 +19,8 @@ final class AudioEngine {
     private var captureConverter: AVAudioConverter?
     private var captureBuffer = Data()
     private let chunkByteSize = 3200 // 100ms of 16kHz Int16 mono PCM
-    private var onPcm16kChunk: ((String) -> Void)?
+    private var onPcmChunkWithLevel: ((String, Float) -> Void)?
+    private var latestChunkLevel: Float = 0.0
 
     private let playbackEngine = AVAudioEngine()
     private let playerNode = AVAudioPlayerNode()
@@ -33,7 +34,7 @@ final class AudioEngine {
 
     var onInputLevel: ((Float) -> Void)?
 
-    func startCapture(onPcm16kChunk: @escaping (String) -> Void) -> Bool {
+    func startCapture(onChunk: @escaping (String, Float) -> Void) -> Bool {
         guard AVCaptureDevice.authorizationStatus(for: .audio) == .authorized else {
             return false
         }
@@ -56,10 +57,11 @@ final class AudioEngine {
             return false
         }
 
-        self.onPcm16kChunk = onPcm16kChunk
+        self.onPcmChunkWithLevel = onChunk
         self.captureConverter = converter
         audioQueue.sync {
             self.captureBuffer.removeAll(keepingCapacity: true)
+            self.latestChunkLevel = 0.0
         }
 
         let ratio = 16000.0 / inputFormat.sampleRate
@@ -103,12 +105,15 @@ final class AudioEngine {
             let chunkData = Data(bytes: channelData, count: byteCount)
             self.audioQueue.async { [weak self] in
                 guard let self = self else { return }
+                self.latestChunkLevel = max(self.latestChunkLevel, normalized)
                 self.captureBuffer.append(chunkData)
                 while self.captureBuffer.count >= self.chunkByteSize {
                     let slice = self.captureBuffer.subdata(in: 0..<self.chunkByteSize)
                     self.captureBuffer.removeSubrange(0..<self.chunkByteSize)
                     let base64 = slice.base64EncodedString()
-                    self.onPcm16kChunk?(base64)
+                    let levelToEmit = self.latestChunkLevel
+                    self.latestChunkLevel = 0.0
+                    self.onPcmChunkWithLevel?(base64, levelToEmit)
                 }
             }
         }
@@ -121,13 +126,13 @@ final class AudioEngine {
         } catch {
             inputNode.removeTap(onBus: 0)
             captureConverter = nil
-            self.onPcm16kChunk = nil
+            self.onPcmChunkWithLevel = nil
             return false
         }
     }
 
-    func stopCapture() {
-        let callback = self.onPcm16kChunk
+    func stopCapture(flushRemaining: Bool = true) {
+        let callback = self.onPcmChunkWithLevel
         if let engine = captureEngine {
             engine.inputNode.removeTap(onBus: 0)
             engine.stop()
@@ -137,14 +142,19 @@ final class AudioEngine {
 
         audioQueue.async { [weak self] in
             guard let self = self else { return }
-            if !self.captureBuffer.isEmpty {
+            if flushRemaining && !self.captureBuffer.isEmpty {
                 let remaining = self.captureBuffer
+                let levelToEmit = self.latestChunkLevel
                 self.captureBuffer.removeAll(keepingCapacity: true)
-                callback?(remaining.base64EncodedString())
+                self.latestChunkLevel = 0.0
+                callback?(remaining.base64EncodedString(), levelToEmit)
+            } else {
+                self.captureBuffer.removeAll(keepingCapacity: true)
+                self.latestChunkLevel = 0.0
             }
         }
 
-        self.onPcm16kChunk = nil
+        self.onPcmChunkWithLevel = nil
         DispatchQueue.main.async { [weak self] in
             self?.onInputLevel?(0.0)
         }
