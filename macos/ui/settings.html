@@ -402,6 +402,22 @@
       align-items: center;
       gap: 7px;
     }
+    .perm-help {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-top: 6px;
+      padding-top: 7px;
+      border-top: 0.5px solid rgba(15, 23, 42, 0.08);
+    }
+    .perm-help-text {
+      font-size: 12px;
+      line-height: 1.35;
+      color: #64748B;
+      flex: 1;
+      min-width: 0;
+    }
 
     /* Footer shortcuts */
     .shortcuts {
@@ -559,6 +575,10 @@
             <button id="btnPermMic" class="btn btn-subtle btn-sm" type="button">설정 열기</button>
           </div>
         </div>
+        <div id="permHelpRow" class="perm-help">
+          <span class="perm-help-text">화면 기록·재빌드 후 반영이 안 되면 목록에서 삭제(-) 후 재추가하거나 재시작해 주세요.</span>
+          <button id="btnRelaunch" class="btn btn-subtle btn-sm" type="button">앱 재시작</button>
+        </div>
       </div>
     </div>
 
@@ -659,9 +679,9 @@
           var warn = Math.min(limit, Math.round(limit * 0.85));
           document.getElementById("budgetReadout").textContent = "$" + used.toFixed(2) + " / $" + limit.toFixed(2);
           document.getElementById("meterFill").style.width = Math.min(100, (used / limit) * 100).toFixed(1) + "%";
-          document.getElementById("warnHint").textContent = "경고 자동 $" + warn;
           if (document.activeElement !== document.getElementById("limitInput")) {
             document.getElementById("limitInput").value = limit;
+            document.getElementById("warnHint").textContent = "경고 자동 $" + warn;
           }
 
           document.getElementById("toggleAwake").classList.toggle("on", Boolean(s.keepAwake));
@@ -677,6 +697,7 @@
           setBadge("permScreenBadge", screenOk, "허용됨", "필요", "miss");
           setBadge("permMicBadge", micOk, "허용됨", s.permMic === "notDetermined" ? "요청 필요" : "필요", "miss");
           document.getElementById("btnPermMic").textContent = s.permMic === "notDetermined" ? "권한 요청" : "설정 열기";
+          document.getElementById("permHelpRow").style.display = allPermsGranted ? "none" : "flex";
           syncPermissionDisclosure();
         },
         toast: showToast
@@ -743,6 +764,9 @@
       });
       document.getElementById("btnPermMic").addEventListener("click", function () {
         post({ type: "permission", target: "microphone" });
+      });
+      document.getElementById("btnRelaunch").addEventListener("click", function () {
+        post({ type: "relaunch" });
       });
     })();
   </script>

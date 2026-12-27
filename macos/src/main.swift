@@ -93,6 +93,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         )
     }
 
+    func applicationDidBecomeActive(_ notification: Notification) {
+        if settingsWindow.isVisible {
+            pushSettingsState()
+        }
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
         stopHotkeyMonitors()
         speechReleaseWorkItem?.cancel()
@@ -223,6 +229,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.fetchHealthSnapshot()
             self?.pushSettingsState()
         }
+        settingsWindow.onPermissionsRefresh = { [weak self] in
+            self?.pushSettingsState()
+        }
+        settingsWindow.onRelaunchApp = { [weak self] in
+            self?.relaunchApp()
+        }
         settingsWindow.onSaveApiKey = { [weak self] key in
             guard let self = self else { return }
             KeychainStore.save(account: KeychainStore.apiKeyAccount, value: key)
@@ -287,17 +299,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func handlePermissionAction(_ target: String) {
         switch target {
         case "accessibility":
+            // Register Softdive in TCC Accessibility before opening System Settings
             _ = axSensor.isAccessibilityTrusted(prompt: true)
-            if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
-                NSWorkspace.shared.open(url)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+                if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+                    NSWorkspace.shared.open(url)
+                }
             }
         case "screen":
-            if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {
-                NSWorkspace.shared.open(url)
+            // Register Softdive in TCC Screen Recording first so macOS lists it cleanly
+            _ = CGRequestScreenCaptureAccess()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+                if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {
+                    NSWorkspace.shared.open(url)
+                }
             }
         case "microphone":
             let st = AudioEngine.microphoneAuthorizationStatus()
             if st == .notDetermined {
+                NSApp.activate(ignoringOtherApps: true)
                 AudioEngine.requestMicrophoneAccess { [weak self] _ in
                     self?.pushSettingsState()
                 }
@@ -307,6 +327,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         default:
             break
         }
+        pushSettingsState()
+    }
+
+    private func relaunchApp() {
+        let appPath = Bundle.main.bundleURL.path
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/bin/sh")
+        proc.arguments = ["-c", "sleep 0.4 && /usr/bin/open \"$1\"", "_", appPath]
+        try? proc.run()
+        NSApp.terminate(nil)
     }
 
     private func syncLocalConfigToCore() {

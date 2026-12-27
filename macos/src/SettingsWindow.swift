@@ -7,6 +7,7 @@ final class SettingsWindow: NSObject, WKScriptMessageHandler, WKNavigationDelega
     private var webView: WKWebView!
     private var isLoaded = false
     private var pendingJson: String?
+    private var refreshTimer: Timer?
 
     var onSaveApiKey: ((String) -> Void)?
     var onClearApiKey: (() -> Void)?
@@ -16,6 +17,8 @@ final class SettingsWindow: NSObject, WKScriptMessageHandler, WKNavigationDelega
     var onToggleSetting: ((String, Bool) -> Void)?
     var onOpenPermission: ((String) -> Void)?
     var onWindowShown: (() -> Void)?
+    var onPermissionsRefresh: (() -> Void)?
+    var onRelaunchApp: (() -> Void)?
 
     override init() {
         super.init()
@@ -89,7 +92,32 @@ final class SettingsWindow: NSObject, WKScriptMessageHandler, WKNavigationDelega
             self.window.center()
             self.window.makeKeyAndOrderFront(nil)
             self.onWindowShown?()
+            self.startRefreshTimer()
         }
+    }
+
+    private func startRefreshTimer() {
+        stopRefreshTimer()
+        let timer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
+            guard let self = self, self.window.isVisible else { return }
+            self.onPermissionsRefresh?()
+        }
+        refreshTimer = timer
+    }
+
+    private func stopRefreshTimer() {
+        refreshTimer?.invalidate()
+        refreshTimer = nil
+    }
+
+    // MARK: - NSWindowDelegate
+
+    func windowDidBecomeKey(_ notification: Notification) {
+        onPermissionsRefresh?()
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        stopRefreshTimer()
     }
 
     var isVisible: Bool {
@@ -161,6 +189,8 @@ final class SettingsWindow: NSObject, WKScriptMessageHandler, WKNavigationDelega
                 if let target = body["target"] as? String {
                     self.onOpenPermission?(target)
                 }
+            case "relaunch":
+                self.onRelaunchApp?()
             default:
                 break
             }
