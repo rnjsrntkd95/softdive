@@ -1,6 +1,10 @@
 node_modules/
 macos/build/
 .env
+.env.*
+!.env.example
 .softdive-usage.json
+core/.softdive-usage.json
 .impeccable/
+*.log
 .DS_Store
