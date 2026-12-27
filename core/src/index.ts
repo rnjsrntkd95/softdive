@@ -84,6 +84,7 @@ export function startSoftdiveServer(
   const liveControllers = new WeakMap<object, LiveVoiceController>();
   const activeLiveControllers = new Set<LiveVoiceController>();
   let latestSession: TaskSession | null = null;
+  let latestShellSend: ((msg: CoreToShellMessage) => void) | null = null;
   let lastBenchReport: unknown = null;
 
   const server = Bun.serve<WsData>({
@@ -251,6 +252,39 @@ export function startSoftdiveServer(
         return Response.json({ ok: true, taskId, prompt });
       }
 
+      if (url.pathname === "/preview" && req.method === "POST") {
+        if (!latestShellSend) {
+          return Response.json(
+            { ok: false, error: "no_shell_connected" },
+            { status: 409 },
+          );
+        }
+        let body: {
+          mode?: "idle" | "hands_free_standby" | "voice_active" | "acting" | "approval";
+          level?: number;
+          openSettings?: boolean;
+        } = {};
+        try {
+          body = (await req.json()) as {
+            mode?: "idle" | "hands_free_standby" | "voice_active" | "acting" | "approval";
+            level?: number;
+            openSettings?: boolean;
+          };
+        } catch {
+          return Response.json(
+            { ok: false, error: "invalid_json" },
+            { status: 400 },
+          );
+        }
+        latestShellSend({
+          type: "preview_ui",
+          mode: body.mode,
+          level: typeof body.level === "number" ? body.level : undefined,
+          openSettings: Boolean(body.openSettings),
+        });
+        return Response.json({ ok: true });
+      }
+
       if (url.pathname === "/bench") {
         return new Response(Bun.file(benchPath), {
           headers: { "Content-Type": "text/html; charset=utf-8" },
@@ -337,6 +371,7 @@ export function startSoftdiveServer(
         });
         sessions.set(ws, session);
         latestSession = session;
+        latestShellSend = send;
         session.emitStatus(
           "idle",
           config.defaultModel,
@@ -403,6 +438,7 @@ export function startSoftdiveServer(
         }
         if (session && latestSession === session) {
           latestSession = null;
+          latestShellSend = null;
         }
         sessions.delete(ws);
       },

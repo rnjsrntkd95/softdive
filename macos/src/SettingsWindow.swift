@@ -39,6 +39,9 @@ final class SettingsWindow: NSObject, WKScriptMessageHandler, WKNavigationDelega
         win.titlebarAppearsTransparent = true
         win.isMovableByWindowBackground = true
         win.isReleasedWhenClosed = false
+        win.hidesOnDeactivate = false
+        win.level = .floating
+        win.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
         win.delegate = self
         win.center()
 
@@ -86,10 +89,29 @@ final class SettingsWindow: NSObject, WKScriptMessageHandler, WKNavigationDelega
         webView.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
     }
 
+    private func activeScreen() -> NSScreen? {
+        let mouse = NSEvent.mouseLocation
+        return NSScreen.screens.first(where: { NSMouseInRect(mouse, $0.frame, false) })
+            ?? NSScreen.main
+            ?? NSScreen.screens.first
+    }
+
     func show() {
         DispatchQueue.main.async {
+            if let screen = self.activeScreen() {
+                let vf = screen.visibleFrame
+                let size = self.window.frame.size
+                let origin = NSPoint(
+                    x: vf.midX - size.width / 2,
+                    y: vf.midY - size.height / 2
+                )
+                self.window.setFrameOrigin(origin)
+            } else {
+                self.window.center()
+            }
+            NSRunningApplication.current.activate(options: [.activateIgnoringOtherApps])
             NSApp.activate(ignoringOtherApps: true)
-            self.window.center()
+            self.window.orderFrontRegardless()
             self.window.makeKeyAndOrderFront(nil)
             self.onWindowShown?()
             self.startRefreshTimer()

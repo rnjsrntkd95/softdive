@@ -104,6 +104,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        settingsWindow.show()
+        return true
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
         stopHotkeyMonitors()
         speechReleaseWorkItem?.cancel()
@@ -611,6 +616,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             currentState = "idle"
             currentStatusMessage = msg.summary ?? "준비 완료"
             syncAllUI()
+
+        case "preview_ui":
+            if msg.openSettings == true {
+                settingsWindow.show()
+            }
+            if let previewMode = msg.mode {
+                let previewLevel = Float(msg.level ?? (previewMode == "voice_active" ? 0.65 : 0.0))
+                presencePanel.update(
+                    mode: previewMode,
+                    level: previewLevel,
+                    handsFree: previewMode == "hands_free_standby",
+                    approvalTitle: previewMode == "approval" ? "최종 결제 확정" : "",
+                    approvalReason: previewMode == "approval" ? "되돌릴 수 없는 작업 확인" : ""
+                )
+            }
 
         default:
             break

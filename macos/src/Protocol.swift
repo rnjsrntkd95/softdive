@@ -68,6 +68,10 @@ struct CoreMessage: Decodable {
     let summary: String?
     let steps: Int?
     let estimatedUsd: Double?
+    // preview_ui
+    let mode: String?
+    let level: Double?
+    let openSettings: Bool?
 }
 
 struct HelloPayload: Encodable {

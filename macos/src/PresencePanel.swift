@@ -60,11 +60,15 @@ final class PresencePanel: NSObject, WKScriptMessageHandler, WKNavigationDelegat
     }
 
     private func computePanelFrame() -> NSRect {
-        guard let screen = NSScreen.screens.first else {
+        let mouse = NSEvent.mouseLocation
+        let screen = NSScreen.screens.first(where: { NSMouseInRect(mouse, $0.frame, false) })
+            ?? NSScreen.main
+            ?? NSScreen.screens.first
+        guard let targetScreen = screen else {
             return NSRect(x: 510, y: 740, width: panelWidth, height: panelHeight)
         }
-        let x = screen.frame.midX - panelWidth / 2
-        let y = screen.visibleFrame.maxY - panelHeight
+        let x = targetScreen.frame.midX - panelWidth / 2
+        let y = targetScreen.visibleFrame.maxY - panelHeight
         return NSRect(x: x, y: y, width: panelWidth, height: panelHeight)
     }
 

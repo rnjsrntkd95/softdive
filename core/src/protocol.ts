@@ -171,6 +171,12 @@ export type CoreToShellMessage =
       summary: string;
       steps: number;
       estimatedUsd: number;
+    }
+  | {
+      type: "preview_ui";
+      mode?: "idle" | "hands_free_standby" | "voice_active" | "acting" | "approval";
+      level?: number;
+      openSettings?: boolean;
     };
 
 // Phase 3: Live Voice & 1 FPS Screen Protocol (/live)
