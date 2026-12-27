@@ -29,6 +29,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let bridge = CoreBridge(urlString: "ws://127.0.0.1:4789")
     private let voiceBridge = VoiceBridge(urlString: "ws://127.0.0.1:4789/live")
 
+    private var eventTap: CFMachPort?
+    private var eventTapSource: CFRunLoopSource?
     private var globalKeyMonitor: Any?
     private var localKeyMonitor: Any?
     private var globalFlagsMonitor: Any?
@@ -47,7 +49,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private var preRollChunks: [String] = []
     private let maxPreRollChunks = 5
+    private let maxPttPreRollChunks = 50
     private var pendingVoiceConnectForPtt = false
+    private var pendingPttReleaseFlush = false
     private var pendingVoiceConnectForHandsFree = false
 
     private var pendingApprovalRequestId: String?
@@ -94,6 +98,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidBecomeActive(_ notification: Notification) {
+        upgradeHotkeyTapIfPossible()
         if settingsWindow.isVisible {
             pushSettingsState()
         }
@@ -359,6 +364,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func pushSettingsState() {
+        upgradeHotkeyTapIfPossible()
         let mainMask = KeychainStore.mask(KeychainStore.load(account: KeychainStore.apiKeyAccount))
         let liveMask = KeychainStore.mask(KeychainStore.load(account: KeychainStore.liveApiKeyAccount))
         let micStatus = AudioEngine.microphoneAuthorizationStatus()
@@ -436,6 +442,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard let self = self else { return }
             if !connected {
                 self.voiceState = "disconnected"
+                self.pendingPttReleaseFlush = false
+                self.pendingVoiceConnectForPtt = false
+                self.preRollChunks.removeAll()
                 if self.isPttActive {
                     self.endPtt(sendAudioEnd: false)
                 }
@@ -453,7 +462,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if let lu = msg.limitUsd { self.currentLimitUsd = lu }
 
             if self.voiceState == "active" {
-                if self.pendingVoiceConnectForPtt && self.isPttActive {
+                if self.pendingPttReleaseFlush {
+                    self.pendingPttReleaseFlush = false
+                    self.pendingVoiceConnectForPtt = false
+                    self.flushPreRollChunks()
+                    self.voiceBridge.sendAudioEnd()
+                } else if self.pendingVoiceConnectForPtt && self.isPttActive {
                     self.pendingVoiceConnectForPtt = false
                     self.flushPreRollChunks()
                 } else if self.pendingVoiceConnectForHandsFree && self.isHandsFreeActive {
@@ -461,6 +475,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     self.flushPreRollChunks()
                 }
             } else if self.voiceState == "error" || self.voiceState == "blocked_budget" {
+                self.pendingPttReleaseFlush = false
                 self.pendingVoiceConnectForPtt = false
                 self.pendingVoiceConnectForHandsFree = false
                 self.preRollChunks.removeAll()
@@ -574,10 +589,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case "request_approval":
             guard let reqId = msg.requestId else { return }
             pendingApprovalRequestId = reqId
-            let title = (msg.reason ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            pendingApprovalTitle = title.isEmpty ? "실행을 승인할까요?" : title
-            let sub = (msg.intent ?? msg.actionSummary ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            pendingApprovalReason = sub
+            let rawIntent = (msg.intent ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let rawReason = (msg.reason ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let rawSummary = (msg.actionSummary ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            if !rawIntent.isEmpty {
+                pendingApprovalTitle = rawIntent
+                pendingApprovalReason = (!rawReason.isEmpty && rawReason != rawIntent) ? rawReason : ""
+            } else if !rawReason.isEmpty {
+                pendingApprovalTitle = rawReason
+                pendingApprovalReason = rawSummary
+            } else {
+                pendingApprovalTitle = "실행을 승인할까요?"
+                pendingApprovalReason = rawSummary
+            }
             syncAllUI()
 
         case "task_finished":
@@ -596,6 +620,60 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // MARK: - Dual Voice Hotkeys (⌥Space PTT & ⌥⇧Space Hands-Free)
 
     private func startHotkeyMonitors() {
+        if installEventTap() {
+            return
+        }
+        installFallbackMonitors()
+    }
+
+    private func installEventTap() -> Bool {
+        if eventTap != nil {
+            return true
+        }
+        let mask =
+            (1 << CGEventType.keyDown.rawValue) |
+            (1 << CGEventType.keyUp.rawValue) |
+            (1 << CGEventType.flagsChanged.rawValue)
+
+        let callback: CGEventTapCallBack = { _, type, event, userInfo in
+            guard let refcon = userInfo else {
+                return Unmanaged.passUnretained(event)
+            }
+            let delegate = Unmanaged<AppDelegate>.fromOpaque(refcon).takeUnretainedValue()
+            if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+                if let tap = delegate.eventTap {
+                    CGEvent.tapEnable(tap: tap, enable: true)
+                }
+                return Unmanaged.passUnretained(event)
+            }
+            if delegate.handleCGKeyEvent(type: type, event: event) {
+                return nil
+            }
+            return Unmanaged.passUnretained(event)
+        }
+
+        let userInfo = Unmanaged.passUnretained(self).toOpaque()
+        guard let tap = CGEvent.tapCreate(
+            tap: .cgSessionEventTap,
+            place: .headInsertEventTap,
+            options: .defaultTap,
+            eventsOfInterest: CGEventMask(mask),
+            callback: callback,
+            userInfo: userInfo
+        ) else {
+            return false
+        }
+
+        let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0)
+        CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
+        CGEvent.tapEnable(tap: tap, enable: true)
+        eventTap = tap
+        eventTapSource = source
+        return true
+    }
+
+    private func installFallbackMonitors() {
+        if globalKeyMonitor != nil { return }
         globalKeyMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.keyDown, .keyUp]) { [weak self] event in
             self?.handleKeyEvent(event)
         }
@@ -612,7 +690,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func stopHotkeyMonitors() {
+    private func removeFallbackMonitors() {
         if let m = globalKeyMonitor { NSEvent.removeMonitor(m) }
         if let m = localKeyMonitor { NSEvent.removeMonitor(m) }
         if let m = globalFlagsMonitor { NSEvent.removeMonitor(m) }
@@ -621,6 +699,95 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         localKeyMonitor = nil
         globalFlagsMonitor = nil
         localFlagsMonitor = nil
+    }
+
+    private func upgradeHotkeyTapIfPossible() {
+        guard eventTap == nil else { return }
+        if installEventTap() {
+            removeFallbackMonitors()
+        }
+    }
+
+    private func stopHotkeyMonitors() {
+        if let source = eventTapSource {
+            CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes)
+            eventTapSource = nil
+        }
+        if let tap = eventTap {
+            CFMachPortInvalidate(tap)
+            eventTap = nil
+        }
+        removeFallbackMonitors()
+    }
+
+    private func handleCGKeyEvent(type: CGEventType, event: CGEvent) -> Bool {
+        if type == .flagsChanged {
+            if isPttActive && !event.flags.contains(.maskAlternate) {
+                DispatchQueue.main.async { [weak self] in
+                    self?.endPtt()
+                }
+            }
+            return false
+        }
+
+        let keyCode = UInt16(event.getIntegerValueField(.keyboardEventKeycode))
+        let isRepeat = event.getIntegerValueField(.keyboardEventAutorepeat) != 0
+
+        if pendingApprovalRequestId != nil && type == .keyDown && !isRepeat {
+            if keyCode == 36 { // Return
+                DispatchQueue.main.async { [weak self] in
+                    self?.resolvePendingApproval(approved: true)
+                }
+                return true
+            }
+            if keyCode == 53 { // Escape
+                DispatchQueue.main.async { [weak self] in
+                    self?.resolvePendingApproval(approved: false)
+                }
+                return true
+            }
+        }
+
+        guard keyCode == 49 else { return false } // Space
+
+        if type == .keyDown {
+            let flags = event.flags
+            let hasOption = flags.contains(.maskAlternate)
+            let hasShift = flags.contains(.maskShift)
+            let hasCmdOrCtrl = flags.contains(.maskCommand) || flags.contains(.maskControl)
+
+            if isPttActive && isRepeat {
+                return true
+            }
+            guard hasOption && !hasCmdOrCtrl else { return false }
+
+            if hasShift {
+                if !isRepeat {
+                    DispatchQueue.main.async { [weak self] in
+                        self?.toggleHandsFreeMode()
+                    }
+                }
+                return true
+            }
+
+            if !isHandsFreeActive {
+                if !isRepeat && !isPttActive {
+                    DispatchQueue.main.async { [weak self] in
+                        self?.beginPtt()
+                    }
+                }
+                return true
+            }
+        }
+
+        if type == .keyUp && isPttActive {
+            DispatchQueue.main.async { [weak self] in
+                self?.endPtt()
+            }
+            return true
+        }
+
+        return false
     }
 
     @discardableResult
@@ -717,6 +884,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard let self = self, !self.isPttActive, !self.isHandsFreeActive else { return }
             self.isPttActive = true
             self.isVoiceEntering = true
+            self.pendingPttReleaseFlush = false
             self.preRollChunks.removeAll()
 
             if self.voiceState != "active" {
@@ -733,6 +901,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self.isPttActive = false
                 self.isVoiceEntering = false
                 self.pendingVoiceConnectForPtt = false
+                self.pendingPttReleaseFlush = false
                 self.currentStatusMessage = "마이크 장치 열기 실패"
             }
             self.syncAllUI()
@@ -742,11 +911,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func endPtt(sendAudioEnd: Bool = true) {
         guard isPttActive else { return }
         isPttActive = false
-        pendingVoiceConnectForPtt = false
         isVoiceEntering = false
         currentInputLevel = 0.0
         speechReleaseWorkItem?.cancel()
         speechReleaseWorkItem = nil
+
+        if sendAudioEnd && pendingVoiceConnectForPtt && voiceState != "active" {
+            // Live socket is still connecting — preserve captured audio and flush once active
+            pendingPttReleaseFlush = true
+            audioEngine.stopCapture(flushRemaining: true)
+            syncAllUI()
+            return
+        }
+
+        pendingPttReleaseFlush = false
+        pendingVoiceConnectForPtt = false
         audioEngine.stopCapture(flushRemaining: sendAudioEnd)
         preRollChunks.removeAll()
         if sendAudioEnd {
@@ -824,9 +1003,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 if self.voiceState == "active" {
                     self.voiceBridge.sendAudio(base64Pcm16k: chunk)
                 } else {
-                    self.appendPreRoll(chunk)
+                    self.appendPreRoll(chunk, limit: self.maxPttPreRollChunks)
                 }
                 self.pushPresenceState()
+                return
+            }
+
+            if self.pendingPttReleaseFlush && self.voiceState != "active" {
+                self.appendPreRoll(chunk, limit: self.maxPttPreRollChunks)
                 return
             }
 
@@ -835,7 +1019,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     self.voiceBridge.sendAudio(base64Pcm16k: chunk)
                 } else {
                     // Keep 500ms pre-roll while paused_idle so zero API cost during silence!
-                    self.appendPreRoll(chunk)
+                    self.appendPreRoll(chunk, limit: self.maxPreRollChunks)
                     if level >= 0.055 && !self.pendingVoiceConnectForHandsFree && self.voiceState != "connecting" {
                         self.pendingVoiceConnectForHandsFree = true
                         self.voiceBridge.startLive(videoEnabled: self.videoEnabled)
@@ -846,10 +1030,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func appendPreRoll(_ chunk: String) {
+    private func appendPreRoll(_ chunk: String, limit: Int) {
         preRollChunks.append(chunk)
-        if preRollChunks.count > maxPreRollChunks {
-            preRollChunks.removeFirst(preRollChunks.count - maxPreRollChunks)
+        if preRollChunks.count > limit {
+            preRollChunks.removeFirst(preRollChunks.count - limit)
         }
     }
 

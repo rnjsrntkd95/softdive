@@ -137,11 +137,15 @@ final class CoreBridge: NSObject, URLSessionWebSocketDelegate {
                 case .string(let text):
                     if let data = text.data(using: .utf8),
                        let decoded = try? self.decoder.decode(CoreMessage.self, from: data) {
-                        self.onMessage?(decoded)
+                        DispatchQueue.main.async { [weak self] in
+                            self?.onMessage?(decoded)
+                        }
                     }
                 case .data(let data):
                     if let decoded = try? self.decoder.decode(CoreMessage.self, from: data) {
-                        self.onMessage?(decoded)
+                        DispatchQueue.main.async { [weak self] in
+                            self?.onMessage?(decoded)
+                        }
                     }
                 @unknown default:
                     break

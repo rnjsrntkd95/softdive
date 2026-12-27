@@ -16,7 +16,23 @@ final class CoreLauncher {
                 return
             }
             let started = self?.spawnCoreProcess() ?? false
-            completion(started)
+            guard started else {
+                completion(false)
+                return
+            }
+            self?.waitForCoreReady(attemptsLeft: 6, completion: completion)
+        }
+    }
+
+    private func waitForCoreReady(attemptsLeft: Int, completion: @escaping (Bool) -> Void) {
+        probeHealth { [weak self] alive in
+            if alive || attemptsLeft <= 1 {
+                completion(true)
+                return
+            }
+            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 0.15) {
+                self?.waitForCoreReady(attemptsLeft: attemptsLeft - 1, completion: completion)
+            }
         }
     }
 
@@ -48,8 +64,9 @@ final class CoreLauncher {
     }
 
     private func findBunExecutable() -> String? {
+        let home = NSHomeDirectory()
         let candidates = [
-            "/Users/kusangkwon/.bun/bin/bun",
+            "\(home)/.bun/bin/bun",
             "/opt/homebrew/bin/bun",
             "/usr/local/bin/bun"
         ]
@@ -67,14 +84,19 @@ final class CoreLauncher {
 
     private func findCoreDirectory() -> URL? {
         let fm = FileManager.default
+        var candidates: [URL] = []
+        if let envDir = ProcessInfo.processInfo.environment["SOFTDIVE_CORE_DIR"], !envDir.isEmpty {
+            candidates.append(URL(fileURLWithPath: envDir))
+        }
         let relativeCore = Bundle.main.bundleURL
             .deletingLastPathComponent()
             .deletingLastPathComponent()
             .deletingLastPathComponent()
             .appendingPathComponent("core")
-        let fallbackCore = URL(fileURLWithPath: "/Users/kusangkwon/IdeaProjects/smallstudio/softdive/core")
+        candidates.append(relativeCore)
+        candidates.append(URL(fileURLWithPath: "\(NSHomeDirectory())/IdeaProjects/smallstudio/softdive/core"))
 
-        for dir in [relativeCore, fallbackCore] {
+        for dir in candidates {
             let entry = dir.appendingPathComponent("src/index.ts").path
             if fm.fileExists(atPath: entry) {
                 return dir
@@ -98,7 +120,7 @@ final class CoreLauncher {
         proc.currentDirectoryURL = coreDir
 
         var env = ProcessInfo.processInfo.environment
-        let extraPath = "/Users/kusangkwon/.bun/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
+        let extraPath = "\(NSHomeDirectory())/.bun/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
         if let existing = env["PATH"], !existing.isEmpty {
             env["PATH"] = "\(extraPath):\(existing)"
         } else {

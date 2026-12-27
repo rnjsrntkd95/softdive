@@ -447,4 +447,58 @@ describe("live websocket integration (mock mode)", () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  test("resets active Live session when API key changes via POST /settings", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "softdive-live-key-reset-"));
+    const srv = startSoftdiveServer({
+      port: 0,
+      mockMode: true,
+      apiKey: "old-main-key",
+      liveApiKey: "",
+      liveIdleTimeoutMs: 5_000,
+      usageFilePath: join(dir, "usage.json"),
+    });
+
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const ws = new WebSocket(`ws://${srv.host}:${srv.port}/live`);
+        const timer = setTimeout(() => {
+          ws.close();
+          reject(new Error("Expected Live session disconnect on API key change"));
+        }, 4000);
+
+        let triggeredChange = false;
+
+        ws.onopen = () => {
+          ws.send(JSON.stringify({ type: "live_start", videoEnabled: false }));
+        };
+
+        ws.onmessage = (ev) => {
+          const msg = JSON.parse(String(ev.data)) as LiveCoreToClientMessage;
+          if (msg.type === "live_status" && msg.state === "active" && !triggeredChange) {
+            triggeredChange = true;
+            void fetch(`http://${srv.host}:${srv.port}/settings`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ apiKey: "new-main-key" }),
+            });
+          } else if (
+            triggeredChange &&
+            msg.type === "live_status" &&
+            msg.state === "disconnected"
+          ) {
+            clearTimeout(timer);
+            expect(msg.message).toContain("API 키 변경");
+            ws.close();
+            resolve();
+          }
+        };
+
+        ws.onerror = () => reject(new Error("live ws error"));
+      });
+    } finally {
+      srv.stop();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

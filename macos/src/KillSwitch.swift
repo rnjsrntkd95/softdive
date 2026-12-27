@@ -54,6 +54,10 @@ final class KillSwitch {
     private func handleKeyDown(_ event: NSEvent) {
         // Esc keyCode is 53
         guard event.keyCode == 53 else { return }
+        guard isTaskActive else {
+            lastEscTime = 0
+            return
+        }
         let now = Date().timeIntervalSince1970
         if now - lastEscTime <= 0.6 {
             lastEscTime = 0

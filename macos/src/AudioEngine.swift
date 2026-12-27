@@ -21,6 +21,20 @@ final class AudioEngine {
     private let chunkByteSize = 3200 // 100ms of 16kHz Int16 mono PCM
     private var onPcmChunkWithLevel: ((String, Float) -> Void)?
     private var latestChunkLevel: Float = 0.0
+    private var isCapturing = false
+    private var captureConfigObserver: NSObjectProtocol?
+    private var playbackConfigObserver: NSObjectProtocol?
+    private var pendingRestartWorkItem: DispatchWorkItem?
+
+    deinit {
+        pendingRestartWorkItem?.cancel()
+        if let obs = captureConfigObserver {
+            NotificationCenter.default.removeObserver(obs)
+        }
+        if let obs = playbackConfigObserver {
+            NotificationCenter.default.removeObserver(obs)
+        }
+    }
 
     private let playbackEngine = AVAudioEngine()
     private let playerNode = AVAudioPlayerNode()
@@ -122,16 +136,45 @@ final class AudioEngine {
             engine.prepare()
             try engine.start()
             captureEngine = engine
+            isCapturing = true
+            if let oldObs = captureConfigObserver {
+                NotificationCenter.default.removeObserver(oldObs)
+                captureConfigObserver = nil
+            }
+            captureConfigObserver = NotificationCenter.default.addObserver(
+                forName: .AVAudioEngineConfigurationChange,
+                object: engine,
+                queue: .main
+            ) { [weak self] _ in
+                guard let self = self, self.isCapturing, let savedCallback = self.onPcmChunkWithLevel else {
+                    return
+                }
+                self.pendingRestartWorkItem?.cancel()
+                let work = DispatchWorkItem { [weak self] in
+                    guard let self = self, self.isCapturing else { return }
+                    _ = self.startCapture(onChunk: savedCallback)
+                }
+                self.pendingRestartWorkItem = work
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: work)
+            }
             return true
         } catch {
             inputNode.removeTap(onBus: 0)
             captureConverter = nil
             self.onPcmChunkWithLevel = nil
+            isCapturing = false
             return false
         }
     }
 
     func stopCapture(flushRemaining: Bool = true) {
+        isCapturing = false
+        pendingRestartWorkItem?.cancel()
+        pendingRestartWorkItem = nil
+        if let obs = captureConfigObserver {
+            NotificationCenter.default.removeObserver(obs)
+            captureConfigObserver = nil
+        }
         let callback = self.onPcmChunkWithLevel
         if let engine = captureEngine {
             engine.inputNode.removeTap(onBus: 0)
@@ -213,7 +256,25 @@ final class AudioEngine {
     }
 
     private func ensurePlaybackRunningOnQueue() {
+        if playbackConfigObserver == nil {
+            playbackConfigObserver = NotificationCenter.default.addObserver(
+                forName: .AVAudioEngineConfigurationChange,
+                object: playbackEngine,
+                queue: nil
+            ) { [weak self] _ in
+                guard let self = self else { return }
+                self.audioQueue.async {
+                    self.isPlaybackConfigured = false
+                    if self.playbackEngine.isRunning {
+                        self.playbackEngine.stop()
+                    }
+                }
+            }
+        }
         if !isPlaybackConfigured {
+            if playerNode.engine != nil {
+                playbackEngine.detach(playerNode)
+            }
             playbackEngine.attach(playerNode)
             playbackEngine.connect(playerNode, to: playbackEngine.mainMixerNode, format: playbackFormat)
             isPlaybackConfigured = true

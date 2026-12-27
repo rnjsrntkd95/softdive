@@ -1129,6 +1129,15 @@ export class LiveVoiceController {
     this.emitStatus(message);
   }
 
+  public handleApiKeyUpdated(): void {
+    if (this.disposed) return;
+    if (this.state === "active" || this.state === "connecting") {
+      this.stop("disconnected", "API 키 변경으로 음성 세션을 재설정했습니다.");
+      return;
+    }
+    this.syncSettings();
+  }
+
   private emitStatus(message: string): void {
     const shell = this.getShellSession();
     this.send({

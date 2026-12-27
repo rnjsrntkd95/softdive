@@ -166,6 +166,7 @@ export function startSoftdiveServer(
           hybridDomSpace = body.hybridDomSpace.trim() || "auto";
           domBridge?.setSpaceName(hybridDomSpace);
         }
+        const prevLiveApiKey = config.liveApiKey;
         if (typeof body.apiKey === "string") {
           config.apiKey = body.apiKey.trim();
           if (provider instanceof GeminiComputerUseProvider) {
@@ -200,8 +201,13 @@ export function startSoftdiveServer(
           config.limitUsd = nextLimit;
           budget.setLimits(nextWarn, nextLimit);
         }
+        const liveKeyChanged = config.liveApiKey !== prevLiveApiKey;
         for (const lc of activeLiveControllers) {
-          lc.syncSettings();
+          if (liveKeyChanged) {
+            lc.handleApiKeyUpdated();
+          } else {
+            lc.syncSettings();
+          }
         }
         return Response.json({
           ok: true,
