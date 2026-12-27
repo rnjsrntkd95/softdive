@@ -6,10 +6,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusItem: NSStatusItem!
     private var statusSummaryItem: NSMenuItem!
     private var handsFreeMenuItem: NSMenuItem!
-    private var voiceMuteMenuItem: NSMenuItem!
-    private var keepAwakeMenuItem: NSMenuItem!
-    private var hybridDomMenuItem: NSMenuItem!
-    private var videoShareMenuItem: NSMenuItem!
+    private var stopMenuItem: NSMenuItem!
+
+    private enum PrefKey {
+        static let voiceMuted = "softdive.voiceMuted"
+        static let keepAwake = "softdive.keepAwake"
+        static let warnUsd = "softdive.warnUsd"
+        static let limitUsd = "softdive.limitUsd"
+    }
 
     private let coreLauncher = CoreLauncher()
     private let overlay = OverlayHUD()
@@ -62,6 +66,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
+        loadPersistedPreferences()
 
         overlay.setup()
         setupStatusBar()
@@ -141,6 +146,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return image
     }
 
+    private func loadPersistedPreferences() {
+        let ud = UserDefaults.standard
+        if ud.object(forKey: PrefKey.voiceMuted) != nil {
+            isVoiceOutputMuted = ud.bool(forKey: PrefKey.voiceMuted)
+        }
+        if ud.object(forKey: PrefKey.keepAwake) != nil {
+            keepAwakeEnabled = ud.bool(forKey: PrefKey.keepAwake)
+        }
+        if ud.object(forKey: PrefKey.warnUsd) != nil {
+            currentWarnUsd = ud.double(forKey: PrefKey.warnUsd)
+        }
+        if ud.object(forKey: PrefKey.limitUsd) != nil {
+            let savedLimit = ud.double(forKey: PrefKey.limitUsd)
+            if savedLimit >= 1.0 {
+                currentLimitUsd = savedLimit
+            }
+        }
+    }
+
     private func setupStatusBar() {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         updateMenuBarIcon()
@@ -152,61 +176,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         statusSummaryItem.isEnabled = false
         menu.addItem(statusSummaryItem)
 
+        menu.addItem(NSMenuItem.separator())
+
         // 2. Always-listening toggle & emergency stop
         handsFreeMenuItem = NSMenuItem(title: "항상 듣기 (⌥⇧Space)", action: #selector(toggleHandsFreeFromMenu), keyEquivalent: "")
         handsFreeMenuItem.target = self
         menu.addItem(handsFreeMenuItem)
 
-        let stopItem = NSMenuItem(title: "작업 즉시 중단 (Esc×2)", action: #selector(stopFromMenu), keyEquivalent: ".")
-        stopItem.target = self
-        menu.addItem(stopItem)
+        stopMenuItem = NSMenuItem(title: "작업 즉시 중단 (Esc×2)", action: #selector(stopFromMenu), keyEquivalent: "")
+        stopMenuItem.target = self
+        stopMenuItem.isEnabled = false
+        menu.addItem(stopMenuItem)
 
         menu.addItem(NSMenuItem.separator())
 
-        // 3. Mute voice reply & keep awake
-        voiceMuteMenuItem = NSMenuItem(title: "음성 답변 끄기", action: #selector(toggleVoiceMuteFromMenu), keyEquivalent: "")
-        voiceMuteMenuItem.target = self
-        menu.addItem(voiceMuteMenuItem)
-
-        keepAwakeMenuItem = NSMenuItem(title: "작업 중 화면 잠금 방지", action: #selector(toggleKeepAwakeFromMenu), keyEquivalent: "")
-        keepAwakeMenuItem.target = self
-        menu.addItem(keepAwakeMenuItem)
-
-        menu.addItem(NSMenuItem.separator())
-
-        // 4. Settings & Permissions
+        // 3. Settings & Quit
         let settingsItem = NSMenuItem(title: "설정...", action: #selector(openSettingsWindow), keyEquivalent: ",")
         settingsItem.target = self
         menu.addItem(settingsItem)
-
-        let permItem = NSMenuItem(title: "권한 확인 (손쉬운 사용 / 화면 녹화 / 마이크)", action: #selector(checkPermissions), keyEquivalent: "")
-        permItem.target = self
-        menu.addItem(permItem)
-
-        // 5. Collapsed Advanced submenu + Quit
-        let advancedRoot = NSMenuItem(title: "고급", action: nil, keyEquivalent: "")
-        let advancedMenu = NSMenu()
-
-        hybridDomMenuItem = NSMenuItem(title: "DOM 고속 모드 (Stage 3)", action: #selector(toggleHybridDomFromMenu), keyEquivalent: "")
-        hybridDomMenuItem.target = self
-        advancedMenu.addItem(hybridDomMenuItem)
-
-        videoShareMenuItem = NSMenuItem(title: "1 FPS 화면 공유 (음성)", action: #selector(toggleVideoFromMenu), keyEquivalent: "")
-        videoShareMenuItem.target = self
-        advancedMenu.addItem(videoShareMenuItem)
-
-        advancedMenu.addItem(NSMenuItem.separator())
-
-        let voiceConsoleItem = NSMenuItem(title: "음성 웹 콘솔 열기 (/voice)", action: #selector(openVoiceConsole), keyEquivalent: "")
-        voiceConsoleItem.target = self
-        advancedMenu.addItem(voiceConsoleItem)
-
-        let benchItem = NSMenuItem(title: "정밀도 벤치마크 열기 (/bench)", action: #selector(openBenchConsole), keyEquivalent: "")
-        benchItem.target = self
-        advancedMenu.addItem(benchItem)
-
-        advancedRoot.submenu = advancedMenu
-        menu.addItem(advancedRoot)
 
         let quitItem = NSMenuItem(title: "종료", action: #selector(quitApp), keyEquivalent: "q")
         quitItem.target = self
@@ -268,23 +255,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard let self = self else { return }
             self.currentWarnUsd = warn
             self.currentLimitUsd = limit
+            let ud = UserDefaults.standard
+            ud.set(warn, forKey: PrefKey.warnUsd)
+            ud.set(limit, forKey: PrefKey.limitUsd)
             self.postSettingsUpdate(apiKey: nil, liveApiKey: nil, warnUsd: warn, limitUsd: limit, hybridDom: nil, keepAwake: nil)
             self.syncAllUI()
         }
         settingsWindow.onToggleSetting = { [weak self] key, val in
             guard let self = self else { return }
+            let ud = UserDefaults.standard
             switch key {
             case "voiceMuted":
                 self.isVoiceOutputMuted = val
+                ud.set(val, forKey: PrefKey.voiceMuted)
                 if val { self.audioEngine.interruptPlayback() }
             case "keepAwake":
                 self.keepAwakeEnabled = val
+                ud.set(val, forKey: PrefKey.keepAwake)
                 self.postSettingsUpdate(apiKey: nil, liveApiKey: nil, warnUsd: nil, limitUsd: nil, hybridDom: nil, keepAwake: val)
                 self.voiceBridge.setKeepAwakeEnabled(val)
-            case "hybridDom":
-                self.hybridDomEnabled = val
-                self.postSettingsUpdate(apiKey: nil, liveApiKey: nil, warnUsd: nil, limitUsd: nil, hybridDom: val, keepAwake: nil)
-                self.voiceBridge.setHybridDomEnabled(val)
             default:
                 break
             }
@@ -320,11 +309,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func syncKeychainKeysToCore() {
+    private func syncLocalConfigToCore() {
         let mainKey = KeychainStore.load(account: KeychainStore.apiKeyAccount)
         let liveKey = KeychainStore.load(account: KeychainStore.liveApiKeyAccount)
-        if mainKey != nil || liveKey != nil {
-            postSettingsUpdate(apiKey: mainKey, liveApiKey: liveKey, warnUsd: nil, limitUsd: nil, hybridDom: nil, keepAwake: nil)
+        let ud = UserDefaults.standard
+        let savedWarn = ud.object(forKey: PrefKey.warnUsd) != nil ? currentWarnUsd : nil
+        let savedLimit = ud.object(forKey: PrefKey.limitUsd) != nil ? currentLimitUsd : nil
+        let savedKeepAwake = ud.object(forKey: PrefKey.keepAwake) != nil ? keepAwakeEnabled : nil
+        if mainKey != nil || liveKey != nil || savedWarn != nil || savedLimit != nil || savedKeepAwake != nil {
+            postSettingsUpdate(
+                apiKey: mainKey,
+                liveApiKey: liveKey,
+                warnUsd: savedWarn,
+                limitUsd: savedLimit,
+                hybridDom: nil,
+                keepAwake: savedKeepAwake
+            )
         }
     }
 
@@ -349,7 +349,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             "limitUsd": currentLimitUsd,
             "voiceMuted": isVoiceOutputMuted,
             "keepAwake": keepAwakeEnabled,
-            "hybridDom": hybridDomEnabled,
             "permAx": axSensor.isAccessibilityTrusted(prompt: false),
             "permScreen": CGPreflightScreenCaptureAccess(),
             "permMic": micStr
@@ -380,7 +379,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             ))
             self.currentState = "idle"
             self.currentStatusMessage = "준비 완료"
-            self.syncKeychainKeysToCore()
+            self.syncLocalConfigToCore()
             self.syncAllUI()
             self.fetchHealthSnapshot()
         }
@@ -947,10 +946,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 : self.currentStatusMessage
             self.statusSummaryItem.title = "상태: \(truncated) · \(costText)"
             self.handsFreeMenuItem.state = self.isHandsFreeActive ? .on : .off
-            self.voiceMuteMenuItem.state = self.isVoiceOutputMuted ? .on : .off
-            self.keepAwakeMenuItem.state = self.keepAwakeEnabled ? .on : .off
-            self.hybridDomMenuItem.state = self.hybridDomEnabled ? .on : .off
-            self.videoShareMenuItem.state = self.videoEnabled ? .on : .off
+            self.stopMenuItem.isEnabled = (self.currentState == "running" || self.pendingApprovalRequestId != nil)
 
             self.updateMenuBarIcon()
             self.pushPresenceState()
@@ -970,88 +966,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         toggleHandsFreeMode()
     }
 
-    @objc private func toggleVoiceMuteFromMenu() {
-        isVoiceOutputMuted = !isVoiceOutputMuted
-        if isVoiceOutputMuted {
-            audioEngine.interruptPlayback()
-        }
-        syncAllUI()
-    }
-
-    @objc private func toggleKeepAwakeFromMenu() {
-        keepAwakeEnabled = !keepAwakeEnabled
-        postSettingsUpdate(hybridDom: nil, keepAwake: keepAwakeEnabled)
-        voiceBridge.setKeepAwakeEnabled(keepAwakeEnabled)
-        syncAllUI()
-    }
-
-    @objc private func toggleHybridDomFromMenu() {
-        hybridDomEnabled = !hybridDomEnabled
-        postSettingsUpdate(hybridDom: hybridDomEnabled, keepAwake: nil)
-        voiceBridge.setHybridDomEnabled(hybridDomEnabled)
-        syncAllUI()
-    }
-
-    @objc private func toggleVideoFromMenu() {
-        videoEnabled = !videoEnabled
-        voiceBridge.setVideoEnabled(videoEnabled)
-        syncAllUI()
-    }
-
-    @objc private func openVoiceConsole() {
-        if let url = URL(string: "http://127.0.0.1:4789/voice") {
-            NSWorkspace.shared.open(url)
-        }
-    }
-
-    @objc private func openBenchConsole() {
-        if let url = URL(string: "http://127.0.0.1:4789/bench") {
-            NSWorkspace.shared.open(url)
-        }
-    }
-
     @objc private func stopFromMenu() {
         handleKillSwitch(reason: "menu_stop")
-    }
-
-    @objc private func checkPermissions() {
-        let trusted = axSensor.isAccessibilityTrusted(prompt: true)
-        let screenOk = CGPreflightScreenCaptureAccess()
-        let micStatus = AudioEngine.microphoneAuthorizationStatus()
-        let micLabel: String
-        switch micStatus {
-        case .authorized:
-            micLabel = "허용됨"
-        case .notDetermined:
-            micLabel = "미결정 (요청 필요)"
-        case .denied:
-            micLabel = "거부됨 (시스템 설정에서 허용 필요)"
-        case .restricted:
-            micLabel = "제한됨"
-        @unknown default:
-            micLabel = "알 수 없음"
-        }
-
-        let alert = NSAlert()
-        alert.messageText = "Softdive 권한 상태"
-        alert.informativeText = """
-        손쉬운 사용(Accessibility): \(trusted ? "허용됨" : "설정 필요 (시스템 설정 열림)")
-        화면 기록(Screen Recording): \(screenOk ? "허용됨" : "설정 필요 (첫 캡처 또는 시스템 설정에서 허용)")
-        마이크(Microphone): \(micLabel)
-
-        코어 상태: \(currentState)
-        음성 상태: \(isHandsFreeActive ? "항상 듣기 켜짐" : voiceState)
-        """
-        alert.addButton(withTitle: "확인")
-        if micStatus == .notDetermined {
-            alert.addButton(withTitle: "마이크 권한 요청")
-        }
-
-        NSApp.activate(ignoringOtherApps: true)
-        let resp = alert.runModal()
-        if micStatus == .notDetermined && resp == .alertSecondButtonReturn {
-            AudioEngine.requestMicrophoneAccess { _ in }
-        }
     }
 
     @objc private func quitApp() {

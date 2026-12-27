@@ -24,7 +24,7 @@ final class SettingsWindow: NSObject, WKScriptMessageHandler, WKNavigationDelega
 
     private func buildWindow() {
         let width: CGFloat = 460
-        let height: CGFloat = 588
+        let height: CGFloat = 520
         let win = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: width, height: height),
             styleMask: [.titled, .closable, .fullSizeContentView],
