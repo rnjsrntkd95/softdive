@@ -162,8 +162,8 @@ export function calculateLiveCostUsd(model: string, usage: LiveTokenUsage): numb
 
 export class BudgetTracker {
   private readonly filePath: string;
-  private readonly warnUsd: number;
-  private readonly limitUsd: number;
+  private warnUsd: number;
+  private limitUsd: number;
   private data: PersistedUsage;
   private taskTotals = new Map<string, number>();
 
@@ -172,6 +172,21 @@ export class BudgetTracker {
     this.warnUsd = options.warnUsd;
     this.limitUsd = options.limitUsd;
     this.data = this.load();
+  }
+
+  public setLimits(warnUsd: number, limitUsd: number): void {
+    const safeLimit = Math.max(1, Math.min(500, limitUsd));
+    const safeWarn = Math.max(0, Math.min(safeLimit, warnUsd));
+    this.warnUsd = safeWarn;
+    this.limitUsd = safeLimit;
+  }
+
+  public getWarnUsd(): number {
+    return this.warnUsd;
+  }
+
+  public getLimitUsd(): number {
+    return this.limitUsd;
   }
 
   private load(): PersistedUsage {

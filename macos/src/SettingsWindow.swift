@@ -1,0 +1,169 @@
+import AppKit
+import Foundation
+import WebKit
+
+final class SettingsWindow: NSObject, WKScriptMessageHandler, WKNavigationDelegate, NSWindowDelegate {
+    private var window: NSWindow!
+    private var webView: WKWebView!
+    private var isLoaded = false
+    private var pendingJson: String?
+
+    var onSaveApiKey: ((String) -> Void)?
+    var onClearApiKey: (() -> Void)?
+    var onSaveLiveKey: ((String) -> Void)?
+    var onClearLiveKey: (() -> Void)?
+    var onSaveBudget: ((Double, Double) -> Void)?
+    var onToggleSetting: ((String, Bool) -> Void)?
+    var onOpenPermission: ((String) -> Void)?
+    var onWindowShown: (() -> Void)?
+
+    override init() {
+        super.init()
+        buildWindow()
+    }
+
+    private func buildWindow() {
+        let width: CGFloat = 460
+        let height: CGFloat = 588
+        let win = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: width, height: height),
+            styleMask: [.titled, .closable, .fullSizeContentView],
+            backing: .buffered,
+            defer: false
+        )
+        win.title = "Softdive 설정"
+        win.titleVisibility = .hidden
+        win.titlebarAppearsTransparent = true
+        win.isMovableByWindowBackground = true
+        win.isReleasedWhenClosed = false
+        win.delegate = self
+        win.center()
+
+        let fx = NSVisualEffectView(frame: NSRect(x: 0, y: 0, width: width, height: height))
+        fx.material = .underWindowBackground
+        fx.blendingMode = .behindWindow
+        fx.state = .active
+        fx.autoresizingMask = [.width, .height]
+
+        let config = WKWebViewConfiguration()
+        config.userContentController.add(self, name: "softdiveSettings")
+
+        let wv = WKWebView(frame: NSRect(x: 0, y: 0, width: width, height: height), configuration: config)
+        wv.autoresizingMask = [.width, .height]
+        wv.navigationDelegate = self
+        wv.setValue(false, forKey: "drawsBackground")
+
+        fx.addSubview(wv)
+        win.contentView = fx
+
+        self.window = win
+        self.webView = wv
+
+        loadHTML()
+    }
+
+    private func resolveSettingsURL() -> URL? {
+        let fm = FileManager.default
+        let devURL = Bundle.main.bundleURL
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appendingPathComponent("ui/settings.html")
+        if fm.fileExists(atPath: devURL.path) {
+            return devURL
+        }
+        if let resURL = Bundle.main.resourceURL?.appendingPathComponent("ui/settings.html"),
+           fm.fileExists(atPath: resURL.path) {
+            return resURL
+        }
+        return nil
+    }
+
+    private func loadHTML() {
+        guard let url = resolveSettingsURL() else { return }
+        webView.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
+    }
+
+    func show() {
+        DispatchQueue.main.async {
+            NSApp.activate(ignoringOtherApps: true)
+            self.window.center()
+            self.window.makeKeyAndOrderFront(nil)
+            self.onWindowShown?()
+        }
+    }
+
+    var isVisible: Bool {
+        return window.isVisible
+    }
+
+    func render(state: [String: Any]) {
+        guard let data = try? JSONSerialization.data(withJSONObject: state, options: []),
+              let json = String(data: data, encoding: .utf8) else {
+            return
+        }
+        DispatchQueue.main.async {
+            if self.isLoaded {
+                self.pushJson(json)
+            } else {
+                self.pendingJson = json
+            }
+        }
+    }
+
+    private func pushJson(_ json: String) {
+        let js = "window.SoftdiveSettings && window.SoftdiveSettings.render(\(json));"
+        webView.evaluateJavaScript(js, completionHandler: nil)
+    }
+
+    // MARK: - WKNavigationDelegate
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        isLoaded = true
+        if let json = pendingJson {
+            pendingJson = nil
+            pushJson(json)
+        }
+    }
+
+    // MARK: - WKScriptMessageHandler
+
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard message.name == "softdiveSettings",
+              let body = message.body as? [String: Any],
+              let type = body["type"] as? String else {
+            return
+        }
+
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self else { return }
+            switch type {
+            case "save_api_key":
+                if let val = body["value"] as? String {
+                    self.onSaveApiKey?(val)
+                }
+            case "clear_api_key":
+                self.onClearApiKey?()
+            case "save_live_key":
+                if let val = body["value"] as? String {
+                    self.onSaveLiveKey?(val)
+                }
+            case "clear_live_key":
+                self.onClearLiveKey?()
+            case "save_budget":
+                let warn = body["warnUsd"] as? Double ?? 30
+                let limit = body["limitUsd"] as? Double ?? 35
+                self.onSaveBudget?(warn, limit)
+            case "toggle":
+                if let key = body["key"] as? String, let val = body["value"] as? Bool {
+                    self.onToggleSetting?(key, val)
+                }
+            case "permission":
+                if let target = body["target"] as? String {
+                    self.onOpenPermission?(target)
+                }
+            default:
+                break
+            }
+        }
+    }
+}

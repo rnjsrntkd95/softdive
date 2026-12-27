@@ -104,6 +104,12 @@ final class CoreLauncher {
         } else {
             env["PATH"] = extraPath
         }
+        if let storedKey = KeychainStore.load(account: KeychainStore.apiKeyAccount) {
+            env["GEMINI_API_KEY"] = storedKey
+        }
+        if let storedLiveKey = KeychainStore.load(account: KeychainStore.liveApiKeyAccount) {
+            env["GEMINI_LIVE_API_KEY"] = storedLiveKey
+        }
         proc.environment = env
 
         let logPath = "/tmp/softdive-core-app.log"

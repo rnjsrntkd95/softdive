@@ -203,13 +203,20 @@ struct CoreHealthSnapshot: Decodable {
     let connectedShell: Bool?
     let defaultModel: String?
     let liveFreeTier: Bool?
+    let hasApiKey: Bool?
+    let hasSeparateLiveKey: Bool?
     let keepAwakeEnabled: Bool?
     let hybridDomEnabled: Bool?
     let monthlyUsd: Double?
+    let warnUsd: Double?
     let limitUsd: Double?
 }
 
 struct CoreSettingsUpdatePayload: Encodable {
     let keepAwakeEnabled: Bool?
     let hybridDomEnabled: Bool?
+    let apiKey: String?
+    let liveApiKey: String?
+    let warnUsd: Double?
+    let limitUsd: Double?
 }

@@ -47,8 +47,8 @@ export function startSoftdiveServer(
   const voicePath = resolve(import.meta.dir, "../../tools/voice-console.html");
 
   if (!config.mockMode && !config.apiKey) {
-    throw new Error(
-      "GEMINI_API_KEY가 설정되지 않았습니다. .env에 키를 넣거나 --mock 모드로 실행하세요.",
+    console.log(
+      "[Softdive Core] GEMINI_API_KEY가 비어 있습니다. Softdive 설정(⌘,) 또는 POST /settings에서 API 키를 입력해 주세요.",
     );
   }
 
@@ -71,6 +71,7 @@ export function startSoftdiveServer(
     enabled: config.keepAwakeEnabled,
   });
 
+  let separateLiveKey = config.liveFreeTier ? config.liveApiKey : "";
   let hybridDomEnabled = config.hybridDomEnabled;
   let hybridDomSpace = config.hybridDomSpace;
   const domBridge: EgoBrowserDomBridge | undefined = !config.mockMode
@@ -97,6 +98,8 @@ export function startSoftdiveServer(
           mockMode: config.mockMode,
           disableAX: config.disableAX,
           connectedShell: latestSession !== null,
+          hasApiKey: config.mockMode || Boolean(config.apiKey),
+          hasSeparateLiveKey: Boolean(separateLiveKey),
           defaultModel: config.defaultModel,
           escalationModel: config.escalationModel,
           liveModel: config.liveModel,
@@ -122,8 +125,8 @@ export function startSoftdiveServer(
           hybridDomSpace,
           pendingApproval: latestSession?.getPendingApproval() ?? null,
           monthlyUsd: budget.getMonthlyUsd(),
-          warnUsd: config.warnUsd,
-          limitUsd: config.limitUsd,
+          warnUsd: budget.getWarnUsd(),
+          limitUsd: budget.getLimitUsd(),
         });
       }
 
@@ -132,12 +135,20 @@ export function startSoftdiveServer(
           keepAwakeEnabled?: boolean;
           hybridDomEnabled?: boolean;
           hybridDomSpace?: string;
+          apiKey?: string;
+          liveApiKey?: string;
+          warnUsd?: number;
+          limitUsd?: number;
         } = {};
         try {
           body = (await req.json()) as {
             keepAwakeEnabled?: boolean;
             hybridDomEnabled?: boolean;
             hybridDomSpace?: string;
+            apiKey?: string;
+            liveApiKey?: string;
+            warnUsd?: number;
+            limitUsd?: number;
           };
         } catch {
           return Response.json(
@@ -155,6 +166,40 @@ export function startSoftdiveServer(
           hybridDomSpace = body.hybridDomSpace.trim() || "auto";
           domBridge?.setSpaceName(hybridDomSpace);
         }
+        if (typeof body.apiKey === "string") {
+          config.apiKey = body.apiKey.trim();
+          if (provider instanceof GeminiComputerUseProvider) {
+            provider.setApiKey(config.apiKey);
+          }
+          if (!separateLiveKey) {
+            config.liveApiKey = config.apiKey;
+            if (liveProvider instanceof GeminiLiveProvider) {
+              liveProvider.setApiKey(config.liveApiKey);
+            }
+          }
+        }
+        if (typeof body.liveApiKey === "string") {
+          separateLiveKey = body.liveApiKey.trim();
+          config.liveApiKey = separateLiveKey || config.apiKey;
+          config.liveFreeTier =
+            Boolean(separateLiveKey) && separateLiveKey !== config.apiKey;
+          if (liveProvider instanceof GeminiLiveProvider) {
+            liveProvider.setApiKey(config.liveApiKey);
+          }
+        }
+        if (typeof body.warnUsd === "number" || typeof body.limitUsd === "number") {
+          const nextLimit =
+            typeof body.limitUsd === "number" && Number.isFinite(body.limitUsd)
+              ? Math.max(1, Math.min(500, body.limitUsd))
+              : budget.getLimitUsd();
+          const nextWarn =
+            typeof body.warnUsd === "number" && Number.isFinite(body.warnUsd)
+              ? Math.max(0, Math.min(nextLimit, body.warnUsd))
+              : Math.min(budget.getWarnUsd(), nextLimit);
+          config.warnUsd = nextWarn;
+          config.limitUsd = nextLimit;
+          budget.setLimits(nextWarn, nextLimit);
+        }
         for (const lc of activeLiveControllers) {
           lc.syncSettings();
         }
@@ -164,6 +209,11 @@ export function startSoftdiveServer(
           keepAwakeActive: keepAwake.isActive(),
           hybridDomEnabled,
           hybridDomSpace,
+          hasApiKey: config.mockMode || Boolean(config.apiKey),
+          hasSeparateLiveKey: Boolean(separateLiveKey),
+          liveFreeTier: config.liveFreeTier,
+          warnUsd: budget.getWarnUsd(),
+          limitUsd: budget.getLimitUsd(),
         });
       }
 

@@ -23,8 +23,10 @@ swiftc -O \
   -framework CoreAudio \
   -framework CoreGraphics \
   -framework Foundation \
+  -framework Security \
   -framework WebKit \
   src/Protocol.swift \
+  src/KeychainStore.swift \
   src/OverlayHUD.swift \
   src/AXSensor.swift \
   src/ScreenSensor.swift \
@@ -35,6 +37,7 @@ swiftc -O \
   src/CoreBridge.swift \
   src/VoiceBridge.swift \
   src/PresencePanel.swift \
+  src/SettingsWindow.swift \
   src/main.swift \
   -o "${MACOS_DIR}/${APP_NAME}"
 

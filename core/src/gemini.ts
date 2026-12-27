@@ -178,10 +178,22 @@ export function pruneOldScreenshots(
 }
 
 export class GeminiComputerUseProvider implements ComputerUseProvider {
-  private readonly ai: GoogleGenAI;
+  private ai: GoogleGenAI | null = null;
 
   constructor(apiKey: string) {
-    this.ai = new GoogleGenAI({ apiKey });
+    this.setApiKey(apiKey);
+  }
+
+  public setApiKey(apiKey: string): void {
+    const trimmed = apiKey.trim();
+    this.ai = trimmed ? new GoogleGenAI({ apiKey: trimmed }) : null;
+  }
+
+  private requireClient(): GoogleGenAI {
+    if (!this.ai) {
+      throw new Error("Gemini API 키가 설정되지 않았습니다. Softdive 설정(⌘,)에서 API 키를 입력해 주세요.");
+    }
+    return this.ai;
   }
 
   private resolveThinkingLevel(input: ProviderStepInput): ThinkingLevel {
@@ -230,7 +242,7 @@ export class GeminiComputerUseProvider implements ComputerUseProvider {
       }, timeoutMs);
 
       try {
-        const response = await this.ai.models.generateContent({
+        const response = await this.requireClient().models.generateContent({
           model: input.model,
           contents,
           config: {
@@ -455,7 +467,7 @@ export class GeminiComputerUseProvider implements ComputerUseProvider {
       }, timeoutMs);
 
       try {
-        const response = await this.ai.models.generateContent({
+        const response = await this.requireClient().models.generateContent({
           model: input.model,
           contents: input.history,
           config: {

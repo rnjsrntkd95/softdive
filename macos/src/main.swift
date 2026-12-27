@@ -14,6 +14,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let coreLauncher = CoreLauncher()
     private let overlay = OverlayHUD()
     private let presencePanel = PresencePanel()
+    private let settingsWindow = SettingsWindow()
     private let audioEngine = AudioEngine()
     private let axSensor = AXSensor()
     private lazy var screenSensor = ScreenSensor(axSensor: axSensor)
@@ -52,7 +53,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var hybridDomEnabled: Bool = true
     private var keepAwakeEnabled: Bool = true
     private var videoEnabled: Bool = false
+    private var hasApiKey: Bool = false
+    private var hasSeparateLiveKey: Bool = false
+    private var didAutoPromptSettings: Bool = false
     private var currentMonthlyUsd: Double = 0.0
+    private var currentWarnUsd: Double = 30.0
     private var currentLimitUsd: Double = 35.0
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -61,6 +66,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         overlay.setup()
         setupStatusBar()
         setupPresencePanel()
+        setupSettingsWindow()
         setupAudioEngine()
         killSwitch.start()
         startHotkeyMonitors()
@@ -168,7 +174,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         menu.addItem(NSMenuItem.separator())
 
-        // 4. Permissions
+        // 4. Settings & Permissions
+        let settingsItem = NSMenuItem(title: "설정...", action: #selector(openSettingsWindow), keyEquivalent: ",")
+        settingsItem.target = self
+        menu.addItem(settingsItem)
+
         let permItem = NSMenuItem(title: "권한 확인 (손쉬운 사용 / 화면 녹화 / 마이크)", action: #selector(checkPermissions), keyEquivalent: "")
         permItem.target = self
         menu.addItem(permItem)
@@ -221,6 +231,132 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    private func setupSettingsWindow() {
+        settingsWindow.onWindowShown = { [weak self] in
+            self?.fetchHealthSnapshot()
+            self?.pushSettingsState()
+        }
+        settingsWindow.onSaveApiKey = { [weak self] key in
+            guard let self = self else { return }
+            KeychainStore.save(account: KeychainStore.apiKeyAccount, value: key)
+            self.hasApiKey = true
+            self.postSettingsUpdate(apiKey: key, liveApiKey: nil, warnUsd: nil, limitUsd: nil, hybridDom: nil, keepAwake: nil)
+            self.syncAllUI()
+        }
+        settingsWindow.onClearApiKey = { [weak self] in
+            guard let self = self else { return }
+            KeychainStore.delete(account: KeychainStore.apiKeyAccount)
+            self.hasApiKey = false
+            self.postSettingsUpdate(apiKey: "", liveApiKey: nil, warnUsd: nil, limitUsd: nil, hybridDom: nil, keepAwake: nil)
+            self.syncAllUI()
+        }
+        settingsWindow.onSaveLiveKey = { [weak self] key in
+            guard let self = self else { return }
+            KeychainStore.save(account: KeychainStore.liveApiKeyAccount, value: key)
+            self.hasSeparateLiveKey = true
+            self.postSettingsUpdate(apiKey: nil, liveApiKey: key, warnUsd: nil, limitUsd: nil, hybridDom: nil, keepAwake: nil)
+            self.syncAllUI()
+        }
+        settingsWindow.onClearLiveKey = { [weak self] in
+            guard let self = self else { return }
+            KeychainStore.delete(account: KeychainStore.liveApiKeyAccount)
+            self.hasSeparateLiveKey = false
+            self.postSettingsUpdate(apiKey: nil, liveApiKey: "", warnUsd: nil, limitUsd: nil, hybridDom: nil, keepAwake: nil)
+            self.syncAllUI()
+        }
+        settingsWindow.onSaveBudget = { [weak self] warn, limit in
+            guard let self = self else { return }
+            self.currentWarnUsd = warn
+            self.currentLimitUsd = limit
+            self.postSettingsUpdate(apiKey: nil, liveApiKey: nil, warnUsd: warn, limitUsd: limit, hybridDom: nil, keepAwake: nil)
+            self.syncAllUI()
+        }
+        settingsWindow.onToggleSetting = { [weak self] key, val in
+            guard let self = self else { return }
+            switch key {
+            case "voiceMuted":
+                self.isVoiceOutputMuted = val
+                if val { self.audioEngine.interruptPlayback() }
+            case "keepAwake":
+                self.keepAwakeEnabled = val
+                self.postSettingsUpdate(apiKey: nil, liveApiKey: nil, warnUsd: nil, limitUsd: nil, hybridDom: nil, keepAwake: val)
+                self.voiceBridge.setKeepAwakeEnabled(val)
+            case "hybridDom":
+                self.hybridDomEnabled = val
+                self.postSettingsUpdate(apiKey: nil, liveApiKey: nil, warnUsd: nil, limitUsd: nil, hybridDom: val, keepAwake: nil)
+                self.voiceBridge.setHybridDomEnabled(val)
+            default:
+                break
+            }
+            self.syncAllUI()
+        }
+        settingsWindow.onOpenPermission = { [weak self] target in
+            self?.handlePermissionAction(target)
+        }
+    }
+
+    private func handlePermissionAction(_ target: String) {
+        switch target {
+        case "accessibility":
+            _ = axSensor.isAccessibilityTrusted(prompt: true)
+            if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+                NSWorkspace.shared.open(url)
+            }
+        case "screen":
+            if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {
+                NSWorkspace.shared.open(url)
+            }
+        case "microphone":
+            let st = AudioEngine.microphoneAuthorizationStatus()
+            if st == .notDetermined {
+                AudioEngine.requestMicrophoneAccess { [weak self] _ in
+                    self?.pushSettingsState()
+                }
+            } else if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone") {
+                NSWorkspace.shared.open(url)
+            }
+        default:
+            break
+        }
+    }
+
+    private func syncKeychainKeysToCore() {
+        let mainKey = KeychainStore.load(account: KeychainStore.apiKeyAccount)
+        let liveKey = KeychainStore.load(account: KeychainStore.liveApiKeyAccount)
+        if mainKey != nil || liveKey != nil {
+            postSettingsUpdate(apiKey: mainKey, liveApiKey: liveKey, warnUsd: nil, limitUsd: nil, hybridDom: nil, keepAwake: nil)
+        }
+    }
+
+    private func pushSettingsState() {
+        let mainMask = KeychainStore.mask(KeychainStore.load(account: KeychainStore.apiKeyAccount))
+        let liveMask = KeychainStore.mask(KeychainStore.load(account: KeychainStore.liveApiKeyAccount))
+        let micStatus = AudioEngine.microphoneAuthorizationStatus()
+        let micStr: String
+        switch micStatus {
+        case .authorized: micStr = "authorized"
+        case .notDetermined: micStr = "notDetermined"
+        default: micStr = "denied"
+        }
+        let state: [String: Any] = [
+            "connected": currentState != "disconnected",
+            "hasApiKey": hasApiKey || !mainMask.isEmpty,
+            "apiKeyMask": mainMask,
+            "hasSeparateLiveKey": hasSeparateLiveKey || !liveMask.isEmpty,
+            "liveKeyMask": liveMask,
+            "monthlyUsd": currentMonthlyUsd,
+            "warnUsd": currentWarnUsd,
+            "limitUsd": currentLimitUsd,
+            "voiceMuted": isVoiceOutputMuted,
+            "keepAwake": keepAwakeEnabled,
+            "hybridDom": hybridDomEnabled,
+            "permAx": axSensor.isAccessibilityTrusted(prompt: false),
+            "permScreen": CGPreflightScreenCaptureAccess(),
+            "permMic": micStr
+        ]
+        settingsWindow.render(state: state)
+    }
+
     private func setupAudioEngine() {
         audioEngine.onInputLevel = { [weak self] level in
             guard let self = self else { return }
@@ -244,6 +380,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             ))
             self.currentState = "idle"
             self.currentStatusMessage = "준비 완료"
+            self.syncKeychainKeysToCore()
             self.syncAllUI()
             self.fetchHealthSnapshot()
         }
@@ -718,18 +855,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             DispatchQueue.main.async {
                 if let hd = snap.hybridDomEnabled { self.hybridDomEnabled = hd }
                 if let ka = snap.keepAwakeEnabled { self.keepAwakeEnabled = ka }
+                if let hk = snap.hasApiKey { self.hasApiKey = hk }
+                if let hsl = snap.hasSeparateLiveKey { self.hasSeparateLiveKey = hsl }
                 if let mu = snap.monthlyUsd { self.currentMonthlyUsd = mu }
+                if let wu = snap.warnUsd { self.currentWarnUsd = wu }
                 if let lu = snap.limitUsd { self.currentLimitUsd = lu }
                 self.syncAllUI()
+                if !self.hasApiKey && KeychainStore.load(account: KeychainStore.apiKeyAccount) == nil && !self.didAutoPromptSettings {
+                    self.didAutoPromptSettings = true
+                    self.settingsWindow.show()
+                }
             }
         }.resume()
     }
 
-    private func postSettingsUpdate(hybridDom: Bool?, keepAwake: Bool?) {
+    private func postSettingsUpdate(
+        apiKey: String? = nil,
+        liveApiKey: String? = nil,
+        warnUsd: Double? = nil,
+        limitUsd: Double? = nil,
+        hybridDom: Bool? = nil,
+        keepAwake: Bool? = nil
+    ) {
         guard let url = URL(string: "http://127.0.0.1:4789/settings"),
               let body = try? JSONEncoder().encode(CoreSettingsUpdatePayload(
                   keepAwakeEnabled: keepAwake,
-                  hybridDomEnabled: hybridDom
+                  hybridDomEnabled: hybridDom,
+                  apiKey: apiKey,
+                  liveApiKey: liveApiKey,
+                  warnUsd: warnUsd,
+                  limitUsd: limitUsd
               )) else {
             return
         }
@@ -737,7 +892,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.httpBody = body
-        URLSession.shared.dataTask(with: req) { _, _, _ in }.resume()
+        URLSession.shared.dataTask(with: req) { [weak self] _, _, _ in
+            self?.fetchHealthSnapshot()
+        }.resume()
     }
 
     private func handleKillSwitch(reason: String) {
@@ -797,10 +954,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
             self.updateMenuBarIcon()
             self.pushPresenceState()
+            if self.settingsWindow.isVisible {
+                self.pushSettingsState()
+            }
         }
     }
 
     // MARK: - Menu Selectors
+
+    @objc private func openSettingsWindow() {
+        settingsWindow.show()
+    }
 
     @objc private func toggleHandsFreeFromMenu() {
         toggleHandsFreeMode()

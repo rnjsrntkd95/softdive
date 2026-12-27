@@ -262,14 +262,24 @@ function redactApiKey(message: string): string {
 }
 
 export class GeminiLiveProvider implements LiveProvider {
-  private readonly ai: GoogleGenAI;
+  private ai: GoogleGenAI | null = null;
 
   constructor(apiKey: string) {
+    this.setApiKey(apiKey);
+  }
+
+  public setApiKey(apiKey: string): void {
+    const trimmed = apiKey.trim();
     // Gemini Live BidiGenerateContent requires v1beta on @google/genai 3.x
-    this.ai = new GoogleGenAI({ apiKey, httpOptions: { apiVersion: "v1beta" } });
+    this.ai = trimmed
+      ? new GoogleGenAI({ apiKey: trimmed, httpOptions: { apiVersion: "v1beta" } })
+      : null;
   }
 
   public async connect(options: LiveConnectOptions): Promise<LiveUpstreamSession> {
+    if (!this.ai) {
+      throw new Error("Gemini API 키가 설정되지 않았습니다. Softdive 설정(⌘,)에서 API 키를 입력해 주세요.");
+    }
     let prevUsage: UsageMetadata | null = null;
     const { callbacks } = options;
 

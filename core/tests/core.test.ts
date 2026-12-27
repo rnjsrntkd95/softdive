@@ -1764,3 +1764,65 @@ describe("thinking level router", () => {
     }
   });
 });
+
+describe("settings hot-reload & API key safety", () => {
+  test("boots without API key, hot-reloads keys and budget limits via POST /settings, and never echoes raw keys", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "softdive-settings-key-"));
+    const srv = startSoftdiveServer({
+      port: 0,
+      mockMode: false,
+      apiKey: "",
+      liveApiKey: "",
+      usageFilePath: join(dir, "usage.json"),
+    });
+    const fakeMainKey = "TEST_MAIN_KEY_SECRET_9876";
+    const fakeLiveKey = "TEST_LIVE_FREE_KEY_5432";
+
+    try {
+      const h1Text = await (await fetch(`http://${srv.host}:${srv.port}/health`)).text();
+      const h1 = JSON.parse(h1Text) as { hasApiKey: boolean; hasSeparateLiveKey: boolean };
+      expect(h1.hasApiKey).toBe(false);
+      expect(h1.hasSeparateLiveKey).toBe(false);
+
+      const sRes = await fetch(`http://${srv.host}:${srv.port}/settings`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          apiKey: fakeMainKey,
+          liveApiKey: fakeLiveKey,
+          warnUsd: 20,
+          limitUsd: 40,
+        }),
+      });
+      const sText = await sRes.text();
+      expect(sText.includes(fakeMainKey)).toBe(false);
+      expect(sText.includes(fakeLiveKey)).toBe(false);
+      const sJson = JSON.parse(sText) as {
+        ok: boolean;
+        hasApiKey: boolean;
+        hasSeparateLiveKey: boolean;
+        liveFreeTier: boolean;
+        warnUsd: number;
+        limitUsd: number;
+      };
+      expect(sJson.ok).toBe(true);
+      expect(sJson.hasApiKey).toBe(true);
+      expect(sJson.hasSeparateLiveKey).toBe(true);
+      expect(sJson.liveFreeTier).toBe(true);
+      expect(sJson.warnUsd).toBe(20);
+      expect(sJson.limitUsd).toBe(40);
+
+      const h2Text = await (await fetch(`http://${srv.host}:${srv.port}/health`)).text();
+      expect(h2Text.includes(fakeMainKey)).toBe(false);
+      expect(h2Text.includes(fakeLiveKey)).toBe(false);
+      const h2 = JSON.parse(h2Text) as { hasApiKey: boolean; liveFreeTier: boolean; warnUsd: number; limitUsd: number };
+      expect(h2.hasApiKey).toBe(true);
+      expect(h2.liveFreeTier).toBe(true);
+      expect(h2.warnUsd).toBe(20);
+      expect(h2.limitUsd).toBe(40);
+    } finally {
+      srv.stop();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
