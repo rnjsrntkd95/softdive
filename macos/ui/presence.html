@@ -60,8 +60,8 @@
       width: 54px;
       height: 54px;
       border-radius: 9999px;
-      border: 1px solid rgba(255, 255, 255, 0.72);
-      box-shadow: 0 2px 6px rgba(15, 23, 42, 0.08);
+      border: 1.25px solid rgba(20, 184, 166, 0.46);
+      box-shadow: none;
       opacity: 0;
       transform: scale(1);
       pointer-events: none;
@@ -69,7 +69,7 @@
     }
 
     .ripple.ring-2 {
-      border-color: rgba(203, 235, 245, 0.62);
+      border: 1px solid rgba(56, 189, 248, 0.34);
       box-shadow: none;
     }
 
@@ -81,15 +81,15 @@
       border-radius: 9999px;
       overflow: hidden;
       background:
-        radial-gradient(circle at 32% 26%, rgba(255, 255, 255, 0.72) 0%, rgba(255, 255, 255, 0.22) 28%, rgba(210, 230, 244, 0.16) 62%, rgba(160, 196, 218, 0.24) 100%);
+        radial-gradient(circle at 32% 26%, rgba(255, 255, 255, 0.78) 0%, rgba(255, 255, 255, 0.24) 28%, rgba(203, 228, 242, 0.24) 62%, rgba(148, 186, 210, 0.34) 100%);
       -webkit-backdrop-filter: blur(20px) saturate(185%);
       backdrop-filter: blur(20px) saturate(185%);
-      border: 0.75px solid rgba(255, 255, 255, 0.72);
+      border: 0.9px solid rgba(15, 23, 42, 0.14);
       box-shadow:
         0 10px 26px rgba(15, 23, 42, 0.18),
-        0 2px 6px rgba(15, 23, 42, 0.08),
-        inset 0 1.5px 2px rgba(255, 255, 255, 0.88),
-        inset 0 -3px 8px rgba(15, 23, 42, 0.10);
+        0 2px 6px rgba(15, 23, 42, 0.10),
+        inset 0 1.5px 2px rgba(255, 255, 255, 0.90),
+        inset 0 -3px 8px rgba(15, 23, 42, 0.12);
       transition:
         width 420ms cubic-bezier(0.22, 1.16, 0.36, 1),
         height 380ms cubic-bezier(0.22, 1, 0.36, 1),
@@ -138,9 +138,9 @@
     /* Cyan-mint internal caustic core driven live by voice level */
     .caustic {
       position: absolute;
-      inset: 4px;
+      inset: 3px;
       border-radius: 9999px;
-      background: radial-gradient(circle at 50% 58%, rgba(94, 234, 212, 0.85) 0%, rgba(125, 211, 252, 0.45) 45%, rgba(94, 234, 212, 0) 76%);
+      background: radial-gradient(circle at 50% 54%, rgba(45, 212, 191, 0.92) 0%, rgba(56, 189, 248, 0.50) 46%, rgba(45, 212, 191, 0) 78%);
       opacity: 0;
       transition: opacity 180ms ease;
       pointer-events: none;
@@ -490,32 +490,33 @@
         if (currentMode === "voice_active") {
           var pulse = 0.5 + 0.5 * Math.sin(phase * 1.4);
           var energy = Math.max(0.18, smoothLevel);
-          var orbScale = 1.0 + energy * 0.14 + pulse * 0.025;
+          var orbScale = 1.04 + energy * 0.15 + pulse * 0.025;
           orb.style.transform = "scale(" + orbScale.toFixed(3) + ")";
-          orb.style.borderColor = "rgba(255, 255, 255, " + (0.76 + energy * 0.22).toFixed(3) + ")";
+          orb.style.borderColor = "rgba(15, 23, 42, " + (0.14 + energy * 0.06).toFixed(3) + ")";
           orb.style.boxShadow =
             "0 " + (10 + energy * 4).toFixed(1) + "px " + (26 + energy * 8).toFixed(1) + "px rgba(15, 23, 42, " + (0.18 + energy * 0.08).toFixed(3) + "), " +
-            "0 2px 6px rgba(15, 23, 42, 0.10), " +
+            "0 2px 6px rgba(15, 23, 42, 0.12), " +
             "inset 0 1.5px 2px rgba(255, 255, 255, 0.94), " +
-            "inset 0 -3px 10px rgba(15, 23, 42, 0.12)";
-          caustic.style.opacity = (0.48 + energy * 0.52).toFixed(3);
+            "inset 0 -3px 10px rgba(15, 23, 42, 0.14)";
+          caustic.style.opacity = (0.76 + energy * 0.24).toFixed(3);
 
           var r1Scale = 1.06 + energy * 0.42 + pulse * 0.12;
           var r2Scale = 1.18 + energy * 0.62 + (1 - pulse) * 0.16;
-          ring1.style.opacity = (0.34 + energy * 0.48).toFixed(3);
+          ring1.style.opacity = (0.48 + energy * 0.44).toFixed(3);
           ring1.style.transform = "scale(" + r1Scale.toFixed(3) + ")";
-          ring2.style.opacity = (0.18 + energy * 0.34).toFixed(3);
+          ring2.style.opacity = (0.28 + energy * 0.36).toFixed(3);
           ring2.style.transform = "scale(" + r2Scale.toFixed(3) + ")";
         } else if (currentMode === "hands_free_standby") {
-          // Calm, crystal-clear idle glass sphere: clearly distinguishes standby from voice entering
+          // Calm glass sphere with gentle breathing mint core (no ripple rings until voice enters)
+          var breath = 0.5 + 0.5 * Math.sin(phase * 0.55);
           orb.style.transform = "scale(1)";
-          orb.style.borderColor = "rgba(255, 255, 255, 0.72)";
+          orb.style.borderColor = "rgba(15, 23, 42, 0.14)";
           orb.style.boxShadow =
             "0 10px 26px rgba(15, 23, 42, 0.18), " +
-            "0 2px 6px rgba(15, 23, 42, 0.08), " +
-            "inset 0 1.5px 2px rgba(255, 255, 255, 0.88), " +
-            "inset 0 -3px 8px rgba(15, 23, 42, 0.10)";
-          caustic.style.opacity = "0";
+            "0 2px 6px rgba(15, 23, 42, 0.10), " +
+            "inset 0 1.5px 2px rgba(255, 255, 255, 0.90), " +
+            "inset 0 -3px 8px rgba(15, 23, 42, 0.12)";
+          caustic.style.opacity = (0.40 + breath * 0.14).toFixed(3);
           ring1.style.opacity = "0";
           ring1.style.transform = "scale(0.95)";
           ring2.style.opacity = "0";
