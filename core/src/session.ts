@@ -5,6 +5,7 @@ import {
   computeDomFingerprint,
   formatDomSnapshotForPrompt,
   isVisualCanvasPrompt,
+  shouldAutoCreateDomSpace,
   type DomAction,
   type DomBridge,
   type DomMatchRole,
@@ -16,6 +17,8 @@ import {
 } from "./config.ts";
 import { normalizedToScreen } from "./coordinates.ts";
 import {
+  compactDomHistory,
+  compactVisionHistory,
   toPartMediaResolution,
   type ComputerUseProvider,
   type PlannedAction,
@@ -200,6 +203,21 @@ export class TaskSession {
 
   public getPendingApproval() {
     return this.activeApproval;
+  }
+
+  public resolveApprovalFromVoice(approved: boolean): boolean {
+    const active = this.activeApproval;
+    if (!active) return false;
+    if (approved) {
+      // Clear waiting_approval card immediately in Softdive.app without Swift rebuild
+      this.emitStatus("idle", this.router.getCurrentModel(), 0, "음성 승인됨");
+    }
+    this.handleShellMessage({
+      type: "approval_response",
+      requestId: active.requestId,
+      approved,
+    });
+    return true;
   }
 
   public getActiveTaskInfo(): { taskId: string; prompt: string } | null {
@@ -728,6 +746,10 @@ export class TaskSession {
     let history: Content[] = [];
     let stepsDone = 0;
     let verifiedByEscalation = false;
+    const appliedSteers: string[] = [];
+    let stepLimit = this.config.maxStepsPerTask;
+    let nextTaskUsdCheckpoint = this.config.maxUsdPerTask;
+    let consecutiveStuckSteps = 0;
 
     try {
       console.log(`[Softdive] start task=${taskId} prompt="${prompt}"`);
@@ -827,7 +849,7 @@ export class TaskSession {
         ],
       });
 
-      for (let step = 1; step <= this.config.maxStepsPerTask; step++) {
+      for (let step = 1; ; step++) {
         if (this.aborted) break;
 
         if (!this.budget.canSpend()) {
@@ -851,8 +873,91 @@ export class TaskSession {
           return;
         }
 
+        const taskUsdBeforeStep = this.budget.getTaskUsd(taskId);
+        if (this.config.maxUsdPerTask > 0 && taskUsdBeforeStep >= nextTaskUsdCheckpoint) {
+          const cpTitle = "작업 계속 진행할까요?";
+          const cpReason = `현재 비용 $${taskUsdBeforeStep.toFixed(2)} (${step - 1}스텝 진행)`;
+          this.emitStatus("waiting_approval", this.router.getCurrentModel(), step, cpReason);
+          const cont = await this.requestApproval(cpTitle, cpReason, "checkpoint_budget");
+          if (this.aborted) break;
+          if (!cont) {
+            const summary = `사용자 확인으로 작업을 중단했습니다 ($${taskUsdBeforeStep.toFixed(2)}).`;
+            this.send({ type: "overlay_clear" });
+            this.send({
+              type: "task_finished",
+              taskId,
+              status: "stopped",
+              summary,
+              steps: stepsDone,
+              estimatedUsd: taskUsdBeforeStep,
+            });
+            this.emitStatus("stopped", this.router.getCurrentModel(), step, "체크포인트 중단");
+            this.onTaskEvent?.({ type: "stopped", taskId, summary });
+            return;
+          }
+          nextTaskUsdCheckpoint += this.config.maxUsdPerTask;
+          this.emitStatus("running", this.router.getCurrentModel(), step, "작업 연장됨 - 계속 진행 중...");
+        }
+
+        if (step > stepLimit) {
+          const cpTitle = "작업 계속 진행할까요?";
+          const cpReason = `${step - 1}스텝 도달 (현재 $${taskUsdBeforeStep.toFixed(2)})`;
+          this.emitStatus("waiting_approval", this.router.getCurrentModel(), step, cpReason);
+          const cont = await this.requestApproval(cpTitle, cpReason, "checkpoint_steps");
+          if (this.aborted) break;
+          if (!cont) {
+            const summary = `사용자 확인으로 작업을 중단했습니다 (${step - 1}스텝).`;
+            this.send({ type: "overlay_clear" });
+            this.send({
+              type: "task_finished",
+              taskId,
+              status: "stopped",
+              summary,
+              steps: stepsDone,
+              estimatedUsd: taskUsdBeforeStep,
+            });
+            this.emitStatus("stopped", this.router.getCurrentModel(), step, "체크포인트 중단");
+            this.onTaskEvent?.({ type: "stopped", taskId, summary });
+            return;
+          }
+          stepLimit += this.config.maxStepsPerTask;
+          this.emitStatus("running", this.router.getCurrentModel(), step, "스텝 연장됨 - 계속 진행 중...");
+        }
+
+        if (
+          this.config.maxConsecutiveStuckSteps > 0 &&
+          consecutiveStuckSteps >= this.config.maxConsecutiveStuckSteps
+        ) {
+          const cpTitle = "화면 변화가 없습니다. 계속할까요?";
+          const cpReason = `${consecutiveStuckSteps}턴 연속 화면 동일`;
+          this.emitStatus("waiting_approval", this.router.getCurrentModel(), step, cpReason);
+          const cont = await this.requestApproval(cpTitle, cpReason, "checkpoint_stuck");
+          if (this.aborted) break;
+          if (!cont) {
+            const summary = `${consecutiveStuckSteps}턴 연속 정체로 작업을 중단했습니다.`;
+            this.send({ type: "overlay_clear" });
+            this.send({
+              type: "task_finished",
+              taskId,
+              status: "stopped",
+              summary,
+              steps: stepsDone,
+              estimatedUsd: taskUsdBeforeStep,
+            });
+            this.emitStatus("stopped", this.router.getCurrentModel(), step, "정체 확인으로 중단");
+            this.onTaskEvent?.({ type: "stopped", taskId, summary });
+            return;
+          }
+          consecutiveStuckSteps = 0;
+          this.emitStatus("running", this.router.getCurrentModel(), step, "계속 시도 중...");
+        }
+
+        let steeredThisStep = false;
         if (this.pendingSteering.length > 0) {
+          steeredThisStep = true;
+          consecutiveStuckSteps = 0;
           const instructions = this.pendingSteering.splice(0, this.pendingSteering.length);
+          appliedSteers.push(...instructions);
           const merged = `[사용자 실시간 수정 지시]\n${instructions.join("\n")}`;
           history.push({ role: "user", parts: [{ text: merged }] });
           const prevLvl = this.thinkingRouter.getCurrentLevel();
@@ -863,6 +968,23 @@ export class TaskSession {
             );
           }
           console.log(`[Softdive] steer applied task=${taskId}: ${instructions.join(" | ")}`);
+        }
+
+        const compacted = compactVisionHistory(history, {
+          maxImages: this.config.maxScreenshotsInContext,
+          keepImages: this.config.pruneKeepScreenshots,
+          prompt,
+          activeApp: currentShot.activeApp,
+          step,
+          stepsDone,
+          steerNotes: appliedSteers,
+        });
+        if (compacted.compacted) {
+          const prevTurns = history.length;
+          history = compacted.history;
+          console.log(
+            `[Softdive] epoch-compact mode=vision step=${step} imgs=${compacted.beforeImages}->${compacted.afterImages} turns=${prevTurns}->${history.length}`,
+          );
         }
 
         const baseModel = this.router.getCurrentModel();
@@ -922,7 +1044,7 @@ export class TaskSession {
             !verifiedByEscalation &&
             stepsDone > 0 &&
             model !== this.config.escalationModel &&
-            step < this.config.maxStepsPerTask;
+            step < stepLimit;
 
           if (shouldVerifyWithEscalation) {
             verifiedByEscalation = true;
@@ -1527,6 +1649,11 @@ export class TaskSession {
         }
 
         const frameChanged = currentShot.frameHash !== prevFrameHash;
+        if (frameChanged || steeredThisStep) {
+          consecutiveStuckSteps = 0;
+        } else {
+          consecutiveStuckSteps += 1;
+        }
         const nextModel = this.router.update({
           frameChanged,
           axMismatch: axMismatchThisStep,
@@ -1649,15 +1776,20 @@ export class TaskSession {
     if (!this.domBridge || !this.provider.nextDomStep) {
       return { status: "fallback", executedIntents: [] };
     }
-    const maxDomSteps = 16;
-    const domHistory: Content[] = [];
+    let domHistory: Content[] = [];
     const executedIntents: string[] = [];
+    const appliedDomSteers: string[] = [];
     let stepsDone = 0;
+    let stepLimit = this.config.maxStepsPerTask;
+    let nextTaskUsdCheckpoint = this.config.maxUsdPerTask;
+    let consecutiveStuckSteps = 0;
 
     try {
       let snap;
       try {
-        snap = await this.domBridge.captureSnapshot();
+        snap = await this.domBridge.captureSnapshot({
+          allowAutoCreate: shouldAutoCreateDomSpace(prompt),
+        });
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
         console.log(`[Softdive] dom-capture failed, falling back to vision: ${msg}`);
@@ -1694,7 +1826,7 @@ export class TaskSession {
         ],
       });
 
-      for (let step = 1; step <= maxDomSteps; step++) {
+      for (let step = 1; ; step++) {
         if (this.aborted) {
           const summary = `즉시 중단되었습니다 (${this.abortReason ?? "menu_stop"}).`;
           this.send({ type: "overlay_clear" });
@@ -1731,8 +1863,91 @@ export class TaskSession {
           return { status: "handled" };
         }
 
+        const taskUsdBeforeStep = this.budget.getTaskUsd(taskId);
+        if (this.config.maxUsdPerTask > 0 && taskUsdBeforeStep >= nextTaskUsdCheckpoint) {
+          const cpTitle = "작업 계속 진행할까요?";
+          const cpReason = `현재 비용 $${taskUsdBeforeStep.toFixed(2)} (${step - 1}스텝 진행)`;
+          this.emitStatus("waiting_approval", this.router.getCurrentModel(), step, cpReason);
+          const cont = await this.requestApproval(cpTitle, cpReason, "checkpoint_budget");
+          if (this.aborted) continue;
+          if (!cont) {
+            const summary = `사용자 확인으로 작업을 중단했습니다 ($${taskUsdBeforeStep.toFixed(2)}).`;
+            this.send({ type: "overlay_clear" });
+            this.send({
+              type: "task_finished",
+              taskId,
+              status: "stopped",
+              summary,
+              steps: stepsDone,
+              estimatedUsd: taskUsdBeforeStep,
+            });
+            this.emitStatus("stopped", this.router.getCurrentModel(), step, "체크포인트 중단");
+            this.onTaskEvent?.({ type: "stopped", taskId, summary });
+            return { status: "handled" };
+          }
+          nextTaskUsdCheckpoint += this.config.maxUsdPerTask;
+          this.emitStatus("running", this.router.getCurrentModel(), step, "작업 연장됨 - 계속 진행 중...");
+        }
+
+        if (step > stepLimit) {
+          const cpTitle = "작업 계속 진행할까요?";
+          const cpReason = `${step - 1}스텝 도달 (현재 $${taskUsdBeforeStep.toFixed(2)})`;
+          this.emitStatus("waiting_approval", this.router.getCurrentModel(), step, cpReason);
+          const cont = await this.requestApproval(cpTitle, cpReason, "checkpoint_steps");
+          if (this.aborted) continue;
+          if (!cont) {
+            const summary = `사용자 확인으로 작업을 중단했습니다 (${step - 1}스텝).`;
+            this.send({ type: "overlay_clear" });
+            this.send({
+              type: "task_finished",
+              taskId,
+              status: "stopped",
+              summary,
+              steps: stepsDone,
+              estimatedUsd: taskUsdBeforeStep,
+            });
+            this.emitStatus("stopped", this.router.getCurrentModel(), step, "체크포인트 중단");
+            this.onTaskEvent?.({ type: "stopped", taskId, summary });
+            return { status: "handled" };
+          }
+          stepLimit += this.config.maxStepsPerTask;
+          this.emitStatus("running", this.router.getCurrentModel(), step, "스텝 연장됨 - 계속 진행 중...");
+        }
+
+        if (
+          this.config.maxConsecutiveStuckSteps > 0 &&
+          consecutiveStuckSteps >= this.config.maxConsecutiveStuckSteps
+        ) {
+          const cpTitle = "화면 변화가 없습니다. 계속할까요?";
+          const cpReason = `${consecutiveStuckSteps}턴 연속 DOM 동일`;
+          this.emitStatus("waiting_approval", this.router.getCurrentModel(), step, cpReason);
+          const cont = await this.requestApproval(cpTitle, cpReason, "checkpoint_stuck");
+          if (this.aborted) continue;
+          if (!cont) {
+            const summary = `${consecutiveStuckSteps}턴 연속 정체로 작업을 중단했습니다.`;
+            this.send({ type: "overlay_clear" });
+            this.send({
+              type: "task_finished",
+              taskId,
+              status: "stopped",
+              summary,
+              steps: stepsDone,
+              estimatedUsd: taskUsdBeforeStep,
+            });
+            this.emitStatus("stopped", this.router.getCurrentModel(), step, "정체 확인으로 중단");
+            this.onTaskEvent?.({ type: "stopped", taskId, summary });
+            return { status: "handled" };
+          }
+          consecutiveStuckSteps = 0;
+          this.emitStatus("running", this.router.getCurrentModel(), step, "계속 시도 중...");
+        }
+
+        let steeredDomThisStep = false;
         if (this.pendingSteering.length > 0) {
+          steeredDomThisStep = true;
+          consecutiveStuckSteps = 0;
           const instructions = this.pendingSteering.splice(0, this.pendingSteering.length);
+          appliedDomSteers.push(...instructions);
           domHistory.push({
             role: "user",
             parts: [{ text: `[사용자 실시간 수정 지시]\n${instructions.join("\n")}` }],
@@ -1744,6 +1959,22 @@ export class TaskSession {
               `[Softdive] thinking-shift step=${step} ${prevLvl} -> ${nextLvl} reason=user_steer`,
             );
           }
+        }
+
+        const compactedDom = compactDomHistory(domHistory, {
+          maxSnapshots: this.config.maxDomSnapshotsInContext,
+          keepSnapshots: this.config.pruneKeepDomSnapshots,
+          prompt,
+          step,
+          executedIntents,
+          steerNotes: appliedDomSteers,
+        });
+        if (compactedDom.compacted) {
+          const prevTurns = domHistory.length;
+          domHistory = compactedDom.history;
+          console.log(
+            `[Softdive] epoch-compact mode=dom step=${step} snaps=${compactedDom.beforeSnapshots}->${compactedDom.afterSnapshots} turns=${prevTurns}->${domHistory.length}`,
+          );
         }
 
         const baseModel = this.router.getCurrentModel();
@@ -2013,6 +2244,11 @@ export class TaskSession {
 
           const nextDomFp = computeDomFingerprint(snap);
           const domChanged = batchRes.ok && nextDomFp !== prevDomFp;
+          if (domChanged || steeredDomThisStep) {
+            consecutiveStuckSteps = 0;
+          } else {
+            consecutiveStuckSteps += 1;
+          }
           prevDomFp = nextDomFp;
           const thinkingUpdate = this.thinkingRouter.update({
             frameChanged: domChanged,
@@ -2051,7 +2287,7 @@ export class TaskSession {
         }
       }
 
-      const maxSummary = `최대 DOM 스텝(${maxDomSteps})에 도달해 작업을 종료했습니다.`;
+      const maxSummary = `작업이 종료되었습니다.`;
       this.send({ type: "overlay_clear" });
       this.send({
         type: "task_finished",

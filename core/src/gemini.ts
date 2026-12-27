@@ -84,6 +84,7 @@ export const SOFTDIVE_DOM_SYSTEM_INSTRUCTION = `You are Softdive, a calm, safe, 
 - If a login wall or CAPTCHA blocks progress, stop immediately and report it without bypassing.
 - If a task requires drawing, visual canvas interaction, or targets missing from DOM, call \`fallback_to_vision\`.
 - For irreversible actions (payments/checkout, permanent deletion, final submission, publishing/sending to external people, security/permission changes), set \`risk: "irreversible"\` with a short Korean \`risk_reason\` — Softdive's Safety Guard pauses for user confirmation automatically. Leave \`risk: "none"\` (or omit) for read-only browsing, viewing history, filtering, and reversible edits.
+- Self-check: if the same failure or blocker repeats with no real progress, stop and report the reason concisely instead of repeating futile actions.
 - Silent output: do NOT write prose, explanations, or step commentary. For action-only tasks, finish with \`OK\` only. Write a concise Korean answer (1-2 sentences, <=80 chars) ONLY if the user explicitly asked a question or requested information/summary.`;
 
 /**
@@ -97,6 +98,7 @@ export const SOFTDIVE_SYSTEM_INSTRUCTION = `You are Softdive, a calm, safe, fast
 - Reasoning & verification: strictly evaluate multi-condition filters (exclude trap rows), double-check sums and branch thresholds (< vs <=), and verify Korean text committed cleanly. Never finish until every requested cell, selection, and checklist badge (\`PASS\`) is visibly satisfied in the latest screenshot.
 - Drawing & overlays: use \`drag_and_drop\` for single lines, \`draw_path\` for multi-point strokes, and \`annotate_screen\` for non-interactive overlay guides.
 - Warm continuation: if earlier completed tasks remain in history for implicit cache reuse, treat them purely as background context and verify only against the current screenshot.
+- Self-check: if the same failure or blocker repeats with no real progress, stop and report the reason concisely instead of repeating futile actions.
 - Silent output: do NOT write prose, explanations, or step commentary. For action-only tasks, finish with \`OK\` only. Write a concise Korean answer (1-2 sentences, <=80 chars) ONLY if the user explicitly asked a question or requested information/summary.`;
 
 /**
@@ -177,6 +179,178 @@ export function pruneOldScreenshots(
   }
 
   return cloned;
+}
+
+export function compactVisionHistory(
+  history: Content[],
+  options: {
+    maxImages: number;
+    keepImages: number;
+    prompt: string;
+    activeApp: string;
+    step: number;
+    stepsDone: number;
+    steerNotes: string[];
+  },
+): {
+  history: Content[];
+  compacted: boolean;
+  beforeImages: number;
+  afterImages: number;
+} {
+  const imageContentIndices: number[] = [];
+  for (let ci = 0; ci < history.length; ci++) {
+    const parts = history[ci]?.parts ?? [];
+    for (const part of parts) {
+      if (part.inlineData?.mimeType?.startsWith("image/")) {
+        imageContentIndices.push(ci);
+      }
+      for (const frPart of part.functionResponse?.parts ?? []) {
+        if (frPart?.inlineData?.mimeType?.startsWith("image/")) {
+          imageContentIndices.push(ci);
+        }
+      }
+    }
+  }
+
+  const beforeImages = imageContentIndices.length;
+  const limit = Math.max(2, options.maxImages);
+  if (beforeImages <= limit) {
+    return {
+      history,
+      compacted: false,
+      beforeImages,
+      afterImages: beforeImages,
+    };
+  }
+
+  const keep = Math.max(1, Math.min(limit, options.keepImages));
+  let cutoffIdx = imageContentIndices[Math.max(0, beforeImages - keep)] ?? 0;
+
+  // Preserve complete model(functionCall) -> user(functionResponse+image) pairing
+  if (
+    cutoffIdx > 0 &&
+    history[cutoffIdx]?.role === "user" &&
+    (history[cutoffIdx]?.parts ?? []).some((p) => Boolean(p.functionResponse)) &&
+    history[cutoffIdx - 1]?.role === "model"
+  ) {
+    cutoffIdx -= 1;
+  }
+
+  const tail = history.slice(cutoffIdx);
+  const anchorLines: string[] = [
+    `사용자 요청: ${options.prompt}`,
+    `[진행 요약 (Epoch 압축)] 현재까지 ${Math.max(0, options.step - 1)}스텝 · ${options.stepsDone}개 동작 실행 완료 (활성 앱: ${options.activeApp}). 이전 스크린샷을 생략하고 최근 ${keep}개 화면만 유지합니다.`,
+  ];
+  if (options.steerNotes.length > 0) {
+    anchorLines.push("[적용된 실시간 지시]");
+    for (const note of options.steerNotes.slice(-6)) {
+      anchorLines.push(`- ${note}`);
+    }
+  }
+
+  const compacted: Content[] = [
+    { role: "user", parts: [{ text: anchorLines.join("\n") }] },
+  ];
+  if (tail.length > 0 && tail[0]?.role === "user") {
+    compacted.push({ role: "model", parts: [{ text: "OK" }] });
+  }
+  compacted.push(...tail);
+
+  let afterImages = 0;
+  for (const c of compacted) {
+    for (const part of c?.parts ?? []) {
+      if (part.inlineData?.mimeType?.startsWith("image/")) afterImages += 1;
+      for (const frPart of part.functionResponse?.parts ?? []) {
+        if (frPart?.inlineData?.mimeType?.startsWith("image/")) afterImages += 1;
+      }
+    }
+  }
+
+  return {
+    history: compacted,
+    compacted: true,
+    beforeImages,
+    afterImages,
+  };
+}
+
+export function compactDomHistory(
+  domHistory: Content[],
+  options: {
+    maxSnapshots: number;
+    keepSnapshots: number;
+    prompt: string;
+    step: number;
+    executedIntents: string[];
+    steerNotes: string[];
+  },
+): {
+  history: Content[];
+  compacted: boolean;
+  beforeSnapshots: number;
+  afterSnapshots: number;
+} {
+  const userIndices: number[] = [];
+  for (let i = 0; i < domHistory.length; i++) {
+    if (domHistory[i]?.role === "user") userIndices.push(i);
+  }
+  const beforeSnapshots = userIndices.length;
+  const limit = Math.max(2, options.maxSnapshots);
+  if (beforeSnapshots <= limit) {
+    return {
+      history: domHistory,
+      compacted: false,
+      beforeSnapshots,
+      afterSnapshots: beforeSnapshots,
+    };
+  }
+
+  const keep = Math.max(1, Math.min(limit, options.keepSnapshots));
+  let cutoffIdx = userIndices[Math.max(0, beforeSnapshots - keep)] ?? 0;
+
+  if (
+    cutoffIdx > 0 &&
+    domHistory[cutoffIdx]?.role === "user" &&
+    (domHistory[cutoffIdx]?.parts ?? []).some((p) => Boolean(p.functionResponse)) &&
+    domHistory[cutoffIdx - 1]?.role === "model"
+  ) {
+    cutoffIdx -= 1;
+  }
+
+  const tail = domHistory.slice(cutoffIdx);
+  const anchorLines: string[] = [
+    `사용자 요청: ${options.prompt}`,
+    `[DOM 진행 요약 (Epoch 압축)] 현재까지 ${Math.max(0, options.step - 1)}스텝 · ${options.executedIntents.length}개 동작 완료.`,
+  ];
+  if (options.executedIntents.length > 0) {
+    anchorLines.push("최근 완료 동작:");
+    for (const item of options.executedIntents.slice(-8)) {
+      anchorLines.push(`- ${item}`);
+    }
+  }
+  if (options.steerNotes.length > 0) {
+    anchorLines.push("[적용된 실시간 지시]");
+    for (const note of options.steerNotes.slice(-6)) {
+      anchorLines.push(`- ${note}`);
+    }
+  }
+
+  const compacted: Content[] = [
+    { role: "user", parts: [{ text: anchorLines.join("\n") }] },
+  ];
+  if (tail.length > 0 && tail[0]?.role === "user") {
+    compacted.push({ role: "model", parts: [{ text: "OK" }] });
+  }
+  compacted.push(...tail);
+
+  const afterSnapshots = compacted.filter((c) => c?.role === "user").length;
+  return {
+    history: compacted,
+    compacted: true,
+    beforeSnapshots,
+    afterSnapshots,
+  };
 }
 
 export class GeminiComputerUseProvider implements ComputerUseProvider {

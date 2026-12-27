@@ -96,7 +96,8 @@ export const LIVE_SYSTEM_INSTRUCTION = `너는 Softdive — macOS 데스크탑�
 2. 사용자가 명시적으로 질문하거나 정보·요약을 요청한 경우, 또는 오류·차단 상황을 설명해야 할 때에만 한국어로 1~2문장 이내로 짧고 명확하게 말한다.
 3. 데스크탑 작업이 이미 진행 중일 때 사용자가 방향을 수정하거나 조건을 추가하면 steer_task 도구를 즉시 호출한다.
 4. 사용자가 "멈춰", "그만", "중단", "취소" 같은 중단 의사를 말하면 즉시 stop_task 도구를 호출한다.
-5. 사용자가 화면의 특정 위치나 영역을 가리켜 달라고 하면 annotate_screen 도구를 호출해 0..1000 정규화 좌표로 강조한다.`;
+5. 사용자가 화면의 특정 위치나 영역을 가리켜 달라고 하면 annotate_screen 도구를 호출해 0..1000 정규화 좌표로 강조한다.
+6. 화면 상단에 승인/계속 확인 카드(버튼: "승인", "중단")가 떠 있을 때 사용자가 버튼명 그대로 "승인"이라고 말하면 respond_approval(approved=true), "중단"이라고 말하면 respond_approval(approved=false)을 말없이 즉시 호출한다. 버튼명과 다른 모호한 말이나 잡음에는 절대 승인하지 않는다.`;
 
 const TRIVIAL_COMPLETION_RE =
   /^(ok|done|completed|완료|작업[을 ]*완료(했습니다|되었습니다)?|\[mock[^\]]*\].*완료.*)$/i;
@@ -154,6 +155,22 @@ const LIVE_TOOL_DECLARATIONS: FunctionDeclaration[] = [
           description: "중단 사유 (선택)",
         },
       },
+    },
+  },
+  {
+    name: "respond_approval",
+    behavior: Behavior.NON_BLOCKING,
+    description:
+      "화면 상단에 승인 카드(버튼: '승인' / '중단')가 표시되어 있을 때, 사용자가 버튼명 그대로 '승인' 또는 '중단'을 말하면 호출합니다.",
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        approved: {
+          type: Type.BOOLEAN,
+          description: "'승인'이면 true, '중단'이면 false",
+        },
+      },
+      required: ["approved"],
     },
   },
   {
@@ -447,6 +464,14 @@ export class MockLiveProvider implements LiveProvider {
         thinkingTokens: 16,
       });
 
+      if (text.trim() === "승인") {
+        callbacks.onToolCall({
+          id: `mock-approve-${callSeq}`,
+          name: "respond_approval",
+          args: { approved: true },
+        });
+        return;
+      }
       if (
         lower.includes("멈춰") ||
         lower.includes("중단") ||
@@ -867,6 +892,28 @@ export class LiveVoiceController {
 
   private handleToolCall(call: LiveToolCall): void {
     const shell = this.getShellSession();
+
+    if (call.name === "respond_approval") {
+      const approved = Boolean(call.args.approved);
+      const ok = shell?.resolveApprovalFromVoice(approved) ?? false;
+      this.send({
+        type: "live_tool_event",
+        name: call.name,
+        status: ok ? "completed" : "error",
+        detail: ok
+          ? approved
+            ? "음성 승인 완료"
+            : "음성 중단 완료"
+          : "대기 중인 승인 요청이 없습니다.",
+      });
+      this.upstream?.sendToolResponse(
+        call.id,
+        call.name,
+        ok ? { status: approved ? "approved" : "rejected" } : { status: "no_pending_approval" },
+        ok ? FunctionResponseScheduling.SILENT : FunctionResponseScheduling.WHEN_IDLE,
+      );
+      return;
+    }
 
     if (call.name === "stop_task") {
       const reason =

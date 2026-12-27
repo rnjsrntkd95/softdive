@@ -67,13 +67,22 @@ export interface DomBatchResult {
 
 export interface DomBridge {
   isAvailable(activeApp: string): Promise<boolean>;
-  captureSnapshot(): Promise<DomSnapshot>;
+  captureSnapshot(options?: { allowAutoCreate?: boolean }): Promise<DomSnapshot>;
   executeBatch(actions: DomAction[]): Promise<DomBatchResult>;
   releaseControl?(): Promise<void>;
 }
 
 export function isVisualCanvasPrompt(prompt: string): boolean {
-  return /그림|그려|드로잉|캔버스|스케치|오밀조밀|순수\s*캔버스|draw|canvas|sketch/i.test(
+  return /그림|그려|드로잉|캔버스|스케치|오밀조밀|순수\s*캔버스|\b2048\b|게임|game|draw|canvas|sketch/i.test(
+    prompt,
+  );
+}
+
+export function shouldAutoCreateDomSpace(prompt: string): boolean {
+  if (/현재\s*열려|지금\s*화면|이\s*페이지|이\s*화면|현재\s*페이지|current\s+page|this\s+page/i.test(prompt)) {
+    return false;
+  }
+  return /https?:\/\/|위키|스레드|threads|유튜브|youtube|네이버|naver|구글|google|검색|열어|접속|이동|찾아/i.test(
     prompt,
   );
 }
@@ -330,9 +339,10 @@ export class EgoBrowserDomBridge implements DomBridge {
     return snapshot;
   }
 
-  private buildAcquireHeader(): string {
+  private buildAcquireHeader(allowAutoCreate = false): string {
     return `
 const REQUESTED_SPACE = ${JSON.stringify(this.spaceName)};
+const ALLOW_AUTO_CREATE = ${JSON.stringify(allowAutoCreate)};
 const PAGE_LABEL = ${JSON.stringify(this.pageLabel)};
 const spaces = await listTaskSpaces();
 let existing = null;
@@ -342,15 +352,28 @@ if (REQUESTED_SPACE && REQUESTED_SPACE !== "auto") {
 if (!existing) {
   existing = spaces.find((s) => s.createdBy === "agent" && s.name && s.id !== 0) || null;
 }
-if (!existing) throw new Error("No eligible agent task space found for: " + (REQUESTED_SPACE || "auto"));
-const TARGET_SPACE = existing.name;
 let task;
-if (existing.ownership === "agentDelegatedToUser" || existing.ownership === "user") {
-  task = await takeOverTaskSpace(TARGET_SPACE);
-} else if (existing.state === "finished") {
-  task = await claimTaskSpace(TARGET_SPACE);
+if (!existing) {
+  if (ALLOW_AUTO_CREATE) {
+    const targetName = REQUESTED_SPACE && REQUESTED_SPACE !== "auto" ? REQUESTED_SPACE : "softdive";
+    const named = spaces.find((s) => s.name === targetName && s.id !== 0);
+    if (named) {
+      task = named.state === "finished" ? await claimTaskSpace(targetName) : await useTaskSpace(targetName);
+    } else {
+      task = await createTaskSpace(targetName);
+    }
+  } else {
+    throw new Error("No eligible agent task space found for: " + (REQUESTED_SPACE || "auto"));
+  }
 } else {
-  task = await useTaskSpace(TARGET_SPACE);
+  const TARGET_SPACE = existing.name;
+  if (existing.ownership === "agentDelegatedToUser" || existing.ownership === "user") {
+    task = await takeOverTaskSpace(TARGET_SPACE);
+  } else if (existing.state === "finished") {
+    task = await claimTaskSpace(TARGET_SPACE);
+  } else {
+    task = await useTaskSpace(TARGET_SPACE);
+  }
 }
 const tabs = await task.tabs();
 const activeTab =
@@ -406,9 +429,9 @@ const page = task.page(activeTab ? activeTab.label : PAGE_LABEL);
     }
   }
 
-  public async captureSnapshot(): Promise<DomSnapshot> {
+  public async captureSnapshot(options?: { allowAutoCreate?: boolean }): Promise<DomSnapshot> {
     const script = `
-${this.buildAcquireHeader()}
+${this.buildAcquireHeader(Boolean(options?.allowAutoCreate))}
 const snap = await page.evaluate(() => {
   ${CAPTURE_SNAPSHOT_FN}
   return __sdCaptureSnapshot();

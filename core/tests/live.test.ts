@@ -164,6 +164,9 @@ describe("silent-action mode", () => {
   test("LIVE_SYSTEM_INSTRUCTION requests silent tool invocation without filler", () => {
     expect(LIVE_SYSTEM_INSTRUCTION).toContain("말없이 즉시 도구");
     expect(LIVE_SYSTEM_INSTRUCTION).toContain("불필요한 추임새");
+    expect(LIVE_SYSTEM_INSTRUCTION).toContain("respond_approval");
+    expect(LIVE_SYSTEM_INSTRUCTION).toContain('버튼명 그대로 "승인"');
+    expect(LIVE_SYSTEM_INSTRUCTION).toContain('"중단"');
   });
 });
 

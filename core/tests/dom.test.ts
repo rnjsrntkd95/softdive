@@ -8,6 +8,7 @@ import {
   computeDomFingerprint,
   formatDomSnapshotForPrompt,
   isVisualCanvasPrompt,
+  shouldAutoCreateDomSpace,
   type DomAction,
   type DomBridge,
   type DomSnapshot,
@@ -1064,5 +1065,15 @@ describe("TaskSession Stage 3 DOM hybrid integration", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  test("shouldAutoCreateDomSpace allows new navigation/search while protecting currently open user tabs & games", () => {
+    expect(isVisualCanvasPrompt("브라우저에서 2048 게임 열어줘")).toBe(true);
+    expect(isVisualCanvasPrompt("위키백과에서 애플 실리콘 검색해줘")).toBe(false);
+
+    expect(shouldAutoCreateDomSpace("현재 열려 있는 페이지에서 버튼 클릭해줘")).toBe(false);
+    expect(shouldAutoCreateDomSpace("이 페이지 아래로 스크롤해줘")).toBe(false);
+    expect(shouldAutoCreateDomSpace("위키백과 한국어판에서 애플 실리콘 검색해줘")).toBe(true);
+    expect(shouldAutoCreateDomSpace("https://example.com 접속해줘")).toBe(true);
   });
 });

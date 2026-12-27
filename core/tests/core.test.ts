@@ -7,6 +7,8 @@ import { BudgetTracker, calculateCostUsd } from "../src/budget.ts";
 import { loadConfig, shortModelName } from "../src/config.ts";
 import { normalizedToScreen } from "../src/coordinates.ts";
 import {
+  compactDomHistory,
+  compactVisionHistory,
   pruneOldScreenshots,
   SOFTDIVE_DOM_SYSTEM_INSTRUCTION,
   SOFTDIVE_SYSTEM_INSTRUCTION,
@@ -101,8 +103,13 @@ describe("budget", () => {
       expect(def.recoveryThinkingLevel).toBe("HIGH");
       expect(def.fastDomModel).toBe("");
       expect(def.mediaResolution).toBe("MEDIUM");
-      expect(def.maxScreenshotsInContext).toBe(20);
-      expect(def.pruneKeepScreenshots).toBe(4);
+      expect(def.maxScreenshotsInContext).toBe(16);
+      expect(def.pruneKeepScreenshots).toBe(3);
+      expect(def.maxDomSnapshotsInContext).toBe(14);
+      expect(def.pruneKeepDomSnapshots).toBe(3);
+      expect(def.maxStepsPerTask).toBe(100);
+      expect(def.maxUsdPerTask).toBe(1.0);
+      expect(def.maxConsecutiveStuckSteps).toBe(6);
       expect(def.warmSessionTtlMs).toBe(240_000);
       expect(def.allowEscalation).toBe(false);
       expect(def.verifyWithEscalationModel).toBe(false);
@@ -1842,5 +1849,292 @@ describe("output token compression", () => {
     }
     expect(SOFTDIVE_DOM_SYSTEM_INSTRUCTION).toContain('risk: "irreversible"');
     expect(SOFTDIVE_DOM_SYSTEM_INSTRUCTION).toContain("risk_reason");
+  });
+});
+
+describe("epoch compaction & renewable checkpoints", () => {
+  test("compactVisionHistory leaves <=16 images untouched and compacts 17 images to 3 recent turns with valid alternation and steer notes", () => {
+    const history: Content[] = [
+      {
+        role: "user",
+        parts: [
+          { text: "원래 목표" },
+          { inlineData: { mimeType: "image/png", data: "IMG0" } },
+        ],
+      },
+    ];
+    for (let i = 1; i <= 15; i++) {
+      history.push({
+        role: "model",
+        parts: [{ functionCall: { id: `c-${i}`, name: "click", args: { x: i, y: i } } }],
+      });
+      history.push({
+        role: "user",
+        parts: [
+          {
+            functionResponse: {
+              id: `c-${i}`,
+              name: "click",
+              response: { output: "ok" },
+              parts: [{ inlineData: { mimeType: "image/png", data: `IMG${i}` } }],
+            },
+          },
+        ],
+      });
+    }
+
+    const untouched = compactVisionHistory(history, {
+      maxImages: 16,
+      keepImages: 3,
+      prompt: "원래 목표",
+      activeApp: "ego lite",
+      step: 16,
+      stepsDone: 15,
+      steerNotes: ["초록색으로"],
+    });
+    expect(untouched.compacted).toBe(false);
+    expect(untouched.beforeImages).toBe(16);
+    expect(untouched.history).toBe(history);
+
+    // Add 17th image
+    history.push({
+      role: "model",
+      parts: [{ functionCall: { id: "c-16", name: "click", args: { x: 16, y: 16 } } }],
+    });
+    history.push({
+      role: "user",
+      parts: [
+        {
+          functionResponse: {
+            id: "c-16",
+            name: "click",
+            response: { output: "ok" },
+            parts: [{ inlineData: { mimeType: "image/png", data: "IMG16" } }],
+          },
+        },
+      ],
+    });
+
+    const compacted = compactVisionHistory(history, {
+      maxImages: 16,
+      keepImages: 3,
+      prompt: "원래 목표",
+      activeApp: "ego lite",
+      step: 17,
+      stepsDone: 16,
+      steerNotes: ["초록색으로"],
+    });
+    expect(compacted.compacted).toBe(true);
+    expect(compacted.beforeImages).toBe(17);
+    expect(compacted.afterImages).toBe(3);
+    expect(compacted.history[0]?.role).toBe("user");
+    const anchorText = compacted.history[0]?.parts?.[0]?.text ?? "";
+    expect(anchorText).toContain("원래 목표");
+    expect(anchorText).toContain("초록색으로");
+    expect(anchorText).toContain("Epoch 압축");
+
+    // Verify strict user/model alternation and preserved functionCall/functionResponse pair
+    for (let i = 1; i < compacted.history.length; i++) {
+      expect(compacted.history[i]?.role).not.toBe(compacted.history[i - 1]?.role);
+    }
+    const serialized = JSON.stringify(compacted.history);
+    expect(serialized).toContain("IMG14");
+    expect(serialized).toContain("IMG15");
+    expect(serialized).toContain("IMG16");
+    expect(serialized).not.toContain("IMG13");
+  });
+
+  test("compactDomHistory compacts >14 snapshots to 3 recent turns + executed intents ledger", () => {
+    const domHistory: Content[] = [
+      { role: "user", parts: [{ text: "snap-0" }] },
+    ];
+    for (let i = 1; i <= 14; i++) {
+      domHistory.push({
+        role: "model",
+        parts: [{ functionCall: { id: `d-${i}`, name: "dom_act_batch", args: {} } }],
+      });
+      domHistory.push({
+        role: "user",
+        parts: [
+          {
+            functionResponse: {
+              id: `d-${i}`,
+              name: "dom_act_batch",
+              response: { snapshot: `snap-${i}` },
+            },
+          },
+        ],
+      });
+    }
+    expect(domHistory.filter((c) => c.role === "user").length).toBe(15);
+
+    const compacted = compactDomHistory(domHistory, {
+      maxSnapshots: 14,
+      keepSnapshots: 3,
+      prompt: "반복 작업",
+      step: 15,
+      executedIntents: ["행1 처리", "행2 처리"],
+      steerNotes: [],
+    });
+    expect(compacted.compacted).toBe(true);
+    expect(compacted.history[0]?.role).toBe("user");
+    expect(compacted.history[0]?.parts?.[0]?.text).toContain("행2 처리");
+    for (let i = 1; i < compacted.history.length; i++) {
+      expect(compacted.history[i]?.role).not.toBe(compacted.history[i - 1]?.role);
+    }
+    const serialized = JSON.stringify(compacted.history);
+    expect(serialized).toContain("snap-12");
+    expect(serialized).toContain("snap-14");
+    expect(serialized).not.toContain("snap-11");
+  });
+
+  test("renewable checkpoints pause on step/budget/stall limits, continue when approved via voice, and stop when rejected", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "softdive-checkpoint-"));
+    try {
+      const cfg = loadConfig({
+        mockMode: true,
+        disableAX: true,
+        hybridDomEnabled: false,
+        maxStepsPerTask: 2,
+        maxUsdPerTask: 1.0,
+        maxConsecutiveStuckSteps: 6,
+        usageFilePath: join(dir, "usage.json"),
+      });
+      const budget = new BudgetTracker({ filePath: cfg.usageFilePath, warnUsd: 30, limitUsd: 35 });
+      const approvals: Array<{ intent: string; reason: string }> = [];
+      const statuses: string[] = [];
+      let finishStatus = "";
+
+      const provider: ComputerUseProvider = {
+        async nextStep(input) {
+          if (input.step <= 3) {
+            return {
+              actions: [{ id: `cp-${input.step}`, name: "click", args: { x: 400, y: 400 } }],
+              usage: { promptTokens: 100, cachedTokens: 0, outputTokens: 10, thinkingTokens: 0 },
+            };
+          }
+          return {
+            actions: [],
+            finalText: "OK",
+            usage: { promptTokens: 100, cachedTokens: 0, outputTokens: 5, thinkingTokens: 0 },
+          };
+        },
+      };
+
+      let frameSeq = 0;
+      let session!: TaskSession;
+      session = new TaskSession({
+        config: cfg,
+        provider,
+        budget,
+        send: (msg: CoreToShellMessage) => {
+          if (msg.type === "status") {
+            statuses.push(msg.state);
+          } else if (msg.type === "capture_screenshot") {
+            frameSeq += 1;
+            queueMicrotask(() => {
+              session.handleShellMessage({
+                type: "screenshot_result",
+                requestId: msg.requestId,
+                base64Jpeg: "AAAA",
+                screenWidth: 1440,
+                screenHeight: 900,
+                activeApp: "Notes",
+                windowId: "w1",
+                frameHash: `f-${frameSeq}`,
+              });
+            });
+          } else if (msg.type === "execute_action") {
+            queueMicrotask(() => {
+              session.handleShellMessage({
+                type: "action_result",
+                requestId: msg.requestId,
+                ok: true,
+              });
+            });
+          } else if (msg.type === "request_approval") {
+            approvals.push({ intent: msg.intent, reason: msg.reason });
+            queueMicrotask(() => {
+              expect(session.resolveApprovalFromVoice(true)).toBe(true);
+            });
+          } else if (msg.type === "task_finished") {
+            finishStatus = msg.status;
+          }
+        },
+      });
+
+      await session.startTask("cp-1", "체크포인트 연장 테스트");
+      expect(approvals.length).toBe(1);
+      expect(approvals[0]?.intent).toBe("작업 계속 진행할까요?");
+      expect(approvals[0]?.reason).toContain("2스텝 도달");
+      expect(finishStatus).toBe("completed");
+      // Voice approval emits idle to dismiss approval card immediately before resuming running
+      const waitingIdx = statuses.indexOf("waiting_approval");
+      expect(waitingIdx).toBeGreaterThanOrEqual(0);
+      expect(statuses[waitingIdx + 1]).toBe("idle");
+      expect(statuses[waitingIdx + 2]).toBe("running");
+
+      // Now verify stall checkpoint rejects cleanly
+      const stallCfg = loadConfig({
+        mockMode: true,
+        disableAX: true,
+        hybridDomEnabled: false,
+        maxStepsPerTask: 10,
+        maxUsdPerTask: 1.0,
+        maxConsecutiveStuckSteps: 2,
+        usageFilePath: join(dir, "usage-stall.json"),
+      });
+      const stallApprovals: string[] = [];
+      let stallStatus = "";
+      let stallSession!: TaskSession;
+      stallSession = new TaskSession({
+        config: stallCfg,
+        provider: {
+          async nextStep(input) {
+            return {
+              actions: [{ id: `st-${input.step}`, name: "click", args: { x: 400, y: 400 } }],
+              usage: { promptTokens: 100, cachedTokens: 0, outputTokens: 10, thinkingTokens: 0 },
+            };
+          },
+        },
+        budget: new BudgetTracker({ filePath: stallCfg.usageFilePath, warnUsd: 30, limitUsd: 35 }),
+        send: (msg: CoreToShellMessage) => {
+          if (msg.type === "capture_screenshot") {
+            queueMicrotask(() => {
+              stallSession.handleShellMessage({
+                type: "screenshot_result",
+                requestId: msg.requestId,
+                base64Jpeg: "AAAA",
+                screenWidth: 1440,
+                screenHeight: 900,
+                activeApp: "Notes",
+                windowId: "w1",
+                frameHash: "SAME_HASH",
+              });
+            });
+          } else if (msg.type === "execute_action") {
+            queueMicrotask(() => {
+              stallSession.handleShellMessage({
+                type: "action_result",
+                requestId: msg.requestId,
+                ok: true,
+              });
+            });
+          } else if (msg.type === "request_approval") {
+            stallApprovals.push(msg.intent);
+            queueMicrotask(() => {
+              stallSession.resolveApprovalFromVoice(false);
+            });
+          } else if (msg.type === "task_finished") {
+            stallStatus = msg.status;
+          }
+        },
+      });
+      await stallSession.startTask("stall-1", "정체 테스트");
+      expect(stallApprovals).toEqual(["화면 변화가 없습니다. 계속할까요?"]);
+      expect(stallStatus).toBe("stopped");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

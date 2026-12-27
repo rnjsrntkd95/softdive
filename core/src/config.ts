@@ -105,9 +105,13 @@ export interface SoftdiveConfig {
   limitUsd: number;
   maxScreenshotsInContext: number;
   pruneKeepScreenshots: number;
+  maxDomSnapshotsInContext: number;
+  pruneKeepDomSnapshots: number;
   warmSessionTtlMs: number;
   keepAwakeEnabled: boolean;
   maxStepsPerTask: number;
+  maxUsdPerTask: number;
+  maxConsecutiveStuckSteps: number;
   usageFilePath: string;
   mockMode: boolean;
   disableAX: boolean;
@@ -243,7 +247,7 @@ export function loadConfig(overrides?: Partial<SoftdiveConfig>): SoftdiveConfig 
       2,
       Math.round(
         overrides?.maxScreenshotsInContext ??
-          parseNumber(process.env.SOFTDIVE_MAX_SCREENSHOTS, 20),
+          parseNumber(process.env.SOFTDIVE_MAX_SCREENSHOTS, 16),
       ),
     ),
   );
@@ -253,7 +257,27 @@ export function loadConfig(overrides?: Partial<SoftdiveConfig>): SoftdiveConfig 
       1,
       Math.round(
         overrides?.pruneKeepScreenshots ??
-          parseNumber(process.env.SOFTDIVE_PRUNE_KEEP_SCREENSHOTS, 4),
+          parseNumber(process.env.SOFTDIVE_PRUNE_KEEP_SCREENSHOTS, 3),
+      ),
+    ),
+  );
+  const maxDomSnapshotsInContext = Math.min(
+    32,
+    Math.max(
+      2,
+      Math.round(
+        overrides?.maxDomSnapshotsInContext ??
+          parseNumber(process.env.SOFTDIVE_MAX_DOM_SNAPSHOTS, 14),
+      ),
+    ),
+  );
+  const pruneKeepDomSnapshots = Math.min(
+    maxDomSnapshotsInContext,
+    Math.max(
+      1,
+      Math.round(
+        overrides?.pruneKeepDomSnapshots ??
+          parseNumber(process.env.SOFTDIVE_PRUNE_KEEP_DOM_SNAPSHOTS, 3),
       ),
     ),
   );
@@ -269,7 +293,25 @@ export function loadConfig(overrides?: Partial<SoftdiveConfig>): SoftdiveConfig 
         );
   const keepAwakeEnabled =
     overrides?.keepAwakeEnabled ?? process.env.SOFTDIVE_KEEP_AWAKE !== "0";
-  const maxStepsPerTask = overrides?.maxStepsPerTask ?? 20;
+  const maxStepsPerTask = Math.max(
+    1,
+    Math.round(
+      overrides?.maxStepsPerTask ??
+        parseNumber(process.env.SOFTDIVE_MAX_STEPS, 100),
+    ),
+  );
+  const maxUsdPerTask = Math.max(
+    0,
+    overrides?.maxUsdPerTask ??
+      parseNumber(process.env.SOFTDIVE_MAX_TASK_USD, 1.0),
+  );
+  const maxConsecutiveStuckSteps = Math.max(
+    0,
+    Math.round(
+      overrides?.maxConsecutiveStuckSteps ??
+        parseNumber(process.env.SOFTDIVE_MAX_STUCK_STEPS, 6),
+    ),
+  );
   const usageFilePath =
     overrides?.usageFilePath ??
     resolve(process.cwd(), ".softdive-usage.json");
@@ -315,9 +357,13 @@ export function loadConfig(overrides?: Partial<SoftdiveConfig>): SoftdiveConfig 
     limitUsd,
     maxScreenshotsInContext,
     pruneKeepScreenshots,
+    maxDomSnapshotsInContext,
+    pruneKeepDomSnapshots,
     warmSessionTtlMs,
     keepAwakeEnabled,
     maxStepsPerTask,
+    maxUsdPerTask,
+    maxConsecutiveStuckSteps,
     usageFilePath,
     mockMode,
     disableAX,
