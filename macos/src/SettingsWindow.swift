@@ -40,7 +40,7 @@ final class SettingsWindow: NSObject, WKScriptMessageHandler, WKNavigationDelega
         win.isMovableByWindowBackground = true
         win.isReleasedWhenClosed = false
         win.hidesOnDeactivate = false
-        win.level = .floating
+        win.level = .normal
         win.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
         win.delegate = self
         win.center()

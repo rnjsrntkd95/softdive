@@ -63,6 +63,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var videoEnabled: Bool = false
     private var hasApiKey: Bool = false
     private var hasSeparateLiveKey: Bool = false
+    private var cachedApiKeyMask: String = ""
+    private var cachedLiveKeyMask: String = ""
     private var didAutoPromptSettings: Bool = false
     private var currentMonthlyUsd: Double = 0.0
     private var currentWarnUsd: Double = 30.0
@@ -248,6 +250,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         settingsWindow.onSaveApiKey = { [weak self] key in
             guard let self = self else { return }
             KeychainStore.save(account: KeychainStore.apiKeyAccount, value: key)
+            self.cachedApiKeyMask = KeychainStore.mask(key)
             self.hasApiKey = true
             self.postSettingsUpdate(apiKey: key, liveApiKey: nil, warnUsd: nil, limitUsd: nil, hybridDom: nil, keepAwake: nil)
             self.syncAllUI()
@@ -255,6 +258,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         settingsWindow.onClearApiKey = { [weak self] in
             guard let self = self else { return }
             KeychainStore.delete(account: KeychainStore.apiKeyAccount)
+            self.cachedApiKeyMask = ""
             self.hasApiKey = false
             self.postSettingsUpdate(apiKey: "", liveApiKey: nil, warnUsd: nil, limitUsd: nil, hybridDom: nil, keepAwake: nil)
             self.syncAllUI()
@@ -262,6 +266,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         settingsWindow.onSaveLiveKey = { [weak self] key in
             guard let self = self else { return }
             KeychainStore.save(account: KeychainStore.liveApiKeyAccount, value: key)
+            self.cachedLiveKeyMask = KeychainStore.mask(key)
             self.hasSeparateLiveKey = true
             self.postSettingsUpdate(apiKey: nil, liveApiKey: key, warnUsd: nil, limitUsd: nil, hybridDom: nil, keepAwake: nil)
             self.syncAllUI()
@@ -269,6 +274,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         settingsWindow.onClearLiveKey = { [weak self] in
             guard let self = self else { return }
             KeychainStore.delete(account: KeychainStore.liveApiKeyAccount)
+            self.cachedLiveKeyMask = ""
             self.hasSeparateLiveKey = false
             self.postSettingsUpdate(apiKey: nil, liveApiKey: "", warnUsd: nil, limitUsd: nil, hybridDom: nil, keepAwake: nil)
             self.syncAllUI()
@@ -350,28 +356,43 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func syncLocalConfigToCore() {
-        let mainKey = KeychainStore.load(account: KeychainStore.apiKeyAccount)
-        let liveKey = KeychainStore.load(account: KeychainStore.liveApiKeyAccount)
         let ud = UserDefaults.standard
         let savedWarn = ud.object(forKey: PrefKey.warnUsd) != nil ? currentWarnUsd : nil
         let savedLimit = ud.object(forKey: PrefKey.limitUsd) != nil ? currentLimitUsd : nil
         let savedKeepAwake = ud.object(forKey: PrefKey.keepAwake) != nil ? keepAwakeEnabled : nil
-        if mainKey != nil || liveKey != nil || savedWarn != nil || savedLimit != nil || savedKeepAwake != nil {
-            postSettingsUpdate(
-                apiKey: mainKey,
-                liveApiKey: liveKey,
-                warnUsd: savedWarn,
-                limitUsd: savedLimit,
-                hybridDom: nil,
-                keepAwake: savedKeepAwake
-            )
+
+        // Read Keychain off the main thread so a SecurityAgent prompt never freezes the UI
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let mainKey = KeychainStore.load(account: KeychainStore.apiKeyAccount)
+            let liveKey = KeychainStore.load(account: KeychainStore.liveApiKeyAccount)
+            let mainMask = KeychainStore.mask(mainKey)
+            let liveMask = KeychainStore.mask(liveKey)
+
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                self.cachedApiKeyMask = mainMask
+                self.cachedLiveKeyMask = liveMask
+                if mainKey != nil || liveKey != nil || savedWarn != nil || savedLimit != nil || savedKeepAwake != nil {
+                    self.postSettingsUpdate(
+                        apiKey: mainKey,
+                        liveApiKey: liveKey,
+                        warnUsd: savedWarn,
+                        limitUsd: savedLimit,
+                        hybridDom: nil,
+                        keepAwake: savedKeepAwake
+                    )
+                }
+                if self.settingsWindow.isVisible {
+                    self.pushSettingsState()
+                }
+            }
         }
     }
 
     private func pushSettingsState() {
         upgradeHotkeyTapIfPossible()
-        let mainMask = KeychainStore.mask(KeychainStore.load(account: KeychainStore.apiKeyAccount))
-        let liveMask = KeychainStore.mask(KeychainStore.load(account: KeychainStore.liveApiKeyAccount))
+        let mainMask = cachedApiKeyMask
+        let liveMask = cachedLiveKeyMask
         let micStatus = AudioEngine.microphoneAuthorizationStatus()
         let micStr: String
         switch micStatus {
@@ -1094,7 +1115,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 if let wu = snap.warnUsd { self.currentWarnUsd = wu }
                 if let lu = snap.limitUsd { self.currentLimitUsd = lu }
                 self.syncAllUI()
-                if !self.hasApiKey && KeychainStore.load(account: KeychainStore.apiKeyAccount) == nil && !self.didAutoPromptSettings {
+                if !self.hasApiKey && self.cachedApiKeyMask.isEmpty && !self.didAutoPromptSettings {
                     self.didAutoPromptSettings = true
                     self.settingsWindow.show()
                 }
