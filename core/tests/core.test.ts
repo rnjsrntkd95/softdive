@@ -6,7 +6,12 @@ import { KeepAwakeGuard } from "../src/awake.ts";
 import { BudgetTracker, calculateCostUsd } from "../src/budget.ts";
 import { loadConfig, shortModelName } from "../src/config.ts";
 import { normalizedToScreen } from "../src/coordinates.ts";
-import { pruneOldScreenshots, type ComputerUseProvider } from "../src/gemini.ts";
+import {
+  pruneOldScreenshots,
+  SOFTDIVE_DOM_SYSTEM_INSTRUCTION,
+  SOFTDIVE_SYSTEM_INSTRUCTION,
+  type ComputerUseProvider,
+} from "../src/gemini.ts";
 import { startSoftdiveServer } from "../src/index.ts";
 import type { CoreToShellMessage } from "../src/protocol.ts";
 import { ModelRouter, ThinkingLevelRouter } from "../src/router.ts";
@@ -1824,5 +1829,18 @@ describe("settings hot-reload & API key safety", () => {
       srv.stop();
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe("output token compression", () => {
+  test("system instructions omit mandatory Korean intent and instruct silent OK completion", () => {
+    for (const inst of [SOFTDIVE_SYSTEM_INSTRUCTION, SOFTDIVE_DOM_SYSTEM_INSTRUCTION]) {
+      expect(inst).not.toContain("Always include a short Korean `intent`");
+      expect(inst).toContain("Silent output:");
+      expect(inst).toContain("finish with `OK` only");
+      expect(inst).toContain("do NOT write prose");
+    }
+    expect(SOFTDIVE_DOM_SYSTEM_INSTRUCTION).toContain('risk: "irreversible"');
+    expect(SOFTDIVE_DOM_SYSTEM_INSTRUCTION).toContain("risk_reason");
   });
 });

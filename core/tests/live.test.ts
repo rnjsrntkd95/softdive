@@ -10,7 +10,11 @@ import {
 } from "../src/budget.ts";
 import { loadConfig } from "../src/config.ts";
 import { startSoftdiveServer } from "../src/index.ts";
-import { computePcm16Rms } from "../src/live.ts";
+import {
+  computePcm16Rms,
+  LIVE_SYSTEM_INSTRUCTION,
+  shouldSpeakTaskEvent,
+} from "../src/live.ts";
 import type {
   CoreToShellMessage,
   LiveCoreToClientMessage,
@@ -121,6 +125,45 @@ describe("pcm rms silence detection", () => {
     expect(silentRms).toBe(0);
     expect(quietRms).toBeLessThan(100);
     expect(loudRms).toBeGreaterThan(2000);
+  });
+});
+
+describe("silent-action mode", () => {
+  test("speaks only on errors or substantive info lookup answers", () => {
+    expect(shouldSpeakTaskEvent({ type: "started", taskId: "t1", summary: "시작" })).toBe(false);
+    expect(shouldSpeakTaskEvent({ type: "stopped", taskId: "t1", summary: "사용자 중단" })).toBe(false);
+    expect(shouldSpeakTaskEvent({ type: "finished", taskId: "t1", summary: "OK" })).toBe(false);
+    expect(shouldSpeakTaskEvent({ type: "finished", taskId: "t1", summary: "ok." })).toBe(false);
+    expect(shouldSpeakTaskEvent({ type: "finished", taskId: "t1", summary: "완료" })).toBe(false);
+    expect(shouldSpeakTaskEvent({ type: "finished", taskId: "t1", summary: "작업을 완료했습니다." })).toBe(false);
+    expect(shouldSpeakTaskEvent({ type: "finished", taskId: "t1", summary: "" })).toBe(false);
+    expect(
+      shouldSpeakTaskEvent({
+        type: "finished",
+        taskId: "t1",
+        summary: "[Mock] '테스트' 작업을 2단계로 완료했습니다.",
+      }),
+    ).toBe(false);
+
+    expect(
+      shouldSpeakTaskEvent({
+        type: "error",
+        taskId: "t1",
+        summary: "CAPTCHA가 감지되어 중단했습니다.",
+      }),
+    ).toBe(true);
+    expect(
+      shouldSpeakTaskEvent({
+        type: "finished",
+        taskId: "t1",
+        summary: "스레드 리뷰 5건 중 4건이 빠른 속도를 호평했습니다.",
+      }),
+    ).toBe(true);
+  });
+
+  test("LIVE_SYSTEM_INSTRUCTION requests silent tool invocation without filler", () => {
+    expect(LIVE_SYSTEM_INSTRUCTION).toContain("말없이 즉시 도구");
+    expect(LIVE_SYSTEM_INSTRUCTION).toContain("불필요한 추임새");
   });
 });
 

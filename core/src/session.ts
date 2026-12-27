@@ -948,7 +948,7 @@ export class TaskSession {
             } else {
               history.push({
                 role: "model",
-                parts: [{ text: stepOut.finalText ?? "작업을 완료했습니다." }],
+                parts: [{ text: stepOut.finalText ?? "OK" }],
               });
             }
             history.push({
@@ -970,7 +970,7 @@ export class TaskSession {
           }
 
           this.send({ type: "overlay_clear" });
-          const summary = stepOut.finalText ?? "작업을 완료했습니다.";
+          const summary = stepOut.finalText ?? "OK";
           if (this.config.warmSessionTtlMs > 0) {
             history.push(
               stepOut.modelContent ?? {
@@ -1106,6 +1106,15 @@ export class TaskSession {
                 { protectedDomains: this.config.protectedDomains },
               );
               if (subSafety.requiresApproval) {
+                const hasExplicitSubIntent =
+                  typeof subArgs.intent === "string" && subArgs.intent.trim().length > 0;
+                const approvalTitle = hasExplicitSubIntent
+                  ? subIntent
+                  : subSafety.reason ?? "민감 작업 확인";
+                const approvalReason =
+                  subSafety.reason && subSafety.reason !== approvalTitle
+                    ? subSafety.reason
+                    : "";
                 this.emitStatus(
                   "waiting_approval",
                   model,
@@ -1113,13 +1122,13 @@ export class TaskSession {
                   `사용자 승인 대기: ${subSafety.reason}`,
                 );
                 const approved = await this.requestApproval(
-                  subIntent,
-                  subSafety.reason ?? "민감 작업 확인",
+                  approvalTitle,
+                  approvalReason,
                   `${subMapped.action}${subMapped.params.text ? `: "${subMapped.params.text}"` : ""}`,
                 );
                 if (this.aborted) break;
                 if (!approved) {
-                  const summary = `사용자 거부로 '${subIntent}' 작업을 중단했습니다.`;
+                  const summary = `사용자 거부로 '${approvalTitle}' 작업을 중단했습니다.`;
                   this.send({ type: "overlay_clear" });
                   this.send({
                     type: "task_finished",
@@ -1384,6 +1393,15 @@ export class TaskSession {
             protectedDomains: this.config.protectedDomains,
           });
           if (safety.requiresApproval) {
+            const hasExplicitIntent =
+              typeof planned.args?.intent === "string" && planned.args.intent.trim().length > 0;
+            const approvalTitle = hasExplicitIntent
+              ? intent
+              : safety.reason ?? "민감 작업 확인";
+            const approvalReason =
+              safety.reason && safety.reason !== approvalTitle
+                ? safety.reason
+                : "";
             this.emitStatus(
               "waiting_approval",
               model,
@@ -1391,8 +1409,8 @@ export class TaskSession {
               `사용자 승인 대기: ${safety.reason}`,
             );
             const approved = await this.requestApproval(
-              intent,
-              safety.reason ?? "민감 작업 확인",
+              approvalTitle,
+              approvalReason,
               `${mapped.action}${mapped.params.text ? `: "${mapped.params.text}"` : ""}`,
             );
             if (this.aborted) break;
@@ -1402,7 +1420,7 @@ export class TaskSession {
                 type: "task_finished",
                 taskId,
                 status: "stopped",
-                summary: `사용자 거부로 '${intent}' 작업을 중단했습니다.`,
+                summary: `사용자 거부로 '${approvalTitle}' 작업을 중단했습니다.`,
                 steps: stepsDone,
                 estimatedUsd: this.budget.getTaskUsd(taskId),
               });
@@ -1410,7 +1428,7 @@ export class TaskSession {
               this.onTaskEvent?.({
                 type: "stopped",
                 taskId,
-                summary: `사용자 거부로 '${intent}' 작업을 중단했습니다.`,
+                summary: `사용자 거부로 '${approvalTitle}' 작업을 중단했습니다.`,
               });
               return;
             }
@@ -1776,7 +1794,7 @@ export class TaskSession {
 
         if (stepOut.actions.length === 0) {
           this.send({ type: "overlay_clear" });
-          const summary = stepOut.finalText ?? "작업을 완료했습니다.";
+          const summary = stepOut.finalText ?? "OK";
           console.log(
             `[Softdive] dom-step=${step} model=${shortModelName(model)} thinking=${stepThinkingLevel} done in=${stepOut.usage.promptTokens} cached=${stepOut.usage.cachedTokens}(${formatCachePct(stepOut.usage.promptTokens, stepOut.usage.cachedTokens)}) out=${stepOut.usage.outputTokens} think=${stepOut.usage.thinkingTokens} api=${apiMs}ms cost=$${usageRes.stepUsd.toFixed(4)}`,
           );
@@ -1865,17 +1883,19 @@ export class TaskSession {
             const times = typeof raw.times === "number" ? raw.times : undefined;
             const timeoutMs =
               typeof raw.timeout_ms === "number" ? raw.timeout_ms : undefined;
-            const intent =
-              typeof raw.intent === "string" && raw.intent.trim().length > 0
-                ? raw.intent.trim()
-                : `${op} ${url ?? matchText ?? ref ?? ""}`.trim();
-
             const targetEl = ref ? snap.elements.find((e) => e.ref === ref) : undefined;
             const risk = raw.risk === "irreversible" ? "irreversible" : "none";
             const riskReason =
               typeof raw.risk_reason === "string" && raw.risk_reason.trim().length > 0
                 ? raw.risk_reason.trim()
                 : undefined;
+            const intent =
+              typeof raw.intent === "string" && raw.intent.trim().length > 0
+                ? raw.intent.trim()
+                : (riskReason ??
+                  (targetEl?.text
+                    ? `${op}: ${targetEl.text}`
+                    : `${op} ${url ?? matchText ?? ref ?? ""}`.trim()));
             const safety = evaluateActionSafety(
               `dom_${op}`,
               {

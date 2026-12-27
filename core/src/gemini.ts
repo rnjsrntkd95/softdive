@@ -74,7 +74,7 @@ export interface ComputerUseProvider {
 /**
  * Concise system instruction for Stage 3 DOM Text-First Hybrid mode.
  */
-export const SOFTDIVE_DOM_SYSTEM_INSTRUCTION = `You are Softdive, a calm, safe, fast, accurate browser assistant operating in Plan-and-Execute DOM mode. Always include a short Korean \`intent\` explaining each action.
+export const SOFTDIVE_DOM_SYSTEM_INSTRUCTION = `You are Softdive, a calm, safe, fast, accurate browser assistant operating in Plan-and-Execute DOM mode.
 - Inspect the \`[DOM Snapshot]\` text and \`@eN\` interactive element refs.
 - Supported ops in \`dom_act_batch\`: \`goto(url)\`, \`wait_for(match_role, match_text, timeout_ms)\`, \`click(ref | match_role | match_text)\`, \`fill(ref | match_role | match_text, value)\`, \`select(ref | match_text, value)\`, \`press(key)\`, \`scroll(direction, amount)\`, \`scroll_collect(times, amount, direction)\`, \`wait(duration_ms)\`.
 - Plan-and-Execute: chain cross-page workflows in ONE \`dom_act_batch\` whenever deterministic (0ms pause between steps!). Example: \`goto("https://site.com")\` -> \`wait_for(match_role="search")\` -> \`fill(match_role="search", value="query")\` -> \`press("Enter")\` -> \`scroll_collect(times=2)\`. If a direct search URL is obvious (e.g., \`https://www.threads.com/search?q=...\`), \`goto\` + \`wait_for\` + \`scroll_collect\` finishes in 1 batch!
@@ -83,19 +83,21 @@ export const SOFTDIVE_DOM_SYSTEM_INSTRUCTION = `You are Softdive, a calm, safe, 
 - Strictly evaluate multi-condition filters (exclude trap rows), double-check sums and branch thresholds (< vs <=). Never finish until every requested row, input value, select option, and checklist badge (\`PASS\`) is satisfied.
 - If a login wall or CAPTCHA blocks progress, stop immediately and report it without bypassing.
 - If a task requires drawing, visual canvas interaction, or targets missing from DOM, call \`fallback_to_vision\`.
-- For irreversible actions (payments/checkout, permanent deletion, final submission, publishing/sending to external people, security/permission changes), set \`risk: "irreversible"\` with a short Korean \`risk_reason\` — Softdive's Safety Guard pauses for user confirmation automatically. Leave \`risk: "none"\` (or omit) for read-only browsing, viewing history, filtering, and reversible edits.`;
+- For irreversible actions (payments/checkout, permanent deletion, final submission, publishing/sending to external people, security/permission changes), set \`risk: "irreversible"\` with a short Korean \`risk_reason\` — Softdive's Safety Guard pauses for user confirmation automatically. Leave \`risk: "none"\` (or omit) for read-only browsing, viewing history, filtering, and reversible edits.
+- Silent output: do NOT write prose, explanations, or step commentary. For action-only tasks, finish with \`OK\` only. Write a concise Korean answer (1-2 sentences, <=80 chars) ONLY if the user explicitly asked a question or requested information/summary.`;
 
 /**
  * Concise, deterministic system instruction tuned for low cold-start tokens
  * while preserving batching, precision, reasoning, and verification quality.
  */
-export const SOFTDIVE_SYSTEM_INSTRUCTION = `You are Softdive, a calm, safe, fast, accurate macOS desktop assistant. Always include a short Korean \`intent\` explaining each action.
+export const SOFTDIVE_SYSTEM_INSTRUCTION = `You are Softdive, a calm, safe, fast, accurate macOS desktop assistant.
 - Batching: prefer \`run_action_batch\` whenever 2+ consecutive actions are deterministic and targets stay fixed (pack 4-12 actions for games, forms, scrolling, spreadsheet cells, or Command+L/URL/Return). Do NOT batch subsequent clicks if a click reflows/shifts table columns, and do NOT bundle native \`<select>\` dropdown option selection or the final Submit click into the same batch as earlier edits.
 - Speed: avoid standalone \`wait\` turns — Softdive auto-settles after Enter/navigation. Act decisively in batches for fluid motion.
 - Precision & recovery: aim at the exact center of 18-24px buttons and row-specific \`+\` icons. If a window is covered or off-center, scroll or drag its title bar first. Avoid reset/cancel buttons unless asked. If the screen is locked (\`loginwindow\`), stop and report it.
 - Reasoning & verification: strictly evaluate multi-condition filters (exclude trap rows), double-check sums and branch thresholds (< vs <=), and verify Korean text committed cleanly. Never finish until every requested cell, selection, and checklist badge (\`PASS\`) is visibly satisfied in the latest screenshot.
 - Drawing & overlays: use \`drag_and_drop\` for single lines, \`draw_path\` for multi-point strokes, and \`annotate_screen\` for non-interactive overlay guides.
-- Warm continuation: if earlier completed tasks remain in history for implicit cache reuse, treat them purely as background context and verify only against the current screenshot.`;
+- Warm continuation: if earlier completed tasks remain in history for implicit cache reuse, treat them purely as background context and verify only against the current screenshot.
+- Silent output: do NOT write prose, explanations, or step commentary. For action-only tasks, finish with \`OK\` only. Write a concise Korean answer (1-2 sentences, <=80 chars) ONLY if the user explicitly asked a question or requested information/summary.`;
 
 /**
  * Prefix-cache-friendly screenshot pruner.
@@ -290,7 +292,6 @@ export class GeminiComputerUseProvider implements ComputerUseProvider {
                               magnitude: { type: Type.NUMBER },
                               duration_ms: { type: Type.NUMBER },
                               delay_after_ms: { type: Type.NUMBER },
-                              intent: { type: Type.STRING },
                               risk: {
                                 type: Type.STRING,
                                 description:
@@ -304,12 +305,8 @@ export class GeminiComputerUseProvider implements ComputerUseProvider {
                             required: ["type"],
                           },
                         },
-                        intent: {
-                          type: Type.STRING,
-                          description: "Short Korean summary of the batch.",
-                        },
                       },
-                      required: ["actions", "intent"],
+                      required: ["actions"],
                     },
                   },
                   {
@@ -332,12 +329,8 @@ export class GeminiComputerUseProvider implements ComputerUseProvider {
                             required: ["x", "y"],
                           },
                         },
-                        intent: {
-                          type: Type.STRING,
-                          description: "Short Korean explanation of what is being drawn.",
-                        },
                       },
-                      required: ["points", "intent"],
+                      required: ["points"],
                     },
                   },
                   {
@@ -382,12 +375,8 @@ export class GeminiComputerUseProvider implements ComputerUseProvider {
                             required: ["kind"],
                           },
                         },
-                        intent: {
-                          type: Type.STRING,
-                          description: "Short Korean explanation of the annotation.",
-                        },
                       },
-                      required: ["shapes", "intent"],
+                      required: ["shapes"],
                     },
                   },
                 ],
@@ -430,7 +419,7 @@ export class GeminiComputerUseProvider implements ComputerUseProvider {
         return {
           actions,
           finalText:
-            actions.length === 0 ? textParts || "작업을 완료했습니다." : undefined,
+            actions.length === 0 ? textParts || "OK" : undefined,
           usage,
           modelContent,
         };
@@ -540,10 +529,6 @@ export class GeminiComputerUseProvider implements ComputerUseProvider {
                                 type: Type.NUMBER,
                                 description: "Wait duration in ms (max 2000) for wait.",
                               },
-                              intent: {
-                                type: Type.STRING,
-                                description: "Short Korean explanation of this action.",
-                              },
                               risk: {
                                 type: Type.STRING,
                                 description:
@@ -554,15 +539,11 @@ export class GeminiComputerUseProvider implements ComputerUseProvider {
                                 description: "Short Korean reason when risk is irreversible.",
                               },
                             },
-                            required: ["op", "intent"],
+                            required: ["op"],
                           },
                         },
-                        intent: {
-                          type: Type.STRING,
-                          description: "Short Korean summary of this batch.",
-                        },
                       },
-                      required: ["actions", "intent"],
+                      required: ["actions"],
                     },
                   },
                   {
@@ -620,7 +601,7 @@ export class GeminiComputerUseProvider implements ComputerUseProvider {
         return {
           actions,
           finalText:
-            actions.length === 0 ? textParts || "작업을 완료했습니다." : undefined,
+            actions.length === 0 ? textParts || "OK" : undefined,
           usage,
           modelContent,
         };

@@ -167,6 +167,49 @@
       50% { transform: translateX(54px); }
     }
 
+    /* Emerald-mint completion sweep overlay inside the Liquid Bar (zero dark-glow halo) */
+    .complete-sweep {
+      position: absolute;
+      inset: 0;
+      border-radius: 9999px;
+      background: linear-gradient(90deg, rgba(52, 211, 153, 0.28) 0%, rgba(52, 211, 153, 0.96) 50%, rgba(45, 212, 191, 0.92) 100%);
+      opacity: 0;
+      transform: scaleX(0.18);
+      transform-origin: left center;
+      pointer-events: none;
+      will-change: transform, opacity;
+    }
+
+    @keyframes completeSweep {
+      0% { opacity: 0.9; transform: scaleX(0.18); }
+      55% { opacity: 1; transform: scaleX(1); }
+      100% { opacity: 0; transform: scaleX(1); }
+    }
+
+    .orb-wrap.completing .orb {
+      border-color: rgba(255, 255, 255, 0.96);
+      box-shadow:
+        0 6px 16px rgba(15, 23, 42, 0.16),
+        inset 0 1px 1.5px rgba(255, 255, 255, 0.96),
+        inset 0 -1.5px 3px rgba(15, 23, 42, 0.08);
+    }
+
+    .orb-wrap.completing .liquid-bead {
+      opacity: 0 !important;
+      transition: opacity 80ms ease;
+    }
+
+    .orb-wrap.completing .complete-sweep {
+      animation: completeSweep 230ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+    }
+
+    .orb-wrap.acting.completing.fading {
+      opacity: 0;
+      transform: scale(0.92) translateY(-20px);
+      transition: opacity 220ms cubic-bezier(0.22, 1, 0.36, 1),
+                  transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
     /* Morphed Liquid Glass Bar (78x11) during acting */
     .orb-wrap.acting .orb {
       width: 78px;
@@ -320,6 +363,7 @@
       <div id="orb" class="orb">
         <div id="caustic" class="caustic"></div>
         <div class="liquid-bead"></div>
+        <div class="complete-sweep"></div>
       </div>
     </div>
 
@@ -350,9 +394,18 @@
       var btnApprove = document.getElementById("btnApprove");
 
       var currentMode = "idle";
+      var completeTimer = null;
       var targetLevel = 0;
       var smoothLevel = 0;
       var phase = 0;
+
+      function clearCompleteTimer() {
+        if (completeTimer !== null) {
+          clearTimeout(completeTimer);
+          completeTimer = null;
+        }
+        orbWrap.classList.remove("completing", "fading");
+      }
 
       function postApproval(approved) {
         if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.softdiveUI) {
@@ -369,24 +422,59 @@
       window.SoftdivePresence = {
         update: function (payload) {
           if (!payload) return;
-          currentMode = payload.mode || "idle";
+          var prevMode = currentMode;
+          var nextMode = payload.mode || "idle";
+          currentMode = nextMode;
           targetLevel = Math.max(0, Math.min(1, Number(payload.level) || 0));
 
-          if (currentMode === "approval") {
+          if (nextMode !== "idle" && nextMode !== "hands_free_standby") {
+            clearCompleteTimer();
+          }
+
+          if (nextMode === "approval") {
+            clearCompleteTimer();
             approvalTitle.textContent = payload.approvalTitle || "실행을 승인할까요?";
             var reason = (payload.approvalReason || "").trim();
             approvalReason.textContent = reason;
             approvalReason.style.display = reason ? "block" : "none";
             approvalCard.classList.add("visible");
             orbWrap.classList.remove("visible", "acting");
-          } else if (currentMode === "idle") {
+          } else if (nextMode === "idle") {
             approvalCard.classList.remove("visible");
-            orbWrap.classList.remove("visible", "acting");
-          } else if (currentMode === "acting") {
+            if (prevMode === "acting") {
+              clearCompleteTimer();
+              orbWrap.classList.add("visible", "acting", "completing");
+              // Trigger smooth dissolve slightly after the emerald sweep starts (fits inside Swift's 280ms hide delay)
+              completeTimer = setTimeout(function () {
+                orbWrap.classList.add("fading");
+                completeTimer = setTimeout(function () {
+                  orbWrap.classList.remove("visible", "acting", "completing", "fading");
+                  completeTimer = null;
+                }, 170);
+              }, 60);
+            } else if (completeTimer === null) {
+              orbWrap.classList.remove("visible", "acting", "completing", "fading");
+            }
+          } else if (nextMode === "acting") {
+            clearCompleteTimer();
             approvalCard.classList.remove("visible");
             orbWrap.classList.add("visible", "acting");
+          } else if (nextMode === "hands_free_standby") {
+            approvalCard.classList.remove("visible");
+            if (prevMode === "acting") {
+              clearCompleteTimer();
+              orbWrap.classList.add("visible", "acting", "completing");
+              completeTimer = setTimeout(function () {
+                orbWrap.classList.remove("acting", "completing", "fading");
+                completeTimer = null;
+              }, 230);
+            } else if (completeTimer === null) {
+              orbWrap.classList.remove("acting", "completing", "fading");
+              orbWrap.classList.add("visible");
+            }
           } else {
-            // hands_free_standby or voice_active
+            // voice_active
+            clearCompleteTimer();
             approvalCard.classList.remove("visible");
             orbWrap.classList.remove("acting");
             orbWrap.classList.add("visible");

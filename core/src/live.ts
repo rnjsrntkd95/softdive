@@ -90,14 +90,24 @@ export interface LiveProvider {
   connect: (options: LiveConnectOptions) => Promise<LiveUpstreamSession>;
 }
 
-const LIVE_SYSTEM_INSTRUCTION = `너는 Softdive — macOS 데스크탑을 함께 보며 조작하는 조용하고 정확한 한국어 음성 비서다.
+export const LIVE_SYSTEM_INSTRUCTION = `너는 Softdive — macOS 데스크탑을 함께 보며 조작하는 조용하고 정확한 한국어 음성 비서다.
 원칙:
-1. 항상 한국어로 1~2문장 이내로 짧고 명확하게 답한다.
-2. 사용자가 화면 조작(클릭, 입력, 열기, 그리기 등)을 요청하면 즉시 run_desktop_task 도구를 호출한다. 실제 조작은 저비용 gemini-helium 에이전트가 수행한다.
-3. 데스크탑 작업이 이미 진행 중일 때 사용자가 방향을 수정하거나 조건을 추가하면 steer_task 도구를 호출한다.
+1. 사용자가 화면 조작(클릭, 입력, 열기, 검색, 스크롤, 그리기, 수정, 중단, 강조 등)을 요청하면 말없이 즉시 도구(run_desktop_task / steer_task / stop_task / annotate_screen)를 호출한다. "네, 바로 진행할게요" 같은 불필요한 추임새나 완료 안내 멘트를 절대 하지 않는다. 동작과 완료는 화면 UI로 표시된다.
+2. 사용자가 명시적으로 질문하거나 정보·요약을 요청한 경우, 또는 오류·차단 상황을 설명해야 할 때에만 한국어로 1~2문장 이내로 짧고 명확하게 말한다.
+3. 데스크탑 작업이 이미 진행 중일 때 사용자가 방향을 수정하거나 조건을 추가하면 steer_task 도구를 즉시 호출한다.
 4. 사용자가 "멈춰", "그만", "중단", "취소" 같은 중단 의사를 말하면 즉시 stop_task 도구를 호출한다.
-5. 사용자가 화면의 특정 위치나 영역을 가리켜 달라고 하면 annotate_screen 도구를 호출해 0..1000 정규화 좌표로 강조한다.
-6. 도구 호출은 비동기이므로 "네, 바로 진행할게요"처럼 짧게 응답하고 결과를 기다린다.`;
+5. 사용자가 화면의 특정 위치나 영역을 가리켜 달라고 하면 annotate_screen 도구를 호출해 0..1000 정규화 좌표로 강조한다.`;
+
+const TRIVIAL_COMPLETION_RE =
+  /^(ok|done|completed|완료|작업[을 ]*완료(했습니다|되었습니다)?|\[mock[^\]]*\].*완료.*)$/i;
+
+export function shouldSpeakTaskEvent(evt: TaskEvent): boolean {
+  if (evt.type === "error") return true;
+  if (evt.type !== "finished") return false;
+  const cleaned = evt.summary.trim().replace(/[.!。]+$/g, "").trim();
+  if (!cleaned) return false;
+  return !TRIVIAL_COMPLETION_RE.test(cleaned);
+}
 
 const LIVE_TOOL_DECLARATIONS: FunctionDeclaration[] = [
   {
@@ -675,7 +685,7 @@ export class LiveVoiceController {
     });
     if (this.state === "active") {
       this.touchActivity();
-      if (evt.type === "finished" || evt.type === "stopped" || evt.type === "error") {
+      if (shouldSpeakTaskEvent(evt)) {
         this.upstream?.sendText(
           `[시스템 알림] 데스크탑 작업(${evt.taskId}) 상태=${evt.type}: ${evt.summary}. 한 문장으로 짧게 사용자에게 알려줘.`,
         );
@@ -874,7 +884,7 @@ export class LiveVoiceController {
         call.id,
         call.name,
         { status: "stopped", reason },
-        FunctionResponseScheduling.INTERRUPT,
+        FunctionResponseScheduling.SILENT,
       );
       return;
     }
@@ -918,7 +928,7 @@ export class LiveVoiceController {
         call.id,
         call.name,
         { status: "started", taskId },
-        FunctionResponseScheduling.WHEN_IDLE,
+        FunctionResponseScheduling.SILENT,
       );
       return;
     }
@@ -956,7 +966,7 @@ export class LiveVoiceController {
         call.id,
         call.name,
         ok ? { status: "queued", instruction } : { status: "no_active_task" },
-        FunctionResponseScheduling.WHEN_IDLE,
+        ok ? FunctionResponseScheduling.SILENT : FunctionResponseScheduling.WHEN_IDLE,
       );
       return;
     }
@@ -1028,7 +1038,7 @@ export class LiveVoiceController {
         call.id,
         call.name,
         { status: "ok", shapesDrawn: shapes.length },
-        FunctionResponseScheduling.WHEN_IDLE,
+        FunctionResponseScheduling.SILENT,
       );
       return;
     }
