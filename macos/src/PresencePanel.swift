@@ -30,15 +30,16 @@ final class PresencePanel: NSObject, WKScriptMessageHandler, WKNavigationDelegat
         let initialRect = computePanelFrame()
         let p = FloatingGlassPanel(
             contentRect: initialRect,
-            styleMask: [.borderless],
+            styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
             defer: false
         )
         p.isOpaque = false
         p.backgroundColor = .clear
         p.hasShadow = false
+        p.hidesOnDeactivate = false
         p.ignoresMouseEvents = true
-        p.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.floatingWindow)) + 3)
+        p.level = .statusBar
         p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
         p.isReleasedWhenClosed = false
 
@@ -117,7 +118,12 @@ final class PresencePanel: NSObject, WKScriptMessageHandler, WKNavigationDelegat
         DispatchQueue.main.async {
             self.hideWorkItem?.cancel()
             self.hideWorkItem = nil
+            let wasIdle = (self.currentMode == "idle")
             self.currentMode = mode
+
+            if mode != "idle" && wasIdle {
+                self.panel.setFrame(self.computePanelFrame(), display: false)
+            }
 
             if mode == "approval" {
                 self.panel.ignoresMouseEvents = false
