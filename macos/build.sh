@@ -50,7 +50,34 @@ if [ -d "ui" ]; then
   cp -R "ui" "${RESOURCES_DIR}/ui"
 fi
 
-echo "[3/4] Ad-hoc signing app bundle..."
-codesign --force --deep --sign - "${APP_BUNDLE}"
+resolve_sign_identity() {
+  if [ -n "${SOFTDIVE_SIGN_IDENTITY:-}" ]; then
+    echo "${SOFTDIVE_SIGN_IDENTITY}"
+    return
+  fi
+  local identities
+  identities="$(security find-identity -v -p codesigning 2>/dev/null || true)"
+  local match
+  match="$(echo "${identities}" | sed -nE 's/.*"((Developer ID Application|Apple Development):[^"]+)".*/\1/p' | head -n 1 || true)"
+  if [ -n "${match}" ]; then
+    echo "${match}"
+    return
+  fi
+  if echo "${identities}" | grep -Fq '"Softdive Local Dev"'; then
+    echo "Softdive Local Dev"
+    return
+  fi
+  echo "-"
+}
+
+SIGN_IDENTITY="$(resolve_sign_identity)"
+if [ "${SIGN_IDENTITY}" = "-" ]; then
+  echo "[3/4] Ad-hoc signing app bundle (set SOFTDIVE_SIGN_IDENTITY or run 'bun run setup:cert' to keep permissions across rebuilds)..."
+  codesign --force --deep --sign - "${APP_BUNDLE}"
+else
+  echo "[3/4] Signing app bundle with '${SIGN_IDENTITY}'..."
+  codesign --force --deep --sign "${SIGN_IDENTITY}" "${APP_BUNDLE}"
+fi
+codesign --verify --deep --strict "${APP_BUNDLE}"
 
 echo "[4/4] Done: $(pwd)/${APP_BUNDLE}"

@@ -1,0 +1,483 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { BudgetTracker } from "../src/budget.ts";
+import {
+  clampEffortForModel,
+  PROVIDER_MODEL_CATALOG,
+  ProviderManager,
+  resolveCliModelInvocation,
+  resolveProviderLabel,
+  type ProviderSelection,
+} from "../src/cli-runner.ts";
+import { loadConfig } from "../src/config.ts";
+import { MockComputerUseProvider } from "../src/gemini.ts";
+import { startSoftdiveServer } from "../src/index.ts";
+import { handleMcpRequest, SOFTDIVE_MCP_TOOLS } from "../src/mcp-bridge.ts";
+import type { CoreToShellMessage } from "../src/protocol.ts";
+import { TaskSession } from "../src/session.ts";
+import { initIsolatedHomes } from "../src/setup.ts";
+
+const tempDirs: string[] = [];
+function makeTmpDir(): string {
+  const dir = mkdtempSync(join(tmpdir(), "softdive-prov-"));
+  tempDirs.push(dir);
+  return dir;
+}
+
+afterEach(() => {
+  while (tempDirs.length > 0) {
+    const dir = tempDirs.pop()!;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+describe("ProviderManager & separated model/effort catalog", () => {
+  test("deduplicates base models without hydrogen or paid gemini_api", () => {
+    expect(Object.keys(PROVIDER_MODEL_CATALOG)).toEqual(["antigravity", "claude"]);
+    for (const models of Object.values(PROVIDER_MODEL_CATALOG)) {
+      const seenIds = new Set<string>();
+      for (const m of models) {
+        expect(seenIds.has(m.id)).toBe(false);
+        seenIds.add(m.id);
+        expect(m.id).not.toMatch(/-(low|medium|high|xhigh)$/);
+        expect(m.id.toLowerCase()).not.toContain("hydrogen");
+        expect(m.supportedEfforts.length).toBeGreaterThanOrEqual(3);
+      }
+    }
+    expect(resolveProviderLabel("antigravity", "gemini-helium", "low")).toBe(
+      "AGY · Gemini Helium (Low)",
+    );
+    expect(resolveProviderLabel("claude", "sonnet", "high")).toBe(
+      "Claude · Claude Sonnet (High)",
+    );
+  });
+
+  test("clamps unsupported effort and resolves CLI invocations accurately", () => {
+    expect(clampEffortForModel("antigravity", "gemini-helium", "xhigh")).toBe("xhigh");
+    expect(clampEffortForModel("antigravity", "gemini-4-carbon", "xhigh")).toBe("high");
+    expect(clampEffortForModel("claude", "sonnet", "xhigh")).toBe("high");
+
+    expect(resolveCliModelInvocation("antigravity", "gemini-helium", "low")).toEqual({
+      modelArg: "gemini-helium-low",
+    });
+    expect(resolveCliModelInvocation("antigravity", "gemini-4-carbon", "xhigh")).toEqual({
+      modelArg: "gemini-4-carbon-high",
+    });
+    expect(resolveCliModelInvocation("claude", "sonnet", "medium")).toEqual({
+      modelArg: "sonnet",
+      effortArg: "medium",
+    });
+  });
+
+  test("migrates legacy suffixed model IDs and clamps effort on model switch", () => {
+    const dir = makeTmpDir();
+    writeFileSync(
+      join(dir, "provider-settings.json"),
+      JSON.stringify({
+        actionProvider: "antigravity",
+        actionModel: "gemini-helium-medium",
+        escalationProvider: "antigravity",
+        escalationModel: "gemini-4-carbon-high",
+      }),
+      "utf8",
+    );
+    const mgr = new ProviderManager({ baseDir: dir, mockMode: true });
+    expect(mgr.getSelection()).toEqual({
+      actionProvider: "antigravity",
+      actionModel: "gemini-helium",
+      actionEffort: "medium",
+      escalationEnabled: true,
+      escalationProvider: "antigravity",
+      escalationModel: "gemini-4-carbon",
+      escalationEffort: "high",
+    });
+
+    // Set xhigh on Helium, then switch to Carbon -> clamps automatically to high
+    mgr.select({ actionEffort: "xhigh" });
+    expect(mgr.getSelection().actionEffort).toBe("xhigh");
+
+    const switched = mgr.select({ actionModel: "gemini-4-carbon" });
+    expect(switched.actionModel).toBe("gemini-4-carbon");
+    expect(switched.actionEffort).toBe("high");
+
+    const reloaded = new ProviderManager({ baseDir: dir, mockMode: true });
+    expect(reloaded.getSelection().actionEffort).toBe("high");
+  });
+
+  test("writes isolated agy and claude mcp_config.json with ONLY softdive MCP", () => {
+    const dir = makeTmpDir();
+    const mgr = new ProviderManager({ baseDir: dir, mockMode: true });
+    mgr.ensureIsolatedHomes("http://127.0.0.1:4789", "/tmp/mcp-bridge.ts");
+
+    const agyMcp = JSON.parse(
+      readFileSync(join(mgr.agyHome, ".gemini/config/mcp_config.json"), "utf8"),
+    ) as { mcpServers: Record<string, { args: string[]; env: Record<string, string> }> };
+    expect(Object.keys(agyMcp.mcpServers)).toEqual(["softdive"]);
+    expect(agyMcp.mcpServers.softdive.args).toEqual(["/tmp/mcp-bridge.ts"]);
+    expect(agyMcp.mcpServers.softdive.env.SOFTDIVE_CORE_URL).toBe("http://127.0.0.1:4789");
+
+    const claudeMcp = JSON.parse(
+      readFileSync(mgr.claudeMcpConfigPath, "utf8"),
+    ) as { mcpServers: Record<string, unknown> };
+    expect(Object.keys(claudeMcp.mcpServers)).toEqual(["softdive"]);
+  });
+});
+
+describe("Automatic MCP escalation (including same-model reasoning bump)", () => {
+  test("escalates gemini-helium:low -> gemini-helium:high after 2 unchanged frames", async () => {
+    const dir = makeTmpDir();
+    const config = loadConfig({
+      mockMode: false,
+      apiKey: "",
+      liveApiKey: "",
+      usageFilePath: join(dir, "usage.json"),
+    });
+    const budget = new BudgetTracker({
+      filePath: join(dir, "usage.json"),
+      warnUsd: 30,
+      limitUsd: 35,
+    });
+
+    const selection: ProviderSelection = {
+      actionProvider: "antigravity",
+      actionModel: "gemini-helium",
+      actionEffort: "low",
+      escalationEnabled: true,
+      escalationProvider: "antigravity",
+      escalationModel: "gemini-helium",
+      escalationEffort: "high",
+    };
+
+    const calls: Array<{ provider: string; model: string; effort: string; prompt: string }> = [];
+    const sent: CoreToShellMessage[] = [];
+    let session!: TaskSession;
+
+    session = new TaskSession({
+      config,
+      provider: new MockComputerUseProvider(),
+      budget,
+      getActiveActionSelection: () => selection,
+      send: (msg) => {
+        sent.push(msg);
+        if (msg.type === "execute_action") {
+          queueMicrotask(() =>
+            session.handleShellMessage({
+              type: "action_result",
+              requestId: msg.requestId,
+              ok: true,
+            }),
+          );
+        } else if (msg.type === "capture_screenshot") {
+          queueMicrotask(() =>
+            session.handleShellMessage({
+              type: "screenshot_result",
+              requestId: msg.requestId,
+              base64Jpeg: "AAAA",
+              frameHash: "same-hash",
+              activeApp: "Finder",
+              windowId: "w1",
+              screenWidth: 1440,
+              screenHeight: 900,
+            }),
+          );
+        }
+      },
+      runExternalTask: async ({ provider, model, effort, prompt, signal }) => {
+        calls.push({ provider, model, effort, prompt });
+        if (effort === "low") {
+          await session.mcpExecuteActionBatch([{ action: "click", x: 100, y: 100, intent: "버튼1" }]);
+          await session.mcpExecuteActionBatch([{ action: "click", x: 100, y: 100, intent: "버튼2" }]);
+          await session.mcpExecuteActionBatch([{ action: "click", x: 100, y: 100, intent: "버튼3" }]);
+          if (signal.aborted) {
+            throw new Error("primary aborted for escalation");
+          }
+          return { summary: "primary done", modelLabel: "AGY · Helium (Low)" };
+        }
+        return { summary: "재시도 완료", modelLabel: "AGY · Helium (High)" };
+      },
+    });
+
+    await session.startTask("esc-test-effort", "설정 창 확인");
+
+    expect(calls.length).toBe(2);
+    expect(calls[0]!.model).toBe("gemini-helium");
+    expect(calls[0]!.effort).toBe("low");
+    expect(calls[1]!.model).toBe("gemini-helium");
+    expect(calls[1]!.effort).toBe("high");
+    expect(calls[1]!.prompt).toContain("화면 변화 2회 연속 없음");
+    expect(calls[1]!.prompt).toContain("버튼1");
+
+    const finished = sent.find((m) => m.type === "task_finished") as
+      | Extract<CoreToShellMessage, { type: "task_finished" }>
+      | undefined;
+    expect(finished?.status).toBe("completed");
+    expect(finished?.summary).toBe("재시도 완료");
+  });
+});
+
+describe("MCP bridge JSON-RPC protocol", () => {
+  test("handles initialize, notifications, ping, and tools/list", async () => {
+    const init = await handleMcpRequest({ jsonrpc: "2.0", id: 1, method: "initialize" }, "http://127.0.0.1:4789");
+    expect(init?.result).toMatchObject({
+      protocolVersion: "2024-11-05",
+      serverInfo: { name: "softdive-mcp" },
+    });
+
+    const notif = await handleMcpRequest({ jsonrpc: "2.0", method: "notifications/initialized" }, "http://127.0.0.1:4789");
+    expect(notif).toBeNull();
+
+    const ping = await handleMcpRequest({ jsonrpc: "2.0", id: 2, method: "ping" }, "http://127.0.0.1:4789");
+    expect(ping?.result).toEqual({});
+
+    const list = await handleMcpRequest({ jsonrpc: "2.0", id: 3, method: "tools/list" }, "http://127.0.0.1:4789");
+    const tools = (list?.result as { tools: typeof SOFTDIVE_MCP_TOOLS }).tools;
+    expect(tools.map((t) => t.name)).toEqual([
+      "screen_observe",
+      "screen_act",
+      "browser_dom_act",
+    ]);
+  });
+
+  test("forwards screen_observe, screen_act, and browser_dom_act to Core endpoints", async () => {
+    const calls: Array<{ url: string; body: Record<string, unknown> }> = [];
+    const fakeFetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      const url = String(input);
+      const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+      calls.push({ url, body });
+      if (url.endsWith("/mcp/observe")) {
+        return Response.json({
+          ok: true,
+          activeApp: "ego lite",
+          screenWidth: 1440,
+          screenHeight: 900,
+          base64Jpeg: "AAAA",
+          domText: "[DOM] ok",
+        });
+      }
+      if (url.endsWith("/mcp/act")) {
+        return Response.json({
+          ok: true,
+          executed: 1,
+          total: 1,
+          summary: "Executed 1/1: click",
+          base64Jpeg: "BBBB",
+        });
+      }
+      return Response.json({
+        ok: true,
+        summary: "DOM executed 1/1",
+        collectedText: "hello",
+        domText: "[DOM] after",
+      });
+    }) as typeof fetch;
+
+    const obs = await handleMcpRequest(
+      { jsonrpc: "2.0", id: 10, method: "tools/call", params: { name: "screen_observe", arguments: { preferDom: false } } },
+      "http://127.0.0.1:4789",
+      fakeFetch,
+    );
+    const obsContent = (obs?.result as { content: Array<{ type: string; data?: string; mimeType?: string; text?: string }> }).content;
+    expect(obsContent.length).toBe(2);
+    expect(obsContent[0].text).toContain("ego lite");
+    expect(obsContent[1]).toEqual({ type: "image", data: "AAAA", mimeType: "image/jpeg" });
+
+    const act = await handleMcpRequest(
+      { jsonrpc: "2.0", id: 11, method: "tools/call", params: { name: "screen_act", arguments: { actions: [{ action: "click", x: 500, y: 500 }] } } },
+      "http://127.0.0.1:4789",
+      fakeFetch,
+    );
+    const actContent = (act?.result as { content: Array<{ type: string; data?: string; mimeType?: string; text?: string }> }).content;
+    expect(actContent[0].text).toContain("Executed 1/1");
+    expect(actContent[1]).toEqual({ type: "image", data: "BBBB", mimeType: "image/jpeg" });
+
+    const dom = await handleMcpRequest(
+      { jsonrpc: "2.0", id: 12, method: "tools/call", params: { name: "browser_dom_act", arguments: { mode: "act", actions: [{ op: "click", ref: "@1", intent: "클릭" }] } } },
+      "http://127.0.0.1:4789",
+      fakeFetch,
+    );
+    const domContent = (dom?.result as { content: Array<{ type: string; text?: string }> }).content;
+    expect(domContent[0].text).toContain("DOM executed 1/1");
+    expect(domContent[0].text).toContain("hello");
+    expect(calls.length).toBe(3);
+  });
+});
+
+describe("Core provider endpoints & CORS", () => {
+  test("serves GET /providers and /health with separated model & effort fields", async () => {
+    const dir = makeTmpDir();
+    const srv = startSoftdiveServer(
+      {
+        port: 0,
+        mockMode: true,
+        usageFilePath: join(dir, "usage.json"),
+      },
+      { providerBaseDir: dir },
+    );
+    try {
+      const optRes = await fetch(`http://${srv.host}:${srv.port}/providers`, {
+        method: "OPTIONS",
+      });
+      expect(optRes.status).toBe(204);
+      expect(optRes.headers.get("access-control-allow-origin")).toBe("*");
+
+      const healthRes = await fetch(`http://${srv.host}:${srv.port}/health`);
+      const health = (await healthRes.json()) as {
+        actionProvider: string;
+        actionModel: string;
+        actionEffort: string;
+        escalationEnabled: boolean;
+        escalationProvider: string;
+        escalationModel: string;
+        escalationEffort: string;
+      };
+      expect(["antigravity", "claude"]).toContain(health.actionProvider);
+      expect(typeof health.actionModel).toBe("string");
+      expect(["low", "medium", "high", "xhigh"]).toContain(health.actionEffort);
+      expect(["low", "medium", "high", "xhigh"]).toContain(health.escalationEffort);
+
+      const provRes = await fetch(`http://${srv.host}:${srv.port}/providers`);
+      const prov = (await provRes.json()) as {
+        ok: boolean;
+        enabledProviders: string[];
+        providers: Array<{ id: string; enabled: boolean; models: Array<{ id: string; supportedEfforts: string[] }> }>;
+      };
+      expect(prov.ok).toBe(true);
+      expect(Array.isArray(prov.enabledProviders)).toBe(true);
+      expect(prov.providers.map((p) => p.id)).toEqual(["antigravity", "claude"]);
+      expect(typeof prov.providers[0]!.enabled).toBe("boolean");
+      expect(Array.isArray(prov.providers[0]!.models[0]!.supportedEfforts)).toBe(true);
+
+      // Invalid provider returns 400
+      const badAdd = await fetch(`http://${srv.host}:${srv.port}/providers/add`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ provider: "invalid" }),
+      });
+      expect(badAdd.status).toBe(400);
+
+      const badRem = await fetch(`http://${srv.host}:${srv.port}/providers/remove`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ provider: "invalid" }),
+      });
+      expect(badRem.status).toBe(400);
+
+      // Add Claude and remove Antigravity via HTTP endpoints
+      const addRes = await fetch(`http://${srv.host}:${srv.port}/providers/add`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ provider: "claude", startLogin: false }),
+      });
+      const added = (await addRes.json()) as {
+        ok: boolean;
+        enabledProviders: string[];
+        providers: Array<{ id: string; enabled: boolean }>;
+      };
+      expect(addRes.status).toBe(200);
+      expect(added.ok).toBe(true);
+      expect(added.enabledProviders).toContain("claude");
+      expect(added.providers.find((p) => p.id === "claude")?.enabled).toBe(true);
+
+      const remRes = await fetch(`http://${srv.host}:${srv.port}/providers/remove`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ provider: "antigravity" }),
+      });
+      const removed = (await remRes.json()) as {
+        ok: boolean;
+        enabledProviders: string[];
+        selection: { actionProvider: string };
+      };
+      expect(remRes.status).toBe(200);
+      expect(removed.ok).toBe(true);
+      expect(removed.enabledProviders).toEqual(["claude"]);
+      expect(removed.selection.actionProvider).toBe("claude");
+    } finally {
+      srv.stop();
+    }
+  });
+});
+
+describe("enabledProviders persistence & fallback", () => {
+  test("computes default enabledProviders from login state or actionProvider", () => {
+    const dir = makeTmpDir();
+    const mgr = new ProviderManager({ baseDir: dir, mockMode: true });
+    expect(mgr.getEnabledProviders({ antigravity: true, claude: false })).toEqual(["antigravity"]);
+    expect(mgr.getEnabledProviders({ antigravity: false, claude: true })).toEqual(["claude"]);
+    expect(mgr.getEnabledProviders({ antigravity: true, claude: true })).toEqual([
+      "antigravity",
+      "claude",
+    ]);
+    expect(mgr.getEnabledProviders({ antigravity: false, claude: false })).toEqual([]);
+  });
+
+  test("addProvider persists across reload and removeProvider falls back cleanly", () => {
+    const dir = makeTmpDir();
+    const mgr = new ProviderManager({ baseDir: dir, mockMode: true });
+
+    const afterAdd = mgr.addProvider("claude", { antigravity: true, claude: false });
+    expect(afterAdd.enabledProviders).toEqual(["antigravity", "claude"]);
+
+    const reloaded = new ProviderManager({ baseDir: dir, mockMode: true });
+    expect(reloaded.getEnabledProviders()).toEqual(["antigravity", "claude"]);
+
+    // Removing active antigravity falls back both primary & escalation to claude
+    const afterRemoveAgy = reloaded.removeProvider("antigravity");
+    expect(afterRemoveAgy.enabledProviders).toEqual(["claude"]);
+    expect(afterRemoveAgy.selection.actionProvider).toBe("claude");
+    expect(afterRemoveAgy.selection.escalationProvider).toBe("claude");
+    expect(afterRemoveAgy.selection.escalationEnabled).toBe(true);
+
+    // Removing last remaining provider leaves [] and disables escalation
+    const afterRemoveAll = reloaded.removeProvider("claude");
+    expect(afterRemoveAll.enabledProviders).toEqual([]);
+    expect(afterRemoveAll.selection.escalationEnabled).toBe(false);
+
+    // Re-adding sets active provider to newly added provider
+    const reAdded = reloaded.addProvider("antigravity");
+    expect(reAdded.enabledProviders).toEqual(["antigravity"]);
+    expect(reAdded.selection.actionProvider).toBe("antigravity");
+  });
+
+  test("initIsolatedHomes creates unified ~/.softdive layout files", () => {
+    const dir = makeTmpDir();
+    const res = initIsolatedHomes({ baseDir: dir, coreUrl: "http://127.0.0.1:4789" });
+    expect(res.baseDir).toBe(dir);
+    expect(res.agyHome).toBe(dir);
+    expect(res.claudeConfigDir).toBe(join(dir, ".claude"));
+    expect(res.workspaceDir).toBe(join(dir, "workspace"));
+    expect(existsSync(join(dir, ".gemini/config/mcp_config.json"))).toBe(true);
+    expect(existsSync(join(dir, ".claude/mcp_config.json"))).toBe(true);
+    expect(existsSync(join(dir, "workspace/AGENTS.md"))).toBe(true);
+    expect(existsSync(join(dir, "workspace/CLAUDE.md"))).toBe(true);
+  });
+
+  test("getClaudeEnv preserves real macOS HOME while isolating CLAUDE_CONFIG_DIR", () => {
+    const dir = makeTmpDir();
+    const fakeUserHome = makeTmpDir();
+    const mgr = new ProviderManager({ baseDir: dir, userHome: fakeUserHome, mockMode: true });
+    const env = mgr.getClaudeEnv();
+    expect(env.HOME).toBe(fakeUserHome);
+    expect(env.HOME).not.toBe(dir);
+    expect(env.HOME).not.toBe(mgr.claudeConfigDir);
+    expect(env.CLAUDE_CONFIG_DIR).toBe(join(dir, ".claude"));
+  });
+
+  test("ensureIsolatedHomes migrates legacy agy-home/.gemini into .gemini", () => {
+    const dir = makeTmpDir();
+    const legacyDir = join(dir, "agy-home/.gemini/antigravity-cli");
+    mkdirSync(legacyDir, { recursive: true });
+    writeFileSync(join(legacyDir, "session-marker.txt"), "keep-me", "utf8");
+
+    const mgr = new ProviderManager({ baseDir: dir, mockMode: true });
+    mgr.ensureIsolatedHomes("http://127.0.0.1:4789", "/tmp/mcp-bridge.ts");
+
+    expect(existsSync(join(dir, ".gemini/antigravity-cli/session-marker.txt"))).toBe(true);
+    expect(
+      readFileSync(join(dir, ".gemini/antigravity-cli/session-marker.txt"), "utf8"),
+    ).toBe("keep-me");
+    expect(existsSync(join(dir, "agy-home/.gemini"))).toBe(false);
+  });
+});

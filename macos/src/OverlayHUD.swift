@@ -39,16 +39,22 @@ final class OverlayView: NSView {
         }
 
         let mintGlow = NSColor(calibratedRed: 0.37, green: 0.92, blue: 0.83, alpha: 0.24)
-        let mintCore = NSColor(calibratedRed: 0.18, green: 0.83, blue: 0.75, alpha: 0.92)
+        let mintCore = NSColor(calibratedRed: 0.18, green: 0.83, blue: 0.75, alpha: 0.95)
+        let darkContrast = NSColor.black.withAlphaComponent(0.32)
 
         // Soft outer luminous halo
         mintGlow.setStroke()
         outerPath.lineWidth = 6.0
         outerPath.stroke()
 
-        // Translucent tint fill + crisp cyan-mint ring
+        // Translucent tint fill + dark contrast backing stroke (legible on pure white UIs)
         NSColor(calibratedRed: 0.37, green: 0.92, blue: 0.83, alpha: 0.08).setFill()
         path.fill()
+        darkContrast.setStroke()
+        path.lineWidth = 4.0
+        path.stroke()
+
+        // Crisp cyan-mint ring
         mintCore.setStroke()
         path.lineWidth = 2.2
         path.stroke()
@@ -67,10 +73,16 @@ final class OverlayView: NSView {
         innerPath.lineWidth = 0.8
         innerPath.stroke()
 
-        // Delicate center focus dot
-        let dotRect = CGRect(x: rect.midX - 3, y: rect.midY - 3, width: 6, height: 6)
-        mintCore.setFill()
-        NSBezierPath(ovalIn: dotRect).fill()
+        // Delicate center focus dot (skip on small targets so icons/text stay readable)
+        if min(rect.width, rect.height) >= 48 {
+            let dotRect = CGRect(x: rect.midX - 3, y: rect.midY - 3, width: 6, height: 6)
+            darkContrast.setStroke()
+            let dotPath = NSBezierPath(ovalIn: dotRect)
+            dotPath.lineWidth = 1.4
+            dotPath.stroke()
+            mintCore.setFill()
+            dotPath.fill()
+        }
     }
 
     private func colorFromHex(_ hex: String?) -> NSColor {
@@ -92,6 +104,7 @@ final class OverlayView: NSView {
 
     private func drawAnnotation(_ shape: OverlayShape) {
         let color = colorFromHex(shape.color)
+        let darkContrast = NSColor.black.withAlphaComponent(0.32)
         switch shape.kind {
         case "rect":
             guard let x = shape.x, let y = shape.y else { return }
@@ -101,7 +114,10 @@ final class OverlayView: NSView {
             let path = NSBezierPath(roundedRect: rect, xRadius: 10, yRadius: 10)
             color.withAlphaComponent(0.10).setFill()
             path.fill()
-            color.withAlphaComponent(0.92).setStroke()
+            darkContrast.setStroke()
+            path.lineWidth = 4.2
+            path.stroke()
+            color.withAlphaComponent(0.95).setStroke()
             path.lineWidth = 2.4
             path.stroke()
 
@@ -112,7 +128,10 @@ final class OverlayView: NSView {
             let path = NSBezierPath(ovalIn: rect)
             color.withAlphaComponent(0.10).setFill()
             path.fill()
-            color.withAlphaComponent(0.92).setStroke()
+            darkContrast.setStroke()
+            path.lineWidth = 4.2
+            path.stroke()
+            color.withAlphaComponent(0.95).setStroke()
             path.lineWidth = 2.4
             path.stroke()
 
@@ -123,9 +142,12 @@ final class OverlayView: NSView {
             let line = NSBezierPath()
             line.move(to: p1)
             line.line(to: p2)
-            line.lineWidth = 3.0
             line.lineCapStyle = .round
-            color.withAlphaComponent(0.92).setStroke()
+            darkContrast.setStroke()
+            line.lineWidth = 4.8
+            line.stroke()
+            color.withAlphaComponent(0.95).setStroke()
+            line.lineWidth = 3.0
             line.stroke()
 
             let angle = atan2(p2.y - p1.y, p2.x - p1.x)
@@ -136,6 +158,9 @@ final class OverlayView: NSView {
             head.line(to: CGPoint(x: p2.x - headLen * cos(angle - headAngle), y: p2.y - headLen * sin(angle - headAngle)))
             head.line(to: CGPoint(x: p2.x - headLen * cos(angle + headAngle), y: p2.y - headLen * sin(angle + headAngle)))
             head.close()
+            darkContrast.setStroke()
+            head.lineWidth = 1.6
+            head.stroke()
             color.setFill()
             head.fill()
 
@@ -146,10 +171,13 @@ final class OverlayView: NSView {
             for idx in 1..<pts.count {
                 path.line(to: CGPoint(x: pts[idx].x, y: pts[idx].y))
             }
-            path.lineWidth = 3.0
             path.lineCapStyle = .round
             path.lineJoinStyle = .round
-            color.withAlphaComponent(0.92).setStroke()
+            darkContrast.setStroke()
+            path.lineWidth = 4.8
+            path.stroke()
+            color.withAlphaComponent(0.95).setStroke()
+            path.lineWidth = 3.0
             path.stroke()
 
         default:
@@ -162,8 +190,18 @@ final class OverlayHUD {
     private var window: NSWindow!
     private var overlayView: OverlayView!
 
+    private func unionScreensFrame() -> NSRect {
+        let screens = NSScreen.screens
+        guard let first = screens.first else {
+            return NSRect(x: 0, y: 0, width: 1440, height: 900)
+        }
+        return screens.dropFirst().reduce(first.frame) { acc, screen in
+            acc.union(screen.frame)
+        }
+    }
+
     func setup() {
-        let frame = NSScreen.screens.first?.frame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let frame = unionScreensFrame()
         let win = NSWindow(
             contentRect: frame,
             styleMask: [.borderless],
@@ -188,8 +226,8 @@ final class OverlayHUD {
     }
 
     func updateScreenFrame() {
-        guard let screen = NSScreen.screens.first, let win = window else { return }
-        win.setFrame(screen.frame, display: true)
+        guard let win = window else { return }
+        win.setFrame(unionScreensFrame(), display: true)
     }
 
     func showTarget(x: Double, y: Double, width: Double, height: Double) {

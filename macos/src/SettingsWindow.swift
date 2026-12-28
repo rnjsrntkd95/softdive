@@ -19,6 +19,7 @@ final class SettingsWindow: NSObject, WKScriptMessageHandler, WKNavigationDelega
     var onWindowShown: (() -> Void)?
     var onPermissionsRefresh: (() -> Void)?
     var onRelaunchApp: (() -> Void)?
+    var onOpenExternalURL: ((String) -> Void)?
 
     override init() {
         super.init()
@@ -160,6 +161,18 @@ final class SettingsWindow: NSObject, WKScriptMessageHandler, WKNavigationDelega
         }
     }
 
+    func renderPermissions(state: [String: Any]) {
+        guard let data = try? JSONSerialization.data(withJSONObject: state, options: []),
+              let json = String(data: data, encoding: .utf8) else {
+            return
+        }
+        DispatchQueue.main.async {
+            guard self.isLoaded else { return }
+            let js = "window.SoftdiveSettings && window.SoftdiveSettings.renderPermissions && window.SoftdiveSettings.renderPermissions(\(json));"
+            self.webView.evaluateJavaScript(js, completionHandler: nil)
+        }
+    }
+
     private func pushJson(_ json: String) {
         let js = "window.SoftdiveSettings && window.SoftdiveSettings.render(\(json));"
         webView.evaluateJavaScript(js, completionHandler: nil)
@@ -213,6 +226,10 @@ final class SettingsWindow: NSObject, WKScriptMessageHandler, WKNavigationDelega
                 }
             case "relaunch":
                 self.onRelaunchApp?()
+            case "open_url":
+                if let urlStr = body["url"] as? String {
+                    self.onOpenExternalURL?(urlStr)
+                }
             default:
                 break
             }

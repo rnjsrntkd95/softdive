@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { MediaModality, type UsageMetadata } from "@google/genai";
+import { MediaModality, Modality, type UsageMetadata } from "@google/genai";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -11,6 +11,7 @@ import {
 import { loadConfig } from "../src/config.ts";
 import { startSoftdiveServer } from "../src/index.ts";
 import {
+  buildLiveConnectConfig,
   computePcm16Rms,
   LIVE_SYSTEM_INSTRUCTION,
   shouldSpeakTaskEvent,
@@ -129,36 +130,39 @@ describe("pcm rms silence detection", () => {
 });
 
 describe("silent-action mode", () => {
-  test("speaks only on errors or substantive info lookup answers", () => {
+  test("never speaks task events (strict silent tool-only mode)", () => {
     expect(shouldSpeakTaskEvent({ type: "started", taskId: "t1", summary: "시작" })).toBe(false);
     expect(shouldSpeakTaskEvent({ type: "stopped", taskId: "t1", summary: "사용자 중단" })).toBe(false);
     expect(shouldSpeakTaskEvent({ type: "finished", taskId: "t1", summary: "OK" })).toBe(false);
-    expect(shouldSpeakTaskEvent({ type: "finished", taskId: "t1", summary: "ok." })).toBe(false);
     expect(shouldSpeakTaskEvent({ type: "finished", taskId: "t1", summary: "완료" })).toBe(false);
-    expect(shouldSpeakTaskEvent({ type: "finished", taskId: "t1", summary: "작업을 완료했습니다." })).toBe(false);
     expect(shouldSpeakTaskEvent({ type: "finished", taskId: "t1", summary: "" })).toBe(false);
-    expect(
-      shouldSpeakTaskEvent({
-        type: "finished",
-        taskId: "t1",
-        summary: "[Mock] '테스트' 작업을 2단계로 완료했습니다.",
-      }),
-    ).toBe(false);
-
     expect(
       shouldSpeakTaskEvent({
         type: "error",
         taskId: "t1",
         summary: "CAPTCHA가 감지되어 중단했습니다.",
       }),
-    ).toBe(true);
+    ).toBe(false);
     expect(
       shouldSpeakTaskEvent({
         type: "finished",
         taskId: "t1",
         summary: "스레드 리뷰 5건 중 4건이 빠른 속도를 호평했습니다.",
       }),
-    ).toBe(true);
+    ).toBe(false);
+  });
+
+  test("buildLiveConnectConfig omits audio & output transcription in TEXT mode", () => {
+    const textCfg = buildLiveConnectConfig("text", "Aoede");
+    expect(textCfg.responseModalities).toEqual([Modality.TEXT]);
+    expect("speechConfig" in textCfg).toBe(false);
+    expect("outputAudioTranscription" in textCfg).toBe(false);
+    expect(textCfg.inputAudioTranscription).toEqual({});
+
+    const audioCfg = buildLiveConnectConfig("audio", "Aoede");
+    expect(audioCfg.responseModalities).toEqual([Modality.AUDIO]);
+    expect(audioCfg.speechConfig?.voiceConfig?.prebuiltVoiceConfig?.voiceName).toBe("Aoede");
+    expect("outputAudioTranscription" in audioCfg).toBe(false);
   });
 
   test("LIVE_SYSTEM_INSTRUCTION requests silent tool invocation without filler", () => {
@@ -301,7 +305,7 @@ describe("live websocket integration (mock mode)", () => {
       });
 
       expect(liveEvents.some((e) => e.type === "live_interrupted")).toBe(true);
-      expect(liveEvents.some((e) => e.type === "live_audio_out")).toBe(true);
+      expect(liveEvents.some((e) => e.type === "live_audio_out")).toBe(false);
       expect(
         liveEvents.some(
           (e) => e.type === "live_tool_event" && e.name === "run_desktop_task",

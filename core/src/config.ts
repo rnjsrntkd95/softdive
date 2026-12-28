@@ -12,11 +12,6 @@ export const MODEL_PRICING: Record<string, ModelPricing> = {
     cachedInputPer1M: 0.075,
     outputPer1M: 7.5,
   },
-  "gemini-4-hydrogen": {
-    inputPer1M: 1.5,
-    cachedInputPer1M: 0.075,
-    outputPer1M: 7.5,
-  },
   "gemini-4-neon": {
     inputPer1M: 3.0,
     cachedInputPer1M: 0.15,
@@ -384,7 +379,6 @@ export function getLiveModelPricing(model: string): LiveModelPricing {
 export function shortModelName(model: string): string {
   if (model.includes("live")) return "Live 1";
   if (model.includes("helium")) return "Helium";
-  if (model.includes("hydrogen")) return "Hydrogen";
   if (model.includes("neon")) return "Neon";
   if (model.includes("carbon")) return "Carbon";
   if (model.includes("flash-lite")) return "Flash-Lite";

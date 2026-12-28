@@ -8,9 +8,15 @@ private final class FloatingGlassPanel: NSPanel {
     override var canBecomeMain: Bool { return false }
 }
 
+private final class FirstMouseWebView: WKWebView {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
+        return true
+    }
+}
+
 final class PresencePanel: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
     private let panelWidth: CGFloat = 420
-    private let panelHeight: CGFloat = 128
+    private let panelHeight: CGFloat = 152
 
     private var panel: FloatingGlassPanel!
     private var webView: WKWebView!
@@ -20,6 +26,7 @@ final class PresencePanel: NSObject, WKScriptMessageHandler, WKNavigationDelegat
     private var currentMode: String = "idle"
 
     var onApprovalResponse: ((Bool) -> Void)?
+    var onOpenSettings: (() -> Void)?
 
     override init() {
         super.init()
@@ -46,7 +53,7 @@ final class PresencePanel: NSObject, WKScriptMessageHandler, WKNavigationDelegat
         let config = WKWebViewConfiguration()
         config.userContentController.add(self, name: "softdiveUI")
 
-        let wv = WKWebView(frame: NSRect(x: 0, y: 0, width: panelWidth, height: panelHeight), configuration: config)
+        let wv = FirstMouseWebView(frame: NSRect(x: 0, y: 0, width: panelWidth, height: panelHeight), configuration: config)
         wv.autoresizingMask = [.width, .height]
         wv.navigationDelegate = self
         wv.setValue(false, forKey: "drawsBackground")
@@ -105,14 +112,22 @@ final class PresencePanel: NSObject, WKScriptMessageHandler, WKNavigationDelegat
         level: Float,
         handsFree: Bool,
         approvalTitle: String = "",
-        approvalReason: String = ""
+        approvalReason: String = "",
+        outcome: String = "none",
+        noticeText: String = "",
+        noticeActionLabel: String = "",
+        isRunning: Bool = false
     ) {
         let payload: [String: Any] = [
             "mode": mode,
             "level": Double(max(0.0, min(1.0, level))),
             "handsFree": handsFree,
             "approvalTitle": approvalTitle,
-            "approvalReason": approvalReason
+            "approvalReason": approvalReason,
+            "outcome": outcome,
+            "noticeText": noticeText,
+            "noticeActionLabel": noticeActionLabel,
+            "isRunning": isRunning
         ]
         guard let data = try? JSONSerialization.data(withJSONObject: payload, options: []),
               let json = String(data: data, encoding: .utf8) else {
@@ -131,18 +146,22 @@ final class PresencePanel: NSObject, WKScriptMessageHandler, WKNavigationDelegat
 
             if mode == "approval" {
                 self.panel.ignoresMouseEvents = false
-                self.panel.allowKeyFocus = true
+                self.panel.allowKeyFocus = false
                 self.panel.orderFrontRegardless()
-                self.panel.makeKey()
+            } else if mode == "notice" {
+                self.panel.ignoresMouseEvents = false
+                self.panel.allowKeyFocus = false
+                self.panel.orderFrontRegardless()
             } else if mode == "idle" {
                 self.panel.ignoresMouseEvents = true
                 self.panel.allowKeyFocus = false
+                let hideDelay = (outcome == "completed") ? 0.28 : 0.12
                 let work = DispatchWorkItem { [weak self] in
                     guard let self = self, self.currentMode == "idle" else { return }
                     self.panel.orderOut(nil)
                 }
                 self.hideWorkItem = work
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.28, execute: work)
+                DispatchQueue.main.asyncAfter(deadline: .now() + hideDelay, execute: work)
             } else {
                 self.panel.ignoresMouseEvents = true
                 self.panel.allowKeyFocus = false
@@ -183,6 +202,10 @@ final class PresencePanel: NSObject, WKScriptMessageHandler, WKNavigationDelegat
         if type == "approval", let approved = body["approved"] as? Bool {
             DispatchQueue.main.async { [weak self] in
                 self?.onApprovalResponse?(approved)
+            }
+        } else if type == "open_settings" {
+            DispatchQueue.main.async { [weak self] in
+                self?.onOpenSettings?()
             }
         }
     }

@@ -10,6 +10,7 @@ final class KillSwitch {
     private var lastAgentMoveTime: TimeInterval = 0
     private var lastAgentTarget: CGPoint?
     private var isTaskActive: Bool = false
+    private var isPausedForApproval: Bool = false
 
     private let onKill: (String) -> Void
 
@@ -43,7 +44,13 @@ final class KillSwitch {
         isTaskActive = active
         if !active {
             lastAgentTarget = nil
+            isPausedForApproval = false
         }
+    }
+
+    func setPausedForApproval(_ paused: Bool) {
+        isPausedForApproval = paused
+        lastAgentTarget = nil
     }
 
     func markAgentMotion(targetPoint: CGPoint) {
@@ -54,7 +61,7 @@ final class KillSwitch {
     private func handleKeyDown(_ event: NSEvent) {
         // Esc keyCode is 53
         guard event.keyCode == 53 else { return }
-        guard isTaskActive else {
+        guard isTaskActive, !isPausedForApproval else {
             lastEscTime = 0
             return
         }
@@ -68,7 +75,7 @@ final class KillSwitch {
     }
 
     private func handleMouseMoved() {
-        guard isTaskActive else { return }
+        guard isTaskActive, !isPausedForApproval else { return }
         let now = Date().timeIntervalSince1970
         // Grace period so synthetic CGEvent mouse moves do not self-trigger
         if now - lastAgentMoveTime < 0.18 {
