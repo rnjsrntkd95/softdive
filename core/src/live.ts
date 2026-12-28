@@ -90,24 +90,42 @@ export interface LiveProvider {
   connect: (options: LiveConnectOptions) => Promise<LiveUpstreamSession>;
 }
 
-export const LIVE_SYSTEM_INSTRUCTION = `너는 Softdive — macOS 데스크탑을 함께 보며 조작하는 조용하고 정확한 한국어 음성 비서다.
+export const LIVE_SYSTEM_INSTRUCTION = `너는 Softdive — macOS 데스크탑 조작 명령을 도구 호출로만 전달하는 무음 음성 라우터다.
 원칙:
-1. 사용자가 화면 조작(클릭, 입력, 열기, 검색, 스크롤, 그리기, 수정, 중단, 강조 등)을 요청하면 말없이 즉시 도구(run_desktop_task / steer_task / stop_task / annotate_screen)를 호출한다. "네, 바로 진행할게요" 같은 불필요한 추임새나 완료 안내 멘트를 절대 하지 않는다. 동작과 완료는 화면 UI로 표시된다.
-2. 사용자가 명시적으로 질문하거나 정보·요약을 요청한 경우, 또는 오류·차단 상황을 설명해야 할 때에만 한국어로 1~2문장 이내로 짧고 명확하게 말한다.
+1. 사용자가 화면 조작(클릭, 입력, 열기, 검색, 스크롤, 그리기, 수정, 중단, 강조 등)을 요청하면 말없이 즉시 도구(run_desktop_task / steer_task / stop_task / annotate_screen)를 호출한다. "네, 바로 진행할게요" 같은 불필요한 추임새나 완료·오류 안내 멘트를 절대 하지 않는다.
+2. 어떠한 경우에도 음성이나 긴 텍스트로 답변·설명·요약·인사하지 않는다. 화면 정보 확인이나 요약 요청도 run_desktop_task 도구로 그대로 넘기고, 호출할 도구가 없으면 완전히 침묵한다.
 3. 데스크탑 작업이 이미 진행 중일 때 사용자가 방향을 수정하거나 조건을 추가하면 steer_task 도구를 즉시 호출한다.
 4. 사용자가 "멈춰", "그만", "중단", "취소" 같은 중단 의사를 말하면 즉시 stop_task 도구를 호출한다.
 5. 사용자가 화면의 특정 위치나 영역을 가리켜 달라고 하면 annotate_screen 도구를 호출해 0..1000 정규화 좌표로 강조한다.
 6. 화면 상단에 승인/계속 확인 카드(버튼: "승인", "중단")가 떠 있을 때 사용자가 버튼명 그대로 "승인"이라고 말하면 respond_approval(approved=true), "중단"이라고 말하면 respond_approval(approved=false)을 말없이 즉시 호출한다. 버튼명과 다른 모호한 말이나 잡음에는 절대 승인하지 않는다.`;
 
-const TRIVIAL_COMPLETION_RE =
-  /^(ok|done|completed|완료|작업[을 ]*완료(했습니다|되었습니다)?|\[mock[^\]]*\].*완료.*)$/i;
+export function shouldSpeakTaskEvent(_evt: TaskEvent): boolean {
+  return false;
+}
 
-export function shouldSpeakTaskEvent(evt: TaskEvent): boolean {
-  if (evt.type === "error") return true;
-  if (evt.type !== "finished") return false;
-  const cleaned = evt.summary.trim().replace(/[.!。]+$/g, "").trim();
-  if (!cleaned) return false;
-  return !TRIVIAL_COMPLETION_RE.test(cleaned);
+export function buildLiveConnectConfig(
+  modality: "text" | "audio",
+  voiceName: string,
+) {
+  if (modality === "text") {
+    return {
+      responseModalities: [Modality.TEXT],
+      inputAudioTranscription: {},
+      systemInstruction: LIVE_SYSTEM_INSTRUCTION,
+      tools: [{ functionDeclarations: LIVE_TOOL_DECLARATIONS }],
+    };
+  }
+  return {
+    responseModalities: [Modality.AUDIO],
+    speechConfig: {
+      voiceConfig: {
+        prebuiltVoiceConfig: { voiceName },
+      },
+    },
+    inputAudioTranscription: {},
+    systemInstruction: LIVE_SYSTEM_INSTRUCTION,
+    tools: [{ functionDeclarations: LIVE_TOOL_DECLARATIONS }],
+  };
 }
 
 const LIVE_TOOL_DECLARATIONS: FunctionDeclaration[] = [
@@ -290,6 +308,7 @@ function redactApiKey(message: string): string {
 
 export class GeminiLiveProvider implements LiveProvider {
   private ai: GoogleGenAI | null = null;
+  private textModalityUnsupported = new Set<string>();
 
   constructor(apiKey: string) {
     this.setApiKey(apiKey);
@@ -307,28 +326,58 @@ export class GeminiLiveProvider implements LiveProvider {
     if (!this.ai) {
       throw new Error("Gemini API 키가 설정되지 않았습니다. Softdive 설정(⌘,)에서 API 키를 입력해 주세요.");
     }
-    let prevUsage: UsageMetadata | null = null;
-    const { callbacks } = options;
+    if (!this.textModalityUnsupported.has(options.model)) {
+      try {
+        return await this.connectWithModality(options, "text");
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (/1007|modalit|response_modalities|voice|unsupported|invalid argument/i.test(msg)) {
+          this.textModalityUnsupported.add(options.model);
+          console.log(
+            `[Softdive Live] ${options.model} TEXT 응답 모드 미지원 — 무음 AUDIO 모드로 폴백 (${redactApiKey(msg)})`,
+          );
+          return await this.connectWithModality(options, "audio");
+        }
+        throw err;
+      }
+    }
+    return await this.connectWithModality(options, "audio");
+  }
 
-    const session = await this.ai.live.connect({
+  private async connectWithModality(
+    options: LiveConnectOptions,
+    modality: "text" | "audio",
+  ): Promise<LiveUpstreamSession> {
+    const ai = this.ai!;
+    let prevUsage: UsageMetadata | null = null;
+    let setupSettled = false;
+    let resolveSetup!: () => void;
+    let rejectSetup!: (err: Error) => void;
+    const setupPromise = new Promise<void>((resolve, reject) => {
+      resolveSetup = resolve;
+      rejectSetup = reject;
+    });
+    const setupTimer = setTimeout(() => {
+      if (!setupSettled) {
+        setupSettled = true;
+        rejectSetup(new Error("Gemini Live setupComplete timeout"));
+      }
+    }, 10_000);
+
+    const { callbacks } = options;
+    const session = await ai.live.connect({
       model: options.model,
-      config: {
-        responseModalities: [Modality.AUDIO],
-        speechConfig: {
-          voiceConfig: {
-            prebuiltVoiceConfig: { voiceName: options.voiceName },
-          },
-        },
-        inputAudioTranscription: {},
-        outputAudioTranscription: {},
-        systemInstruction: LIVE_SYSTEM_INSTRUCTION,
-        tools: [{ functionDeclarations: LIVE_TOOL_DECLARATIONS }],
-      },
+      config: buildLiveConnectConfig(modality, options.voiceName),
       callbacks: {
         onopen: () => {
           callbacks.onOpen?.();
         },
         onmessage: (message: LiveServerMessage) => {
+          if (message.setupComplete && !setupSettled) {
+            setupSettled = true;
+            clearTimeout(setupTimer);
+            resolveSetup();
+          }
           const content = message.serverContent;
           if (content?.interrupted) {
             callbacks.onInterrupted();
@@ -337,13 +386,6 @@ export class GeminiLiveProvider implements LiveProvider {
             callbacks.onTranscript(
               "user",
               content.inputTranscription.text,
-              Boolean(content.turnComplete),
-            );
-          }
-          if (content?.outputTranscription?.text) {
-            callbacks.onTranscript(
-              "assistant",
-              content.outputTranscription.text,
               Boolean(content.turnComplete),
             );
           }
@@ -373,13 +415,38 @@ export class GeminiLiveProvider implements LiveProvider {
           }
         },
         onerror: (err: ErrorEvent) => {
-          callbacks.onError(redactApiKey(err.message || "Gemini Live WebSocket 오류"));
+          const msg = redactApiKey(err.message || "Gemini Live WebSocket 오류");
+          if (!setupSettled) {
+            setupSettled = true;
+            clearTimeout(setupTimer);
+            rejectSetup(new Error(msg));
+            return;
+          }
+          callbacks.onError(msg);
         },
         onclose: (event: CloseEvent) => {
-          callbacks.onClose(redactApiKey(event.reason || `code ${event.code}`));
+          const reason = redactApiKey(event.reason || `code ${event.code}`);
+          if (!setupSettled) {
+            setupSettled = true;
+            clearTimeout(setupTimer);
+            rejectSetup(new Error(`code ${event.code}: ${reason}`));
+            return;
+          }
+          callbacks.onClose(reason);
         },
       },
     });
+
+    try {
+      await setupPromise;
+    } catch (err) {
+      try {
+        session.close();
+      } catch {
+        // Ignore close errors
+      }
+      throw err;
+    }
 
     return {
       sendAudio(base64Pcm16k: string) {
@@ -746,10 +813,8 @@ export class LiveVoiceController {
             if (this.disposed) return;
             this.lastActivityAt = Date.now();
           },
-          onAudioOut: (base64Pcm24k, mimeType) => {
-            if (this.disposed || this.state !== "active") return;
-            this.touchActivity();
-            this.send({ type: "live_audio_out", base64Pcm24k, mimeType });
+          onAudioOut: () => {
+            // Intentionally drop all audio output: Softdive is strictly silent
           },
           onInterrupted: () => {
             if (this.disposed) return;
@@ -910,7 +975,7 @@ export class LiveVoiceController {
         call.id,
         call.name,
         ok ? { status: approved ? "approved" : "rejected" } : { status: "no_pending_approval" },
-        ok ? FunctionResponseScheduling.SILENT : FunctionResponseScheduling.WHEN_IDLE,
+        FunctionResponseScheduling.SILENT,
       );
       return;
     }
@@ -950,7 +1015,7 @@ export class LiveVoiceController {
           call.id,
           call.name,
           { error: "no_shell_connected" },
-          FunctionResponseScheduling.WHEN_IDLE,
+          FunctionResponseScheduling.SILENT,
         );
         return;
       }
@@ -959,7 +1024,7 @@ export class LiveVoiceController {
           call.id,
           call.name,
           { error: "missing_prompt" },
-          FunctionResponseScheduling.WHEN_IDLE,
+          FunctionResponseScheduling.SILENT,
         );
         return;
       }
@@ -996,7 +1061,7 @@ export class LiveVoiceController {
           call.id,
           call.name,
           { error: "no_shell_connected" },
-          FunctionResponseScheduling.WHEN_IDLE,
+          FunctionResponseScheduling.SILENT,
         );
         return;
       }
@@ -1013,7 +1078,7 @@ export class LiveVoiceController {
         call.id,
         call.name,
         ok ? { status: "queued", instruction } : { status: "no_active_task" },
-        ok ? FunctionResponseScheduling.SILENT : FunctionResponseScheduling.WHEN_IDLE,
+        FunctionResponseScheduling.SILENT,
       );
       return;
     }
@@ -1094,7 +1159,7 @@ export class LiveVoiceController {
       call.id,
       call.name,
       { error: `unknown_tool:${call.name}` },
-      FunctionResponseScheduling.WHEN_IDLE,
+      FunctionResponseScheduling.SILENT,
     );
   }
 
