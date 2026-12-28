@@ -14,6 +14,7 @@ import {
 } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
+import { AgyAcpClient } from "./acp-client.ts";
 import type { SoftdiveConfig } from "./config.ts";
 
 export type ActionProviderId = "antigravity" | "claude";
@@ -130,15 +131,22 @@ export const PROVIDER_MODEL_CATALOG: Record<ActionProviderId, ProviderModelOptio
 };
 
 export const SOFTDIVE_CLI_SYSTEM_PROMPT = [
-  "You control the user's macOS desktop strictly through Softdive MCP tools (screen_observe, screen_act, browser_dom_act).",
+  "You control the user's macOS desktop strictly through Softdive MCP tools (`screen_observe`, `screen_act`, `browser_dom_act`).",
+  "Do NOT call read_file on MCP schema JSON files — all Softdive MCP tool parameters are defined below:",
+  "- `softdive.screen_observe`: `{ preferDom?: boolean, display?: number }` — captures current macOS screen (1-based `display` for multi-monitor) and optional browser DOM snapshot.",
+  "- `softdive.screen_act`: `{ display?: number, skip_screenshot?: boolean, actions: Array<{ action: 'click'|'double_click'|'right_click'|'move'|'drag'|'draw_path'|'type'|'key_combo'|'scroll'|'wait', x?: number, y?: number, end_x?: number, end_y?: number, points?: Array<{x:number,y:number}>, text?: string, press_enter?: boolean, clear_before_typing?: boolean, keys?: string, direction?: 'up'|'down'|'left'|'right', amount?: number, duration_ms?: number, risk?: 'safe'|'irreversible', risk_reason?: string }> }` — coordinates are normalized 0..1000. Set `skip_screenshot: true` on intermediate batches to avoid redundant captures; omit/false on the final step to verify.",
+  "- `softdive.browser_dom_act`: `{ mode?: 'snapshot'|'act', actions?: Array<{ op: 'click'|'fill'|'select'|'press'|'goto'|'scroll'|'scroll_collect'|'wait'|'wait_for', ref?: string, value?: string, key?: string, url?: string, direction?: 'down'|'up', amount?: number, durationMs?: number, matchText?: string, matchRole?: 'input'|'search'|'button'|'link'|'select'|'any', times?: number, timeoutMs?: number, intent: string }>, risk?: 'safe'|'irreversible', risk_reason?: string }` — fastest zero-screenshot control on web pages.",
+  "",
+  "Rules:",
   "- Act immediately and concisely; do NOT write verbose narration or filler.",
-  "- Start with screen_observe (or browser_dom_act when working in a browser). Prefer browser_dom_act on web pages to stay fast and conserve quota.",
-  "- Batch multiple consecutive steps in a single screen_act or browser_dom_act call when predictable.",
-  "- For curves, circles, arcs, or multi-segment strokes, use screen_act action='draw_path' with points=[{x,y},...] instead of short straight drags.",
-  "- When multiple displays are listed by screen_observe, pass display=1|2|... to screen_observe and screen_act to view or act on a specific monitor.",
+  "- If an initial screenshot is already attached to the prompt, act right away without calling `screen_observe` first.",
+  "- Prefer `browser_dom_act` on web pages to stay fast and conserve quota.",
+  "- Batch multiple consecutive steps in a single `screen_act` or `browser_dom_act` call when predictable.",
+  "- For curves, circles, arcs, or multi-segment strokes, use `screen_act` `action='draw_path'` with `points=[{x,y},...]` (up to 32 points per stroke) instead of short straight drags. Batch intermediate strokes with `skip_screenshot: true` and inspect after major phases to refine proportions and details.",
+  "- When multiple displays are listed, pass `display=1|2|...` to view or act on a specific monitor.",
   "- If any tool response includes '[사용자 실시간 수정 지시]', immediately apply that new user instruction from the current screen without repeating prior steps.",
-  "- Set risk='irreversible' and a brief Korean risk_reason before payment, deletion, or final submission.",
-  "- When the task is complete, reply with a single short Korean confirmation line (no extra fluff).",
+  "- Set `risk='irreversible'` and a brief Korean `risk_reason` before payment, deletion, or final submission.",
+  "- Always verify the requested outcome actually took effect on screen before declaring completion, then reply with a single short Korean confirmation line.",
 ].join("\n");
 
 const DEFAULT_SELECTION: ProviderSelection = {
@@ -977,15 +985,6 @@ interface LineReadableStream {
   buffer: string;
 }
 
-interface WarmAgyProcess extends LineReadableStream {
-  model: string;
-  proc: Bun.Subprocess<"pipe", "pipe", "pipe">;
-  spawnedAt: number;
-  ready: Promise<void>;
-  isReady: boolean;
-  dead: boolean;
-}
-
 interface WarmClaudeProcess extends LineReadableStream {
   model: string;
   effort: "low" | "medium" | "high";
@@ -1247,7 +1246,7 @@ export class CliTaskRunner {
   private readonly manager: ProviderManager;
   private readonly maxSessionLogBytes: number;
   private readonly pruning = new Set<ActionProviderId>();
-  private warmAgy: WarmAgyProcess | null = null;
+  private readonly acpClient: AgyAcpClient;
   private warmClaude: WarmClaudeProcess | null = null;
   private activeProc: { kill: (sig?: number | NodeJS.Signals) => void } | null = null;
   private readonly maxWarmAgeMs = 10 * 60_000;
@@ -1256,6 +1255,57 @@ export class CliTaskRunner {
   constructor(manager: ProviderManager, options?: CliTaskRunnerOptions) {
     this.manager = manager;
     this.maxSessionLogBytes = options?.maxSessionLogBytes ?? DEFAULT_MAX_SESSION_LOG_BYTES;
+    this.acpClient = new AgyAcpClient({
+      agyBinary: () => this.manager.getAgyBinary(),
+      agyHome: this.manager.agyHome,
+      workspaceDir: this.manager.agyWorkspace,
+      maxWarmAgeMs: this.maxWarmAgeMs,
+      getMcpServers: () => this.readAgyMcpServers(),
+      onSessionConsumed: () => {
+        if (!this.disposed) {
+          this.replenishActivePrimary();
+        }
+      },
+    });
+  }
+
+  private readAgyMcpServers(): Array<{
+    name: string;
+    command: string;
+    args: string[];
+    env?: Array<{ name: string; value: string }>;
+  }> {
+    const cfgPath = join(this.manager.agyHome, ".gemini/config/mcp_config.json");
+    try {
+      if (!existsSync(cfgPath)) return [];
+      const raw = JSON.parse(readFileSync(cfgPath, "utf8")) as {
+        mcpServers?: Record<
+          string,
+          { command?: string; args?: string[]; env?: Record<string, string> }
+        >;
+      };
+      const servers: Array<{
+        name: string;
+        command: string;
+        args: string[];
+        env?: Array<{ name: string; value: string }>;
+      }> = [];
+      for (const [name, entry] of Object.entries(raw.mcpServers ?? {})) {
+        if (!entry.command) continue;
+        const envList = entry.env
+          ? Object.entries(entry.env).map(([k, v]) => ({ name: k, value: String(v) }))
+          : undefined;
+        servers.push({
+          name,
+          command: entry.command,
+          args: Array.isArray(entry.args) ? entry.args : [],
+          ...(envList && envList.length > 0 ? { env: envList } : {}),
+        });
+      }
+      return servers;
+    } catch {
+      return [];
+    }
   }
 
   public async pruneSessionLogs(provider?: ActionProviderId): Promise<void> {
@@ -1307,27 +1357,10 @@ export class CliTaskRunner {
 
   public prewarmAgy(model: string, effort: ReasoningEffort = "high"): void {
     if (this.disposed) return;
-    const agy = this.manager.getAgyBinary();
-    if (!agy) return;
+    if (!this.manager.getAgyBinary()) return;
+    mkdirSync(this.manager.agyWorkspace, { recursive: true });
     const { modelArg } = resolveCliModelInvocation("antigravity", model, effort);
-    if (
-      this.warmAgy &&
-      !this.warmAgy.dead &&
-      this.warmAgy.model === modelArg &&
-      Date.now() - this.warmAgy.spawnedAt < this.maxWarmAgeMs
-    ) {
-      return;
-    }
-    this.killWarmAgy();
-    try {
-      const warm = this.spawnWarmAgy(agy, modelArg);
-      this.warmAgy = warm;
-      warm.ready.catch(() => {
-        if (this.warmAgy === warm) this.warmAgy = null;
-      });
-    } catch {
-      this.warmAgy = null;
-    }
+    this.acpClient.prewarm(modelArg);
   }
 
   public prewarmClaude(model: string, effort: ReasoningEffort = "high"): void {
@@ -1355,7 +1388,7 @@ export class CliTaskRunner {
 
   public clearWarmPool(provider?: ActionProviderId): void {
     if (!provider || provider === "antigravity") {
-      this.killWarmAgy();
+      this.acpClient.clearStandby();
     }
     if (!provider || provider === "claude") {
       this.killWarmClaude();
@@ -1363,11 +1396,11 @@ export class CliTaskRunner {
   }
 
   public getWarmStatus(): WarmPoolStatus {
-    if (this.warmAgy && !this.warmAgy.dead) {
+    if (this.acpClient.isReady()) {
       return {
         provider: "antigravity",
-        ready: this.warmAgy.isReady,
-        model: this.warmAgy.model,
+        ready: true,
+        model: this.acpClient.getWarmModel(),
       };
     }
     if (this.warmClaude && !this.warmClaude.dead) {
@@ -1392,94 +1425,19 @@ export class CliTaskRunner {
 
   private isStandbyMatchingPrimary(): boolean {
     const sel = this.manager.getSelection();
-    if (sel.actionProvider === "antigravity" && this.warmAgy && !this.warmAgy.dead) {
+    if (sel.actionProvider === "antigravity") {
       const { modelArg } = resolveCliModelInvocation("antigravity", sel.actionModel, sel.actionEffort);
-      return (
-        this.warmAgy.model === modelArg &&
-        Date.now() - this.warmAgy.spawnedAt < this.maxWarmAgeMs
-      );
+      return this.acpClient.isReady() && this.acpClient.getWarmModel() === modelArg;
     }
     if (sel.actionProvider === "claude" && this.warmClaude && !this.warmClaude.dead) {
       const { modelArg, effortArg } = resolveCliModelInvocation("claude", sel.actionModel, sel.actionEffort);
       return (
         this.warmClaude.model === modelArg &&
-        this.warmClaude.effort === (effortArg ?? "low") &&
+        this.warmClaude.effort === (effortArg ?? "high") &&
         Date.now() - this.warmClaude.spawnedAt < this.maxWarmAgeMs
       );
     }
     return false;
-  }
-
-  private spawnWarmAgy(agy: string, model: string): WarmAgyProcess {
-    mkdirSync(this.manager.agyWorkspace, { recursive: true });
-    const proc = Bun.spawn(
-      [
-        agy,
-        "--input-format",
-        "stream-json",
-        "--output-format",
-        "stream-json",
-        "--disable-slash-commands",
-        "--dangerously-skip-permissions",
-        "--model",
-        model,
-      ],
-      {
-        env: { ...process.env, HOME: this.manager.agyHome },
-        cwd: this.manager.agyWorkspace,
-        stdin: "pipe",
-        stdout: "pipe",
-        stderr: "pipe",
-      },
-    ) as Bun.Subprocess<"pipe", "pipe", "pipe">;
-    const reader = proc.stdout.getReader();
-    const decoder = new TextDecoder();
-    const warm: WarmAgyProcess = {
-      model,
-      proc,
-      reader,
-      decoder,
-      buffer: "",
-      spawnedAt: Date.now(),
-      ready: Promise.resolve(),
-      isReady: false,
-      dead: false,
-    };
-
-    void proc.exited.then(() => {
-      warm.dead = true;
-      warm.isReady = false;
-      if (this.warmAgy === warm) this.warmAgy = null;
-    });
-
-    warm.ready = (async () => {
-      const started = Date.now();
-      while (Date.now() - started < 20_000) {
-        const line = await this.readNextLine(warm);
-        if (line === null) {
-          warm.dead = true;
-          throw new Error("agy 프로세스가 초기화 전에 종료되었습니다.");
-        }
-        try {
-          const obj = JSON.parse(line) as { event?: string };
-          if (obj.event === "init") {
-            warm.isReady = true;
-            return;
-          }
-        } catch {
-          // Ignore non-JSON lines
-        }
-      }
-      warm.dead = true;
-      try {
-        proc.kill();
-      } catch {
-        // Ignore
-      }
-      throw new Error("agy 초기화 타임아웃");
-    })();
-
-    return warm;
   }
 
   private spawnWarmClaude(
@@ -1554,21 +1512,7 @@ export class CliTaskRunner {
   }
 
   private killWarmAgy(): void {
-    const warm = this.warmAgy;
-    this.warmAgy = null;
-    if (!warm) return;
-    warm.dead = true;
-    warm.isReady = false;
-    try {
-      warm.proc.stdin.end();
-    } catch {
-      // Ignore
-    }
-    try {
-      warm.proc.kill("SIGTERM");
-    } catch {
-      // Ignore
-    }
+    this.acpClient.clearStandby();
   }
 
   private killWarmClaude(): void {
@@ -1593,6 +1537,8 @@ export class CliTaskRunner {
     model: string;
     effort?: ReasoningEffort;
     prompt: string;
+    initialScreenshotBase64?: string;
+    initialScreenshotMimeType?: string;
     signal: AbortSignal;
   }): Promise<{ summary: string; modelLabel: string }> {
     const effort: ReasoningEffort = opts.effort ?? "high";
@@ -1600,7 +1546,13 @@ export class CliTaskRunner {
     const modelLabel = resolveProviderLabel(opts.provider, opts.model, effort);
     if (opts.provider === "antigravity") {
       return {
-        summary: await this.runAgyTask(invocation.modelArg, opts.prompt, opts.signal),
+        summary: await this.runAgyTask(
+          invocation.modelArg,
+          opts.prompt,
+          opts.signal,
+          opts.initialScreenshotBase64,
+          opts.initialScreenshotMimeType,
+        ),
         modelLabel,
       };
     }
@@ -1619,101 +1571,22 @@ export class CliTaskRunner {
     model: string,
     prompt: string,
     signal: AbortSignal,
+    initialScreenshotBase64?: string,
+    initialScreenshotMimeType?: string,
   ): Promise<string> {
-    const agy = this.manager.getAgyBinary();
-    if (!agy) {
+    if (!this.manager.getAgyBinary()) {
       throw new Error("Antigravity CLI(agy)가 설치되어 있지 않습니다.");
     }
-
-    let warm: WarmAgyProcess;
-    const isFreshWarmHit =
-      this.warmAgy !== null &&
-      !this.warmAgy.dead &&
-      this.warmAgy.model === model &&
-      Date.now() - this.warmAgy.spawnedAt < this.maxWarmAgeMs;
-
-    if (isFreshWarmHit) {
-      warm = this.warmAgy!;
-      this.warmAgy = null;
-      console.log(`[Softdive] cli-warm-hit provider=antigravity model=${model}`);
-      // Immediately replenish standby so steer / queued / next task pays 0 boot cost
-      this.replenishActivePrimary();
-    } else {
-      if (this.warmAgy && (this.warmAgy.dead || Date.now() - this.warmAgy.spawnedAt >= this.maxWarmAgeMs)) {
-        this.killWarmAgy();
-      }
-      console.log(`[Softdive] cli-cold-start provider=antigravity model=${model}`);
-      warm = this.spawnWarmAgy(agy, model);
-    }
-
-    this.activeProc = warm.proc;
-    const onAbort = () => {
-      warm.dead = true;
-      try {
-        warm.proc.kill("SIGTERM");
-      } catch {
-        // Ignore
-      }
-    };
-    signal.addEventListener("abort", onAbort, { once: true });
-
+    mkdirSync(this.manager.agyWorkspace, { recursive: true });
     try {
-      await warm.ready;
-      if (signal.aborted) {
-        throw new Error("작업이 중단되었습니다.");
-      }
-
-      const payload =
-        JSON.stringify({ event: "user", message: { content: prompt } }) + "\n";
-      warm.proc.stdin.write(payload);
-      await warm.proc.stdin.flush();
-
-      while (true) {
-        const line = await this.readNextLine(warm);
-        if (line === null) {
-          if (signal.aborted) {
-            throw new Error("작업이 중단되었습니다.");
-          }
-          const stderrText = await new Response(warm.proc.stderr).text().catch(() => "");
-          throw new Error(
-            stderrText.trim() || "Antigravity CLI 실행 중 프로세스가 종료되었습니다.",
-          );
-        }
-        let parsed: {
-          event?: string;
-          result?: { status?: string; response?: string; error?: string };
-        };
-        try {
-          parsed = JSON.parse(line);
-        } catch {
-          continue;
-        }
-        if (parsed.event === "result") {
-          if (parsed.result?.status && parsed.result.status !== "SUCCESS") {
-            throw new Error(
-              parsed.result.error || `Antigravity 실행 실패 (${parsed.result.status})`,
-            );
-          }
-          return (parsed.result?.response ?? "").trim() || "완료되었습니다.";
-        }
-      }
+      return await this.acpClient.runTask({
+        modelId: model,
+        prompt,
+        initialScreenshotBase64,
+        initialScreenshotMimeType,
+        signal,
+      });
     } finally {
-      signal.removeEventListener("abort", onAbort);
-      if (this.activeProc === warm.proc) {
-        this.activeProc = null;
-      }
-      // Recycle consumed session after each task to prevent screenshot accumulation
-      warm.dead = true;
-      try {
-        warm.proc.stdin.end();
-      } catch {
-        // Ignore
-      }
-      try {
-        warm.proc.kill("SIGTERM");
-      } catch {
-        // Ignore
-      }
       void this.pruneSessionLogs("antigravity");
       if (!this.disposed && !this.isStandbyMatchingPrimary()) {
         this.replenishActivePrimary();
@@ -1848,7 +1721,8 @@ export class CliTaskRunner {
 
   public dispose(): void {
     this.disposed = true;
-    this.clearWarmPool();
+    this.acpClient.dispose();
+    this.clearWarmPool("claude");
     if (this.activeProc) {
       try {
         this.activeProc.kill("SIGTERM");

@@ -48,6 +48,10 @@ export const SOFTDIVE_MCP_TOOLS = [
           type: "number",
           description: "Optional 1-based display index for coordinates. Defaults to the last observed display.",
         },
+        skip_screenshot: {
+          type: "boolean",
+          description: "Set true on intermediate multi-stroke batches to skip post-action screenshot capture; omit/false on the final step to verify.",
+        },
         actions: {
           type: "array",
           minItems: 1,
@@ -344,6 +348,7 @@ export async function handleMcpRequest(
           {
             actions: Array.isArray(args.actions) ? args.actions : [],
             ...(typeof args.display === "number" ? { display: args.display } : {}),
+            ...(args.skip_screenshot ? { skipScreenshot: true } : {}),
           },
           fetchImpl,
         );

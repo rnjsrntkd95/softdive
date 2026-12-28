@@ -188,7 +188,8 @@ describe("silent-action mode", () => {
       });
       const budget = new BudgetTracker({ filePath: join(dir, "usage.json"), warnUsd: 30, limitUsd: 35 });
 
-      const session = new TaskSession({
+      let session!: TaskSession;
+      session = new TaskSession({
         config,
         provider: new MockComputerUseProvider(),
         budget,
@@ -201,7 +202,22 @@ describe("silent-action mode", () => {
           escalationModel: "gemini-4-carbon",
           escalationEffort: "low",
         }),
-        send: () => {},
+        send: (msg) => {
+          if (msg.type === "capture_screenshot") {
+            queueMicrotask(() =>
+              session.handleShellMessage({
+                type: "screenshot_result",
+                requestId: msg.requestId,
+                base64Jpeg: "",
+                frameHash: "h1",
+                activeApp: "Finder",
+                windowId: "w1",
+                screenWidth: 1440,
+                screenHeight: 900,
+              }),
+            );
+          }
+        },
         runExternalTask: async ({ prompt }) => {
           return { summary: `처리됨: ${prompt.split("\n")[0]}`, modelLabel: "AGY" };
         },

@@ -176,6 +176,7 @@ export class TaskSession {
     model: string;
     effort: ReasoningEffort;
     prompt: string;
+    initialScreenshotBase64?: string;
     signal: AbortSignal;
   }) => Promise<{ summary: string; modelLabel: string }>;
   private externalAbortController: AbortController | null = null;
@@ -264,6 +265,7 @@ export class TaskSession {
       model: string;
       effort: ReasoningEffort;
       prompt: string;
+      initialScreenshotBase64?: string;
       signal: AbortSignal;
     }) => Promise<{ summary: string; modelLabel: string }>;
     onTaskEvent?: (evt: TaskEvent) => void;
@@ -674,12 +676,12 @@ export class TaskSession {
     });
   }
 
-  private async captureScreenshot(display?: number) {
+  private async captureScreenshot(display?: number, timeoutMs = 15_000) {
     const requestId = this.nextRequestId("shot");
     const promise = this.waitForResponse(
       this.pendingScreenshots,
       requestId,
-      15_000,
+      timeoutMs,
       "screenshot_result",
     );
     this.send({
@@ -2750,17 +2752,40 @@ export class TaskSession {
       const maxPasses = 12;
       let finalOutcome: { summary: string; modelLabel: string } | null = null;
 
+      let initialScreenshotBase64: string | undefined;
+      let initialScreenMeta = "";
+      if (selection.actionProvider === "antigravity") {
+        try {
+          const initialShot = await this.captureScreenshot(undefined, 2_000);
+          if (initialShot.base64Jpeg) {
+            initialScreenshotBase64 = initialShot.base64Jpeg;
+            const listStr =
+              this.knownDisplays.length > 1
+                ? ` | Displays: ${this.knownDisplays.map((d) => `[${d.index}] ${d.width}x${d.height} @ ${d.originX},${d.originY}${d.isMain ? " (main)" : ""}`).join(", ")}`
+                : "";
+            initialScreenMeta = `\n[초기 화면 첨부됨: Active app=${initialShot.activeApp} | Display=#${this.activeDisplay.index} (${this.activeDisplay.width}x${this.activeDisplay.height} @ ${this.activeDisplay.originX},${this.activeDisplay.originY})${listStr}] — 첫 화면이 이미 첨부되어 있으므로 screen_observe 없이 바로 조작할 수 있습니다.`;
+          }
+        } catch {
+          // Graceful fallback: model can call screen_observe manually
+        }
+      }
+
       while (passCount < maxPasses) {
         if (this.pendingSteering.length > 0) {
           appliedSteers.push(...this.pendingSteering.splice(0));
         }
 
-        const passPrompt = buildCliTaskPrompt({
+        const basePrompt = buildCliTaskPrompt({
           originalPrompt: prompt,
           recentContext,
           executedActions: passCount > 0 ? mcpState.executedActions : undefined,
           steeringInstructions: appliedSteers,
         });
+        const passPrompt =
+          passCount === 0 && initialScreenMeta
+            ? `${basePrompt}${initialScreenMeta}`
+            : basePrompt;
+        const passInitialShot = passCount === 0 ? initialScreenshotBase64 : undefined;
         passCount += 1;
 
         const passOutcome = await this.runExternalTask!({
@@ -2769,6 +2794,7 @@ export class TaskSession {
           model: selection.actionModel,
           effort: selection.actionEffort,
           prompt: passPrompt,
+          initialScreenshotBase64: passInitialShot,
           signal: outerCtrl.signal,
         });
 
@@ -2951,6 +2977,7 @@ export class TaskSession {
   public async mcpExecuteActionBatch(
     rawActions: Array<Record<string, unknown>>,
     display?: number,
+    skipScreenshot = false,
   ): Promise<{
     ok: boolean;
     error?: string;
@@ -3012,7 +3039,18 @@ export class TaskSession {
             };
           }
           if (this.pendingSteering.length > 0) {
-            const postShot = await this.captureScreenshot(target.index);
+            if (skipScreenshot && this.pendingSteering.length === 0) {
+          return {
+            ok: true,
+            executed,
+            total: rawActions.length,
+            summary: `Executed ${executed}/${rawActions.length}: ${doneNotes.join(" -> ")} (screenshot skipped)`,
+            ...displayMeta(),
+            steeringNote: this.drainPendingSteeringNote(),
+          };
+        }
+
+        const postShot = await this.captureScreenshot(target.index);
             const steeringNote = this.drainPendingSteeringNote();
             return {
               ok: true,
@@ -3050,7 +3088,18 @@ export class TaskSession {
             if (!approved) {
               if (this.cliMcpState?.steeredApproval || this.pendingSteering.length > 0) {
                 if (this.cliMcpState) this.cliMcpState.steeredApproval = false;
-                const postShot = await this.captureScreenshot(target.index);
+                if (skipScreenshot && this.pendingSteering.length === 0) {
+          return {
+            ok: true,
+            executed,
+            total: rawActions.length,
+            summary: `Executed ${executed}/${rawActions.length}: ${doneNotes.join(" -> ")} (screenshot skipped)`,
+            ...displayMeta(),
+            steeringNote: this.drainPendingSteeringNote(),
+          };
+        }
+
+        const postShot = await this.captureScreenshot(target.index);
                 const steeringNote = this.drainPendingSteeringNote();
                 return {
                   ok: true,
@@ -3078,7 +3127,18 @@ export class TaskSession {
             }
           }
           if (this.pendingSteering.length > 0) {
-            const postShot = await this.captureScreenshot(target.index);
+            if (skipScreenshot && this.pendingSteering.length === 0) {
+          return {
+            ok: true,
+            executed,
+            total: rawActions.length,
+            summary: `Executed ${executed}/${rawActions.length}: ${doneNotes.join(" -> ")} (screenshot skipped)`,
+            ...displayMeta(),
+            steeringNote: this.drainPendingSteeringNote(),
+          };
+        }
+
+        const postShot = await this.captureScreenshot(target.index);
             const steeringNote = this.drainPendingSteeringNote();
             return {
               ok: true,
@@ -3133,6 +3193,17 @@ export class TaskSession {
             this.cliMcpState.failedCount = 0;
             this.cliMcpState.executedActions.push(mapped.params.intent || mapped.action);
           }
+        }
+
+        if (skipScreenshot && this.pendingSteering.length === 0) {
+          return {
+            ok: true,
+            executed,
+            total: rawActions.length,
+            summary: `Executed ${executed}/${rawActions.length}: ${doneNotes.join(" -> ")} (screenshot skipped)`,
+            ...displayMeta(),
+            steeringNote: this.drainPendingSteeringNote(),
+          };
         }
 
         const postShot = await this.captureScreenshot(target.index);

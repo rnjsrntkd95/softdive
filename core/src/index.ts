@@ -430,9 +430,13 @@ export function startSoftdiveServer(
         if (!latestSession) {
           return jsonCors({ ok: false, error: "no_shell_connected" }, { status: 409 });
         }
-        let body: { actions?: Array<Record<string, unknown>>; display?: number } = {};
+        let body: {
+          actions?: Array<Record<string, unknown>>;
+          display?: number;
+          skipScreenshot?: boolean;
+        } = {};
         try {
-          body = (await req.json()) as { actions?: Array<Record<string, unknown>>; display?: number };
+          body = (await req.json()) as typeof body;
         } catch {
           return jsonCors({ ok: false, error: "invalid_json" }, { status: 400 });
         }
@@ -440,6 +444,7 @@ export function startSoftdiveServer(
           await latestSession.mcpExecuteActionBatch(
             body.actions ?? [],
             typeof body.display === "number" ? body.display : undefined,
+            Boolean(body.skipScreenshot),
           ),
         );
       }
@@ -602,12 +607,20 @@ export function startSoftdiveServer(
           domBridge,
           isHybridDomEnabled: () => hybridDomEnabled,
           getActiveActionSelection: () => providerManager.getSelection(),
-          runExternalTask: async ({ provider: cliProvider, model, effort, prompt, signal }) => {
+          runExternalTask: async ({
+            provider: cliProvider,
+            model,
+            effort,
+            prompt,
+            initialScreenshotBase64,
+            signal,
+          }) => {
             return await cliRunner.runTask({
               provider: cliProvider,
               model,
               effort,
               prompt,
+              initialScreenshotBase64,
               signal,
             });
           },

@@ -13,6 +13,7 @@ import {
   pruneClaudeSessionLogs,
   resolveCliModelInvocation,
   resolveProviderLabel,
+  SOFTDIVE_CLI_SYSTEM_PROMPT,
   type ProviderSelection,
 } from "../src/cli-runner.ts";
 import { loadConfig } from "../src/config.ts";
@@ -916,8 +917,11 @@ function writeMockAgyScript(dir: string, logPath: string): string {
 import json, os, shutil, sys, time
 log_path = ${JSON.stringify(logPath)}
 args = sys.argv[1:]
-with open(log_path, "a", encoding="utf-8") as f:
-    f.write(json.dumps({"kind": "spawn", "args": args}) + "\\n")
+def log(entry):
+    with open(log_path, "a", encoding="utf-8") as f:
+        f.write(json.dumps(entry) + "\\n")
+
+log({"kind": "spawn", "args": args})
 if len(args) >= 3 and args[0] == "conversations" and args[1] == "clean":
     home = os.environ.get("HOME", "")
     conv_dir = os.path.join(home, ".gemini", "antigravity-cli", "conversations")
@@ -936,16 +940,62 @@ if len(args) >= 3 and args[0] == "conversations" and args[1] == "clean":
         if os.path.isdir(bdir):
             shutil.rmtree(bdir)
     sys.exit(0)
-print(json.dumps({"event": "init"}), flush=True)
+
+session_seq = 0
+models = {}
 for line in sys.stdin:
     line = line.strip()
     if not line:
         continue
     obj = json.loads(line)
-    prompt = obj.get("message", {}).get("content", "")
-    if "SLOW" in prompt:
-        time.sleep(0.25)
-    print(json.dumps({"event": "result", "result": {"status": "SUCCESS", "response": "AGY:" + prompt}}), flush=True)
+    method = obj.get("method")
+    msg_id = obj.get("id")
+    params = obj.get("params") or {}
+    if method == "initialize":
+        print(json.dumps({
+            "jsonrpc": "2.0",
+            "id": msg_id,
+            "result": {
+                "protocolVersion": 1,
+                "agentCapabilities": {"promptCapabilities": {"image": True}},
+            },
+        }), flush=True)
+    elif method == "session/new":
+        session_seq += 1
+        sid = f"sess-{session_seq}"
+        models[sid] = "default"
+        log({"kind": "session_new", "sessionId": sid, "mcpServers": params.get("mcpServers", [])})
+        print(json.dumps({"jsonrpc": "2.0", "id": msg_id, "result": {"sessionId": sid}}), flush=True)
+    elif method == "session/set_model":
+        sid = params.get("sessionId")
+        mid = params.get("modelId")
+        models[sid] = mid
+        log({"kind": "set_model", "sessionId": sid, "modelId": mid})
+        print(json.dumps({"jsonrpc": "2.0", "id": msg_id, "result": {}}), flush=True)
+    elif method == "session/cancel":
+        log({"kind": "cancel", "sessionId": params.get("sessionId")})
+    elif method == "session/prompt":
+        sid = params.get("sessionId")
+        parts = params.get("prompt") or []
+        has_img = any(p.get("type") == "image" for p in parts)
+        text = "".join(p.get("text", "") for p in parts if p.get("type") == "text")
+        log({"kind": "prompt", "sessionId": sid, "model": models.get(sid), "hasImage": has_img, "text": text})
+        if "HANG" in text:
+            time.sleep(0.4)
+            print(json.dumps({"jsonrpc": "2.0", "id": msg_id, "result": {"stopReason": "cancelled"}}), flush=True)
+            continue
+        if "SLOW" in text:
+            time.sleep(0.15)
+        reply = f"AGY:{models.get(sid)}:{'IMG:' if has_img else ''}{text}"
+        print(json.dumps({
+            "jsonrpc": "2.0",
+            "method": "session/update",
+            "params": {
+                "sessionId": sid,
+                "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": reply}},
+            },
+        }), flush=True)
+        print(json.dumps({"jsonrpc": "2.0", "id": msg_id, "result": {"stopReason": "end_turn"}}), flush=True)
 `;
   writeFileSync(scriptPath, source, "utf8");
   chmodSync(scriptPath, 0o755);
@@ -1004,7 +1054,7 @@ async function waitFor(
 }
 
 describe("CliTaskRunner warm standby pool", () => {
-  test("prewarms agy, replenishes immediately during active task, and preserves primary warm standby during escalation", async () => {
+  test("reuses one persistent agy acp process, prewarms & switches sessions, attaches inline screenshot, and sends session/cancel on abort", async () => {
     const dir = makeTmpDir();
     const logPath = join(dir, "agy-log.jsonl");
     const mockAgy = writeMockAgyScript(dir, logPath);
@@ -1017,56 +1067,63 @@ describe("CliTaskRunner warm standby pool", () => {
     mgr.select({
       actionProvider: "antigravity",
       actionModel: "gemini-helium",
-      actionEffort: "low",
+      actionEffort: "high",
     });
     const runner = new CliTaskRunner(mgr);
     try {
-      runner.prewarm("antigravity", "gemini-helium", "low");
+      runner.prewarm("antigravity", "gemini-helium", "high");
       await waitFor(() => runner.getWarmStatus().ready === true);
       expect(runner.getWarmStatus()).toEqual({
         provider: "antigravity",
         ready: true,
-        model: "gemini-helium-low",
+        model: "gemini-helium-high",
       });
-      expect(readSpawnLog(logPath).length).toBe(1);
 
-      // Start a slow primary task: replacement standby must spawn BEFORE task finishes
-      const task1Promise = runner.runTask({
+      const task1 = await runner.runTask({
         provider: "antigravity",
         model: "gemini-helium",
-        effort: "low",
-        prompt: "SLOW-1",
-        signal: new AbortController().signal,
-      });
-      await waitFor(() => readSpawnLog(logPath).length >= 2);
-      expect(readSpawnLog(logPath).length).toBe(2);
-      const task1 = await task1Promise;
-      expect(task1.summary).toBe("AGY:SLOW-1");
-
-      // Escalated cold task must NOT consume or kill the ready primary standby
-      const esc = await runner.runTask({
-        provider: "antigravity",
-        model: "gemini-4-carbon",
         effort: "high",
-        prompt: "ESC-1",
+        prompt: "SLOW-1",
+        initialScreenshotBase64: "AAAA",
         signal: new AbortController().signal,
       });
-      expect(esc.summary).toBe("AGY:ESC-1");
-      expect(readSpawnLog(logPath).length).toBe(3);
-      expect(runner.getWarmStatus().provider).toBe("antigravity");
-      expect(runner.getWarmStatus().model).toBe("gemini-helium-low");
+      expect(task1.summary).toBe("AGY:gemini-helium-high:IMG:SLOW-1");
 
-      // Follow-up primary task consumes the preserved warm standby (spawn #4 is replenishment)
+      // Standby session replenishes immediately on the SAME ACP process
+      await waitFor(() => runner.getWarmStatus().ready === true);
+
+      // Switching model reuses the warm standby session via session/set_model
       const task2 = await runner.runTask({
         provider: "antigravity",
-        model: "gemini-helium",
-        effort: "low",
+        model: "gemini-4-carbon",
+        effort: "medium",
         prompt: "FAST-2",
         signal: new AbortController().signal,
       });
-      expect(task2.summary).toBe("AGY:FAST-2");
-      await waitFor(() => readSpawnLog(logPath).length >= 4);
-      expect(readSpawnLog(logPath).length).toBe(4);
+      expect(task2.summary).toBe("AGY:gemini-4-carbon-medium:FAST-2");
+
+      // Abort sends session/cancel cleanly
+      const ctrl = new AbortController();
+      const hangPromise = runner.runTask({
+        provider: "antigravity",
+        model: "gemini-helium",
+        effort: "high",
+        prompt: "HANG-3",
+        signal: ctrl.signal,
+      });
+      setTimeout(() => ctrl.abort(), 50);
+      await expect(hangPromise).rejects.toThrow("중단");
+
+      await waitFor(() =>
+        (readSpawnLog(logPath) as Array<{ kind: string }>).some((e) => e.kind === "cancel"),
+      );
+      const entries = readSpawnLog(logPath) as Array<{ kind: string; args?: string[]; modelId?: string }>;
+      // Only ONE persistent `agy acp` process spawned across all 3 tasks!
+      const spawns = entries.filter((e) => e.kind === "spawn");
+      expect(spawns.length).toBe(1);
+      expect(spawns[0]!.args).toContain("acp");
+      expect(spawns[0]!.args).toContain("--include-default-customizations=false");
+      expect(entries.some((e) => e.kind === "cancel")).toBe(true);
     } finally {
       runner.dispose();
     }
@@ -1158,11 +1215,11 @@ describe("CliTaskRunner warm standby pool", () => {
     const runner = new CliTaskRunner(mgr);
     try {
       runner.prewarm("antigravity", "gemini-helium", "low");
-      await new Promise((r) => setTimeout(r, 100));
+      await waitFor(() => runner.getWarmStatus().provider === "antigravity");
       expect(runner.getWarmStatus().provider).toBe("antigravity");
 
       runner.prewarm("claude", "sonnet", "medium");
-      await new Promise((r) => setTimeout(r, 100));
+      await waitFor(() => runner.getWarmStatus().provider === "claude");
       expect(runner.getWarmStatus()).toEqual({
         provider: "claude",
         ready: true,
@@ -1303,7 +1360,7 @@ describe("Unified 10MB per-provider session log pruning", () => {
         prompt: "PRUNE-AGY",
         signal: new AbortController().signal,
       });
-      expect(agyRes.summary).toBe("AGY:PRUNE-AGY");
+      expect(agyRes.summary).toBe("AGY:gemini-helium-low:PRUNE-AGY");
       await waitFor(() => !existsSync(join(agyConvDir, "stale-a.db")));
       expect(existsSync(join(agyConvDir, "fresh-a.db"))).toBe(true);
 
@@ -1498,5 +1555,76 @@ describe("MCP draw_path and multi-monitor display support", () => {
       { x: -1, y: 899 },
     ]);
     expect(capturedDisplays).toEqual([2, 2]);
+  });
+
+  test("skip_screenshot skips capture on clean intermediate batch and SOFTDIVE_CLI_SYSTEM_PROMPT embeds tool schemas", async () => {
+    expect(SOFTDIVE_CLI_SYSTEM_PROMPT).toContain("Do NOT call read_file on MCP schema JSON files");
+    expect(SOFTDIVE_CLI_SYSTEM_PROMPT).toContain("draw_path");
+    expect(SOFTDIVE_CLI_SYSTEM_PROMPT).toContain("skip_screenshot");
+
+    const dir = makeTmpDir();
+    const config = loadConfig({
+      mockMode: false,
+      apiKey: "",
+      liveApiKey: "",
+      usageFilePath: join(dir, "usage.json"),
+    });
+    const budget = new BudgetTracker({
+      filePath: join(dir, "usage.json"),
+      warnUsd: 30,
+      limitUsd: 35,
+    });
+    let captureCount = 0;
+    let session!: TaskSession;
+    session = new TaskSession({
+      config,
+      provider: new MockComputerUseProvider(),
+      budget,
+      send: (msg) => {
+        if (msg.type === "capture_screenshot") {
+          captureCount += 1;
+          queueMicrotask(() =>
+            session.handleShellMessage({
+              type: "screenshot_result",
+              requestId: msg.requestId,
+              base64Jpeg: "AAAA",
+              frameHash: "h1",
+              activeApp: "Preview",
+              windowId: "w1",
+              screenWidth: 1440,
+              screenHeight: 900,
+            }),
+          );
+        } else if (msg.type === "execute_action") {
+          queueMicrotask(() =>
+            session.handleShellMessage({
+              type: "action_result",
+              requestId: msg.requestId,
+              ok: true,
+            }),
+          );
+        }
+      },
+    });
+
+    const skipped = await session.mcpExecuteActionBatch(
+      [{ action: "click", x: 100, y: 100 }],
+      undefined,
+      true,
+    );
+    expect(skipped.ok).toBe(true);
+    expect(skipped.base64Jpeg).toBeUndefined();
+    expect(skipped.summary).toContain("screenshot skipped");
+    expect(captureCount).toBe(0);
+
+    // Final batch without skip_screenshot captures normally
+    const finalBatch = await session.mcpExecuteActionBatch(
+      [{ action: "click", x: 100, y: 100 }],
+      undefined,
+      false,
+    );
+    expect(finalBatch.ok).toBe(true);
+    expect(finalBatch.base64Jpeg).toBe("AAAA");
+    expect(captureCount).toBe(1);
   });
 });
