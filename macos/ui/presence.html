@@ -251,6 +251,19 @@
       transform: scale(1) translateY(0);
     }
 
+    .orb-wrap.acting.approval-pinned.approval-listening .orb {
+      border-color: rgba(20, 184, 166, 0.78);
+      box-shadow:
+        0 8px 20px rgba(15, 23, 42, 0.16),
+        0 0 0 2px rgba(45, 212, 191, 0.28),
+        inset 0 1.5px 2px rgba(255, 255, 255, 0.94),
+        inset 0 -2px 5px rgba(20, 184, 166, 0.22);
+    }
+
+    .orb-wrap.acting.approval-pinned.approval-listening .liquid-bead {
+      animation-duration: 1.05s;
+    }
+
     .approval-card.with-bar {
       top: 38px;
     }
@@ -595,7 +608,7 @@
           currentMode = nextMode;
           targetLevel = Math.max(0, Math.min(1, Number(payload.level) || 0));
 
-          if (nextMode !== "idle" && nextMode !== "hands_free_standby") {
+          if (nextMode !== "idle") {
             clearCompleteTimer();
           }
 
@@ -609,17 +622,22 @@
             approvalReason.style.display = reason ? "-webkit-box" : "none";
             if (payload.isRunning !== false) {
               orbWrap.classList.add("visible", "acting", "approval-pinned");
+              if (payload.isListening) {
+                orbWrap.classList.add("approval-listening");
+              } else {
+                orbWrap.classList.remove("approval-listening");
+              }
               approvalCard.classList.add("with-bar");
             } else {
-              orbWrap.classList.remove("visible", "acting", "approval-pinned");
+              orbWrap.classList.remove("visible", "acting", "approval-pinned", "approval-listening");
               approvalCard.classList.remove("with-bar");
             }
             setCardHidden(approvalCard, false);
-            srStatus.textContent = "승인 필요: " + approvalTitle.textContent + (reason ? ". " + reason : "");
+            srStatus.textContent = (payload.isListening ? "승인 대기 중 · 듣는 중" : "승인 필요: " + approvalTitle.textContent + (reason ? ". " + reason : ""));
           } else if (nextMode === "notice") {
             clearCompleteTimer();
             stopLoop();
-            orbWrap.classList.remove("approval-pinned");
+            orbWrap.classList.remove("approval-pinned", "approval-listening");
             approvalCard.classList.remove("with-bar");
             setCardHidden(approvalCard, true);
             var msg = (payload.noticeText || "").trim();
@@ -631,7 +649,7 @@
             orbWrap.classList.remove("visible", "acting");
             srStatus.textContent = msg;
           } else if (nextMode === "idle") {
-            orbWrap.classList.remove("approval-pinned");
+            orbWrap.classList.remove("approval-pinned", "approval-listening");
             approvalCard.classList.remove("with-bar");
             setCardHidden(approvalCard, true);
             setCardHidden(noticeCard, true);
@@ -659,7 +677,7 @@
             }
           } else if (nextMode === "acting") {
             clearCompleteTimer();
-            orbWrap.classList.remove("approval-pinned");
+            orbWrap.classList.remove("approval-pinned", "approval-listening");
             approvalCard.classList.remove("with-bar");
             setCardHidden(approvalCard, true);
             setCardHidden(noticeCard, true);
@@ -667,29 +685,10 @@
             resetOrbStyles();
             orbWrap.classList.add("visible", "acting");
             srStatus.textContent = "작업 실행 중";
-          } else if (nextMode === "hands_free_standby") {
-            orbWrap.classList.remove("approval-pinned");
-            approvalCard.classList.remove("with-bar");
-            setCardHidden(approvalCard, true);
-            setCardHidden(noticeCard, true);
-            if (prevMode === "acting" && outcome === "completed") {
-              clearCompleteTimer();
-              orbWrap.classList.add("visible", "acting", "completing");
-              srStatus.textContent = "작업 완료";
-              completeTimer = setTimeout(function () {
-                orbWrap.classList.remove("acting", "completing", "fading");
-                completeTimer = null;
-                startLoop();
-              }, 230);
-            } else if (completeTimer === null) {
-              orbWrap.classList.remove("acting", "completing", "fading");
-              orbWrap.classList.add("visible");
-              startLoop();
-            }
           } else {
             // voice_active
             clearCompleteTimer();
-            orbWrap.classList.remove("approval-pinned");
+            orbWrap.classList.remove("approval-pinned", "approval-listening");
             approvalCard.classList.remove("with-bar");
             setCardHidden(approvalCard, true);
             setCardHidden(noticeCard, true);
@@ -714,7 +713,7 @@
 
       function tick() {
         rafId = null;
-        if (currentMode !== "voice_active" && currentMode !== "hands_free_standby") {
+        if (currentMode !== "voice_active") {
           resetOrbStyles();
           return;
         }
@@ -723,46 +722,29 @@
         var lerpFactor = targetLevel > smoothLevel ? 0.34 : 0.14;
         smoothLevel += (targetLevel - smoothLevel) * lerpFactor;
 
-        if (currentMode === "voice_active") {
-          var pulse = reducedMotion ? 0.5 : (0.5 + 0.5 * Math.sin(phase * 1.4));
-          var energy = Math.max(0.18, smoothLevel);
-          var orbScale = reducedMotion ? 1.0 : (1.04 + energy * 0.15 + pulse * 0.025);
-          orb.style.transform = "scale(" + orbScale.toFixed(3) + ")";
-          orb.style.borderColor = "rgba(15, 23, 42, " + (0.14 + energy * 0.06).toFixed(3) + ")";
-          orb.style.boxShadow =
-            "0 " + (10 + energy * 4).toFixed(1) + "px " + (26 + energy * 8).toFixed(1) + "px rgba(15, 23, 42, " + (0.18 + energy * 0.08).toFixed(3) + "), " +
-            "0 2px 6px rgba(15, 23, 42, 0.12), " +
-            "inset 0 1.5px 2px rgba(255, 255, 255, 0.94), " +
-            "inset 0 -3px 10px rgba(15, 23, 42, 0.14)";
-          caustic.style.opacity = (0.76 + energy * 0.24).toFixed(3);
+        var pulse = reducedMotion ? 0.5 : (0.5 + 0.5 * Math.sin(phase * 1.4));
+        var energy = Math.max(0.18, smoothLevel);
+        var orbScale = reducedMotion ? 1.0 : (1.04 + energy * 0.15 + pulse * 0.025);
+        orb.style.transform = "scale(" + orbScale.toFixed(3) + ")";
+        orb.style.borderColor = "rgba(15, 23, 42, " + (0.14 + energy * 0.06).toFixed(3) + ")";
+        orb.style.boxShadow =
+          "0 " + (10 + energy * 4).toFixed(1) + "px " + (26 + energy * 8).toFixed(1) + "px rgba(15, 23, 42, " + (0.18 + energy * 0.08).toFixed(3) + "), " +
+          "0 2px 6px rgba(15, 23, 42, 0.12), " +
+          "inset 0 1.5px 2px rgba(255, 255, 255, 0.94), " +
+          "inset 0 -3px 10px rgba(15, 23, 42, 0.14)";
+        caustic.style.opacity = (0.76 + energy * 0.24).toFixed(3);
 
-          if (reducedMotion) {
-            ring1.style.opacity = "0.58";
-            ring1.style.transform = "scale(1.16)";
-            ring2.style.opacity = "0";
-          } else {
-            var r1Scale = 1.06 + energy * 0.42 + pulse * 0.12;
-            var r2Scale = 1.18 + energy * 0.62 + (1 - pulse) * 0.16;
-            ring1.style.opacity = (0.48 + energy * 0.44).toFixed(3);
-            ring1.style.transform = "scale(" + r1Scale.toFixed(3) + ")";
-            ring2.style.opacity = (0.28 + energy * 0.36).toFixed(3);
-            ring2.style.transform = "scale(" + r2Scale.toFixed(3) + ")";
-          }
-        } else {
-          // hands_free_standby: calm glass sphere with gentle breathing mint core
-          var breath = reducedMotion ? 0.5 : (0.5 + 0.5 * Math.sin(phase * 0.55));
-          orb.style.transform = "scale(1)";
-          orb.style.borderColor = "rgba(15, 23, 42, 0.14)";
-          orb.style.boxShadow =
-            "0 10px 26px rgba(15, 23, 42, 0.18), " +
-            "0 2px 6px rgba(15, 23, 42, 0.10), " +
-            "inset 0 1.5px 2px rgba(255, 255, 255, 0.90), " +
-            "inset 0 -3px 8px rgba(15, 23, 42, 0.12)";
-          caustic.style.opacity = (0.40 + breath * 0.14).toFixed(3);
-          ring1.style.opacity = "0";
-          ring1.style.transform = "scale(0.95)";
+        if (reducedMotion) {
+          ring1.style.opacity = "0.58";
+          ring1.style.transform = "scale(1.16)";
           ring2.style.opacity = "0";
-          ring2.style.transform = "scale(0.95)";
+        } else {
+          var r1Scale = 1.06 + energy * 0.42 + pulse * 0.12;
+          var r2Scale = 1.18 + energy * 0.62 + (1 - pulse) * 0.16;
+          ring1.style.opacity = (0.48 + energy * 0.44).toFixed(3);
+          ring1.style.transform = "scale(" + r1Scale.toFixed(3) + ")";
+          ring2.style.opacity = (0.28 + energy * 0.36).toFixed(3);
+          ring2.style.transform = "scale(" + r2Scale.toFixed(3) + ")";
         }
 
         if (!reducedMotion) {
