@@ -19,6 +19,13 @@ import {
   MockLiveProvider,
   type LiveProvider,
 } from "./live.ts";
+import {
+  isValidHttpUrl,
+  LocalPttVoiceProvider,
+  testLocalVoiceConnection,
+  type LocalVoiceConfig,
+  type VoiceProviderId,
+} from "./local-voice.ts";
 import type {
   CoreToShellMessage,
   LiveClientToCoreMessage,
@@ -87,6 +94,17 @@ export function startSoftdiveServer(
   const liveProvider: LiveProvider = config.mockMode
     ? new MockLiveProvider()
     : new GeminiLiveProvider(config.liveApiKey);
+  const localVoiceProvider = new LocalPttVoiceProvider({
+    getLocalConfig: () => providerManager.getVoiceSettings().local,
+  });
+  const activeVoiceProvider: LiveProvider = {
+    connect(options) {
+      if (providerManager.getVoiceSettings().provider === "local_stt") {
+        return localVoiceProvider.connect(options);
+      }
+      return liveProvider.connect(options);
+    },
+  };
 
   const budget = new BudgetTracker({
     filePath: config.usageFilePath,
@@ -125,6 +143,11 @@ export function startSoftdiveServer(
       }
       if (url.pathname === "/health") {
         const selection = providerManager.getSelection();
+        const voice = providerManager.getVoiceSettings();
+        const voiceReady =
+          voice.provider === "local_stt"
+            ? voice.localEnabled && isValidHttpUrl(voice.local.sttUrl)
+            : config.mockMode || Boolean(config.liveApiKey);
         return jsonCors({
           ok: true,
           service: "softdive-core",
@@ -138,6 +161,8 @@ export function startSoftdiveServer(
           escalationProvider: selection.escalationProvider,
           escalationModel: selection.escalationModel,
           escalationEffort: selection.escalationEffort,
+          voiceProvider: voice.provider,
+          voiceReady,
           hasApiKey: config.mockMode || Boolean(config.apiKey),
           hasSeparateLiveKey: Boolean(separateLiveKey),
           defaultModel: config.defaultModel,
@@ -355,6 +380,96 @@ export function startSoftdiveServer(
         return jsonCors({ ok: true, ...after });
       }
 
+      if (url.pathname === "/providers/voice" && req.method === "POST") {
+        let body: {
+          provider?: VoiceProviderId;
+          localEnabled?: boolean;
+          local?: Partial<LocalVoiceConfig>;
+        } = {};
+        try {
+          body = (await req.json()) as {
+            provider?: VoiceProviderId;
+            localEnabled?: boolean;
+            local?: Partial<LocalVoiceConfig>;
+          };
+        } catch {
+          return jsonCors({ ok: false, error: "invalid_json" }, { status: 400 });
+        }
+        if (
+          body.provider !== undefined &&
+          body.provider !== "gemini_live" &&
+          body.provider !== "local_stt"
+        ) {
+          return jsonCors({ ok: false, error: "invalid_voice_provider" }, { status: 400 });
+        }
+        if (
+          typeof body.local?.sttUrl === "string" &&
+          body.local.sttUrl.trim() &&
+          !isValidHttpUrl(body.local.sttUrl)
+        ) {
+          return jsonCors(
+            { ok: false, error: "invalid_stt_url", message: "유효한 STT URL(http/https)을 입력해 주세요." },
+            { status: 400 },
+          );
+        }
+        if (
+          typeof body.local?.classifierUrl === "string" &&
+          body.local.classifierUrl.trim() &&
+          !isValidHttpUrl(body.local.classifierUrl)
+        ) {
+          return jsonCors(
+            { ok: false, error: "invalid_classifier_url", message: "유효한 분류 모델 URL(http/https)을 입력해 주세요." },
+            { status: 400 },
+          );
+        }
+        const prevVoice = providerManager.getVoiceSettings();
+        const nextProvider =
+          body.provider ??
+          (body.localEnabled === true && !config.liveApiKey && !config.mockMode
+            ? "local_stt"
+            : undefined);
+        const updatedVoice = providerManager.updateVoiceSettings({
+          provider: nextProvider,
+          localEnabled: body.localEnabled,
+          local: body.local,
+        });
+        if (updatedVoice.provider !== prevVoice.provider) {
+          for (const lc of activeLiveControllers) {
+            lc.handleVoiceProviderUpdated();
+          }
+        }
+        const snapshot = await providerManager.getProvidersSnapshot(config, true);
+        return jsonCors({ ok: true, ...snapshot });
+      }
+
+      if (url.pathname === "/providers/voice/test" && req.method === "POST") {
+        let body: { local?: Partial<LocalVoiceConfig> } = {};
+        try {
+          body = (await req.json()) as { local?: Partial<LocalVoiceConfig> };
+        } catch {
+          return jsonCors({ ok: false, error: "invalid_json" }, { status: 400 });
+        }
+        const saved = providerManager.getVoiceSettings().local;
+        const target: LocalVoiceConfig = {
+          sttUrl:
+            typeof body.local?.sttUrl === "string" ? body.local.sttUrl.trim() : saved.sttUrl,
+          sttModel:
+            typeof body.local?.sttModel === "string" ? body.local.sttModel.trim() : saved.sttModel,
+          language:
+            typeof body.local?.language === "string" ? body.local.language.trim() : saved.language,
+          classifierUrl:
+            typeof body.local?.classifierUrl === "string"
+              ? body.local.classifierUrl.trim()
+              : saved.classifierUrl,
+          classifierModel:
+            typeof body.local?.classifierModel === "string"
+              ? body.local.classifierModel.trim()
+              : saved.classifierModel,
+        };
+        const res = await testLocalVoiceConnection(target);
+        return jsonCors(res);
+      }
+
       if (url.pathname === "/providers/login" && req.method === "POST") {
         let body: { provider?: string } = {};
         try {
@@ -545,7 +660,7 @@ export function startSoftdiveServer(
           };
           const controller = new LiveVoiceController({
             config,
-            provider: liveProvider,
+            provider: activeVoiceProvider,
             budget,
             getShellSession: () => latestSession,
             send: sendLive,
@@ -554,6 +669,8 @@ export function startSoftdiveServer(
             setHybridDomEnabled: (enabled) => {
               hybridDomEnabled = enabled;
             },
+            isLocalVoice: () =>
+              providerManager.getVoiceSettings().provider === "local_stt",
           });
           liveControllers.set(ws, controller);
           activeLiveControllers.add(controller);

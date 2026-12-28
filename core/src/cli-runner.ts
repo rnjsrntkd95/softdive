@@ -12,6 +12,16 @@ import {
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import type { SoftdiveConfig } from "./config.ts";
+import {
+  DEFAULT_LOCAL_STT_URL,
+  DEFAULT_VOICE_SETTINGS,
+  formatEndpointHost,
+  isValidHttpUrl,
+  probeLocalEndpointReachable,
+  type LocalVoiceConfig,
+  type VoiceProviderId,
+  type VoiceSettings,
+} from "./local-voice.ts";
 
 export type ActionProviderId = "antigravity" | "claude";
 export type ReasoningEffort = "low" | "medium" | "high" | "xhigh";
@@ -69,6 +79,14 @@ export interface ProvidersSnapshot {
     model: string;
     connected: boolean;
     freeTier: boolean;
+  };
+  voice: {
+    provider: VoiceProviderId;
+    localEnabled: boolean;
+    localReachable: boolean;
+    localStatusText: string;
+    local: LocalVoiceConfig;
+    geminiLiveConnected: boolean;
   };
   providers: ProviderStatusEntry[];
   isolatedHomes: {
@@ -312,6 +330,8 @@ export class ProviderManager {
 
   private selection: ProviderSelection;
   private enabledProviders: ActionProviderId[] | null = null;
+  private voice: VoiceSettings;
+  private localProbeCache: { url: string; reachable: boolean; checkedAt: number } | null = null;
   private agyAuthCache: CachedCliAuth | null = null;
   private claudeAuthCache: CachedCliAuth | null = null;
   private loginProcs = new Map<string, ReturnType<typeof Bun.spawn>>();
@@ -334,6 +354,7 @@ export class ProviderManager {
     const persisted = this.loadPersistedState();
     this.selection = persisted.selection;
     this.enabledProviders = persisted.enabledProviders;
+    this.voice = persisted.voice;
   }
 
   public getAgyBinary(): string | null {
@@ -396,18 +417,117 @@ export class ProviderManager {
     }
   }
 
+  private parseVoiceSettings(rawVoice: unknown): VoiceSettings {
+    if (!rawVoice || typeof rawVoice !== "object" || Array.isArray(rawVoice)) {
+      return {
+        provider: DEFAULT_VOICE_SETTINGS.provider,
+        localEnabled: DEFAULT_VOICE_SETTINGS.localEnabled,
+        local: { ...DEFAULT_VOICE_SETTINGS.local },
+      };
+    }
+    const v = rawVoice as Record<string, unknown>;
+    const localRaw =
+      v.local && typeof v.local === "object" && !Array.isArray(v.local)
+        ? (v.local as Record<string, unknown>)
+        : {};
+    const sttUrl =
+      typeof localRaw.sttUrl === "string" && localRaw.sttUrl.trim()
+        ? localRaw.sttUrl.trim()
+        : DEFAULT_LOCAL_STT_URL;
+    const sttModel = typeof localRaw.sttModel === "string" ? localRaw.sttModel.trim() : "";
+    const language =
+      typeof localRaw.language === "string" && localRaw.language.trim()
+        ? localRaw.language.trim()
+        : "ko";
+    const classifierUrl =
+      typeof localRaw.classifierUrl === "string" ? localRaw.classifierUrl.trim() : "";
+    const classifierModel =
+      typeof localRaw.classifierModel === "string" ? localRaw.classifierModel.trim() : "";
+    const localEnabled = Boolean(v.localEnabled);
+    const provider: VoiceProviderId =
+      v.provider === "local_stt" && localEnabled ? "local_stt" : "gemini_live";
+    return {
+      provider,
+      localEnabled,
+      local: {
+        sttUrl,
+        sttModel,
+        language,
+        classifierUrl,
+        classifierModel,
+      },
+    };
+  }
+
+  public getVoiceSettings(): VoiceSettings {
+    return {
+      provider: this.voice.provider,
+      localEnabled: this.voice.localEnabled,
+      local: { ...this.voice.local },
+    };
+  }
+
+  public updateVoiceSettings(patch: {
+    provider?: VoiceProviderId;
+    localEnabled?: boolean;
+    local?: Partial<LocalVoiceConfig>;
+  }): VoiceSettings {
+    const nextLocalEnabled =
+      typeof patch.localEnabled === "boolean" ? patch.localEnabled : this.voice.localEnabled;
+    const mergedLocal: LocalVoiceConfig = {
+      sttUrl:
+        typeof patch.local?.sttUrl === "string"
+          ? patch.local.sttUrl.trim() || (nextLocalEnabled ? DEFAULT_LOCAL_STT_URL : "")
+          : this.voice.local.sttUrl,
+      sttModel:
+        typeof patch.local?.sttModel === "string"
+          ? patch.local.sttModel.trim()
+          : this.voice.local.sttModel,
+      language:
+        typeof patch.local?.language === "string"
+          ? patch.local.language.trim() || "ko"
+          : this.voice.local.language,
+      classifierUrl:
+        typeof patch.local?.classifierUrl === "string"
+          ? patch.local.classifierUrl.trim()
+          : this.voice.local.classifierUrl,
+      classifierModel:
+        typeof patch.local?.classifierModel === "string"
+          ? patch.local.classifierModel.trim()
+          : this.voice.local.classifierModel,
+    };
+    let nextProvider: VoiceProviderId =
+      patch.provider === "local_stt" || patch.provider === "gemini_live"
+        ? patch.provider
+        : this.voice.provider;
+    if (!nextLocalEnabled && nextProvider === "local_stt") {
+      nextProvider = "gemini_live";
+    }
+    this.voice = {
+      provider: nextProvider,
+      localEnabled: nextLocalEnabled,
+      local: mergedLocal,
+    };
+    this.localProbeCache = null;
+    this.persistState();
+    return this.getVoiceSettings();
+  }
+
   private loadPersistedState(): {
     selection: ProviderSelection;
     enabledProviders: ActionProviderId[] | null;
+    voice: VoiceSettings;
   } {
     const selection = this.loadSelection();
+    const defaultVoice = this.parseVoiceSettings(null);
     try {
       if (!existsSync(this.settingsFilePath)) {
-        return { selection, enabledProviders: null };
+        return { selection, enabledProviders: null, voice: defaultVoice };
       }
       const raw = JSON.parse(readFileSync(this.settingsFilePath, "utf8")) as Record<string, unknown>;
+      const voice = this.parseVoiceSettings(raw.voice);
       if (!Array.isArray(raw.enabledProviders)) {
-        return { selection, enabledProviders: null };
+        return { selection, enabledProviders: null, voice };
       }
       const seen = new Set<ActionProviderId>();
       const valid: ActionProviderId[] = [];
@@ -417,9 +537,9 @@ export class ProviderManager {
           valid.push(item);
         }
       }
-      return { selection, enabledProviders: valid };
+      return { selection, enabledProviders: valid, voice };
     } catch {
-      return { selection, enabledProviders: null };
+      return { selection, enabledProviders: null, voice: defaultVoice };
     }
   }
 
@@ -428,6 +548,7 @@ export class ProviderManager {
     const payload = {
       ...this.selection,
       ...(this.enabledProviders !== null ? { enabledProviders: this.enabledProviders } : {}),
+      voice: this.voice,
     };
     writeFileSync(this.settingsFilePath, JSON.stringify(payload, null, 2), "utf8");
   }
@@ -842,16 +963,39 @@ export class ProviderManager {
     }
   }
 
+  private async checkLocalVoiceReachable(forceRefresh: boolean): Promise<boolean> {
+    if (!this.voice.localEnabled || !isValidHttpUrl(this.voice.local.sttUrl)) {
+      return false;
+    }
+    const url = this.voice.local.sttUrl.trim();
+    if (
+      !forceRefresh &&
+      this.localProbeCache &&
+      this.localProbeCache.url === url &&
+      Date.now() - this.localProbeCache.checkedAt < 5_000
+    ) {
+      return this.localProbeCache.reachable;
+    }
+    const reachable = await probeLocalEndpointReachable(url, 800);
+    this.localProbeCache = { url, reachable, checkedAt: Date.now() };
+    return reachable;
+  }
+
   public async getProvidersSnapshot(
     config: SoftdiveConfig,
     forceRefresh = false,
   ): Promise<ProvidersSnapshot> {
-    const [agy, claude] = await Promise.all([
+    const [agy, claude, localReachable] = await Promise.all([
       this.checkAgyAuth(forceRefresh),
       this.checkClaudeAuth(forceRefresh),
+      this.checkLocalVoiceReachable(forceRefresh),
     ]);
     const hasSeparateLiveKey = Boolean(config.liveFreeTier && config.liveApiKey);
     const liveConnected = config.mockMode || Boolean(config.liveApiKey);
+    const voice = this.getVoiceSettings();
+    const localStatusText = !isValidHttpUrl(voice.local.sttUrl)
+      ? "URL 설정 필요"
+      : `${formatEndpointHost(voice.local.sttUrl)} · ${localReachable ? "연결됨" : "서버 미실행"}`;
     const loggedInMap: Record<ActionProviderId, boolean> = {
       antigravity: agy.loggedIn,
       claude: claude.loggedIn,
@@ -865,6 +1009,14 @@ export class ProviderManager {
         model: config.liveModel,
         connected: liveConnected,
         freeTier: hasSeparateLiveKey,
+      },
+      voice: {
+        provider: voice.provider,
+        localEnabled: voice.localEnabled,
+        localReachable,
+        localStatusText,
+        local: voice.local,
+        geminiLiveConnected: liveConnected,
       },
       providers: [
         {

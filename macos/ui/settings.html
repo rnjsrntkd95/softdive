@@ -497,7 +497,10 @@
       align-items: center;
       gap: 6px;
     }
-    input[type="password"] {
+    input[type="password"],
+    input[type="text"],
+    input[type="url"],
+    .field-select {
       flex: 1;
       min-width: 0;
       height: 28px;
@@ -510,8 +513,57 @@
       color: #0F172A;
       transition: border-color 120ms ease;
     }
-    input[type="password"]::placeholder { color: #64748B; }
-    input[type="password"]:focus { border-color: #0D9488; }
+    input[type="password"]::placeholder,
+    input[type="text"]::placeholder,
+    input[type="url"]::placeholder { color: #64748B; }
+    input[type="password"]:focus,
+    input[type="text"]:focus,
+    input[type="url"]:focus,
+    .field-select:focus { border-color: #0D9488; outline: none; }
+    .field-select {
+      -webkit-appearance: none;
+      appearance: none;
+      padding-right: 26px;
+      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 16 16' fill='none'%3E%3Cpath d='M4.5 6.2L8 9.8l3.5-3.6' stroke='%23475569' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+      background-repeat: no-repeat;
+      background-position: right 8px center;
+      cursor: pointer;
+    }
+    .field-stack {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .field-grid-2 {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+    .local-footer-row {
+      display: flex;
+      align-items: flex-end;
+      gap: 8px;
+    }
+    .local-footer-row .field-stack {
+      flex: 1;
+      min-width: 0;
+    }
+    .local-actions {
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+    .local-status {
+      font-size: 12px;
+      color: #475569;
+      display: none;
+      line-height: 1.4;
+    }
+    .local-status.show { display: block; }
+    .local-status.ok { color: #065F46; }
+    .local-status.err { color: #991B1B; }
     .key-error {
       font-size: 12px;
       color: #991B1B;
@@ -823,17 +875,29 @@
               </div>
             </div>
 
-            <!-- Voice (plain text readout or link to key input — zero fake pill) -->
+            <!-- Voice engine selector (matches Basic / Retry pickers) -->
             <div class="model-row">
               <div class="model-row-label">
-                <span class="model-row-title">음성</span>
-                <span id="liveSubHint" class="model-row-sub">실시간 음성 입력</span>
+                <span class="model-row-title" id="voiceTitle">음성</span>
+                <span id="liveSubHint" class="model-row-sub">눌러서 말하기 (⌥Space)</span>
               </div>
-              <div id="voiceReadout" class="voice-readout">
-                <span id="voiceDot" class="status-dot" aria-hidden="true"></span>
-                <span id="voiceText">Gemini Live 1</span>
+              <div class="control-pair">
+                <div class="picker-wrap">
+                  <button id="voiceModelBtn" class="model-trigger" type="button" aria-haspopup="listbox" aria-expanded="false" aria-controls="voicePopover" aria-labelledby="voiceTitle voiceModelLabel">
+                    <span id="voiceModelIcon" class="model-icon-slot"></span>
+                    <svg id="voiceWarnIcon" class="warn-icon" viewBox="0 0 16 16" fill="none" style="display:none;" aria-hidden="true">
+                      <path d="M8 2.2L14.2 13H1.8L8 2.2Z" fill="#FEF3C7" stroke="#D97706" stroke-width="1.2" stroke-linejoin="round"/>
+                      <path d="M8 6v3.2" stroke="#92400E" stroke-width="1.4" stroke-linecap="round"/>
+                      <circle cx="8" cy="11.2" r="0.8" fill="#92400E"/>
+                    </svg>
+                    <span id="voiceModelLabel" class="model-trigger-label">Gemini Live 1</span>
+                    <svg class="caret-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                      <path d="M4.5 6.2L8 9.8l3.5-3.6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+                    </svg>
+                  </button>
+                  <div id="voicePopover" class="popover" role="listbox" aria-label="음성 프로바이더 선택"></div>
+                </div>
               </div>
-              <button id="btnGoLiveKey" class="btn-link" type="button" style="display:none;">키 등록하기 →</button>
             </div>
           </div>
         </div>
@@ -862,6 +926,43 @@
                 <button id="clearLiveKey" class="btn btn-subtle" type="button" style="display:none;">삭제</button>
               </div>
               <div id="keyError" class="key-error" role="alert"></div>
+            </div>
+
+            <div id="localVoiceDrawer" class="key-drawer" style="gap: 8px; padding: 10px 0 12px;">
+              <div class="field-stack">
+                <label class="key-field-label" for="localSttUrl">STT 서버 URL (OpenAI 호환)</label>
+                <input id="localSttUrl" type="url" placeholder="http://127.0.0.1:12017/v1/audio/transcriptions" autocomplete="off" />
+              </div>
+              <div class="field-grid-2">
+                <div class="field-stack">
+                  <label class="key-field-label" for="localSttLang">언어</label>
+                  <select id="localSttLang" class="field-select">
+                    <option value="ko">한국어</option>
+                    <option value="en">English</option>
+                    <option value="ja">日本語</option>
+                    <option value="auto">자동 감지</option>
+                  </select>
+                </div>
+                <div class="field-stack">
+                  <label class="key-field-label" for="localSttModel">STT 모델명 (선택)</label>
+                  <input id="localSttModel" type="text" placeholder="서버 기본값" autocomplete="off" />
+                </div>
+              </div>
+              <div class="field-stack">
+                <label class="key-field-label" for="localClsUrl">분류 모델 URL (선택)</label>
+                <input id="localClsUrl" type="url" placeholder="http://127.0.0.1:11434/v1/chat/completions" autocomplete="off" />
+              </div>
+              <div class="local-footer-row">
+                <div class="field-stack">
+                  <label class="key-field-label" for="localClsModel">분류 모델명 (선택)</label>
+                  <input id="localClsModel" type="text" placeholder="예: qwen2.5:3b" autocomplete="off" />
+                </div>
+                <div class="local-actions">
+                  <button id="testLocalVoice" class="btn btn-subtle" type="button">연결 확인</button>
+                  <button id="saveLocalVoice" class="btn btn-primary" type="button">저장</button>
+                </div>
+              </div>
+              <div id="localVoiceStatus" class="local-status" role="status" aria-live="polite"></div>
             </div>
           </div>
         </div>
@@ -975,6 +1076,8 @@
       var loginPending = { antigravity: false, claude: false };
       var liveProviderManuallyAdded = false;
       var liveProviderHidden = false;
+      var localDrawerDirty = false;
+      var DEFAULT_LOCAL_STT_URL = "http://127.0.0.1:12017/v1/audio/transcriptions";
 
       var currentState = {
         connected: false,
@@ -993,6 +1096,20 @@
           escalationEffort: "low"
         },
         live: { model: "gemini-live-1", connected: false, freeTier: false },
+        voice: {
+          provider: "gemini_live",
+          localEnabled: false,
+          localReachable: false,
+          localStatusText: "127.0.0.1:12017 · 서버 미실행",
+          local: {
+            sttUrl: DEFAULT_LOCAL_STT_URL,
+            sttModel: "",
+            language: "ko",
+            classifierUrl: "",
+            classifierModel: ""
+          },
+          geminiLiveConnected: false
+        },
         providers: []
       };
 
@@ -1043,6 +1160,9 @@
         if (id === "gemini_live") {
           return '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 2.5c.8 5.2 4.3 8.7 9.5 9.5-5.2.8-8.7 4.3-9.5 9.5-.8-5.2-4.3-8.7-9.5-9.5 5.2-.8 8.7-4.3 9.5-9.5z" fill="#0EA5E9"/></svg>';
         }
+        if (id === "local_stt") {
+          return '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="9" y="3.5" width="6" height="10.5" rx="3" stroke="#0F766E" stroke-width="2"/><path d="M6 11a6 6 0 0 0 12 0M12 17v3.5M8.5 20.5h7" stroke="#0F766E" stroke-width="2" stroke-linecap="round"/></svg>';
+        }
         return '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="7" stroke="#94A3B8" stroke-width="2"/><path d="M7.5 16.5l9-9" stroke="#94A3B8" stroke-width="2" stroke-linecap="round"/></svg>';
       }
 
@@ -1052,6 +1172,9 @@
         }
         if (id === "claude") {
           return '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 2.5v19M2.5 12h19M5.3 5.3l13.4 13.4M18.7 5.3L5.3 18.7" stroke="#0F172A" stroke-width="2" stroke-linecap="round"/></svg>';
+        }
+        if (id === "local_stt") {
+          return '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="9" y="3.5" width="6" height="10.5" rx="3" stroke="#0F766E" stroke-width="2"/><path d="M6 11a6 6 0 0 0 12 0M12 17v3.5M8.5 20.5h7" stroke="#0F766E" stroke-width="2" stroke-linecap="round"/></svg>';
         }
         return '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 2.5c.8 5.2 4.3 8.7 9.5 9.5-5.2.8-8.7 4.3-9.5 9.5-.8-5.2-4.3-8.7-9.5-9.5 5.2-.8 8.7-4.3 9.5-9.5z" fill="#0EA5E9"/></svg>';
       }
@@ -1067,6 +1190,27 @@
           if (isProviderEnabled(list[i])) res.push(list[i]);
         }
         return res;
+      }
+
+      function getVoiceState() {
+        return providerState.voice || {
+          provider: "gemini_live",
+          localEnabled: false,
+          localReachable: false,
+          localStatusText: "127.0.0.1:12017 · 서버 미실행",
+          local: {
+            sttUrl: DEFAULT_LOCAL_STT_URL,
+            sttModel: "",
+            language: "ko",
+            classifierUrl: "",
+            classifierModel: ""
+          },
+          geminiLiveConnected: false
+        };
+      }
+
+      function isLocalVoiceEnabled() {
+        return Boolean(getVoiceState().localEnabled);
       }
 
       function isLiveKeyConnected() {
@@ -1094,6 +1238,13 @@
           res.push({
             id: "gemini_live",
             name: "Gemini Live 음성 키",
+            installed: true
+          });
+        }
+        if (!isLocalVoiceEnabled()) {
+          res.push({
+            id: "local_stt",
+            name: "로컬 음성 (STT)",
             installed: true
           });
         }
@@ -1157,7 +1308,7 @@
         var expandedBtns = document.querySelectorAll('[aria-expanded="true"]');
         for (var j = 0; j < expandedBtns.length; j++) {
           var ctrlId = expandedBtns[j].getAttribute("aria-controls");
-          if (ctrlId && ctrlId !== "keyDrawer" && ctrlId !== "permRows") {
+          if (ctrlId && ctrlId !== "keyDrawer" && ctrlId !== "localVoiceDrawer" && ctrlId !== "permRows") {
             expandedBtns[j].setAttribute("aria-expanded", "false");
           }
         }
@@ -1257,10 +1408,79 @@
         return html;
       }
 
+      function buildVoicePopoverHTML(liveOk) {
+        var voice = getVoiceState();
+        var localOn = Boolean(voice.localEnabled);
+        var active = voice.provider === "local_stt" && localOn ? "local_stt" : "gemini_live";
+        var html = '<div class="pop-group">';
+
+        var gemSelected = active === "gemini_live" && liveOk;
+        html += '<button class="pop-item' + (gemSelected ? ' selected' : '') + '" type="button" role="option" aria-selected="' + gemSelected + '" data-voice-provider="gemini_live"' + (!liveOk ? ' disabled' : '') + '>';
+        html += '<span class="pop-item-left">' + miniIconSvg("gemini_live") + '<span>Gemini Live 1</span></span>';
+        if (!liveOk) {
+          html += '<span class="pop-tag warn">키 필요</span>';
+        } else if (gemSelected) {
+          html += CHECK_SVG;
+        }
+        html += '</button>';
+
+        if (localOn) {
+          var locSelected = active === "local_stt";
+          html += '<button class="pop-item' + (locSelected ? ' selected' : '') + '" type="button" role="option" aria-selected="' + locSelected + '" data-voice-provider="local_stt">';
+          html += '<span class="pop-item-left">' + miniIconSvg("local_stt") + '<span>로컬 음성 (STT)</span></span>';
+          if (locSelected) {
+            html += CHECK_SVG;
+          } else if (!voice.localReachable) {
+            html += '<span class="pop-tag warn">미실행</span>';
+          }
+          html += '</button>';
+        }
+        html += '</div>';
+
+        if (!localOn || !isLiveRowVisible(liveOk)) {
+          html += '<div class="pop-sep"></div>';
+          if (!localOn) {
+            html += '<button class="pop-item pop-add-link" type="button" data-voice-add="local_stt">' + PLUS_MINI_SVG + '<span>로컬 음성 (STT) 추가…</span></button>';
+          }
+          if (!liveOk) {
+            html += '<button class="pop-item pop-add-link" type="button" data-voice-add="gemini_live">' + PLUS_MINI_SVG + '<span>Gemini Live 키 등록…</span></button>';
+          }
+        }
+        return html;
+      }
+
+      function wireVoicePopover(popEl) {
+        var provItems = popEl.querySelectorAll("[data-voice-provider]");
+        for (var i = 0; i < provItems.length; i++) {
+          provItems[i].addEventListener("click", function () {
+            var vp = this.getAttribute("data-voice-provider");
+            closePopovers(true);
+            patchVoiceSettings({ provider: vp });
+          });
+        }
+        var addItems = popEl.querySelectorAll("[data-voice-add]");
+        for (var j = 0; j < addItems.length; j++) {
+          addItems[j].addEventListener("click", function () {
+            var target = this.getAttribute("data-voice-add");
+            closePopovers(false);
+            if (target === "local_stt") {
+              addLocalVoiceProvider();
+            } else {
+              liveProviderManuallyAdded = true;
+              liveProviderHidden = false;
+              setKeyDrawerOpen(true, true);
+            }
+          });
+        }
+      }
+
       function buildProviderListHTML(liveOk) {
         var enabledCli = getEnabledCliProviders();
         var showLive = isLiveRowVisible(liveOk);
+        var showLocal = isLocalVoiceEnabled();
+        var voice = getVoiceState();
         var keyDrawerOpen = document.getElementById("keyDrawer").classList.contains("open");
+        var localDrawerOpen = document.getElementById("localVoiceDrawer").classList.contains("open");
         var html = "";
 
         for (var i = 0; i < enabledCli.length; i++) {
@@ -1328,7 +1548,34 @@
           html += '</div></div>';
         }
 
-        var rowCount = enabledCli.length + (showLive ? 1 : 0);
+        if (showLocal) {
+          var locOk = Boolean(voice.localReachable);
+          html += '<div class="prov-row" data-prov-row="local_stt">';
+          html += '<div class="prov-icon" aria-hidden="true">' + cardIconSvg("local_stt") + '</div>';
+          html += '<div class="prov-info">';
+          html += '<div class="prov-name-row"><span class="status-dot ' + (locOk ? "ok" : "warn") + '" aria-hidden="true"></span><span class="prov-name">로컬 음성 (STT)</span></div>';
+          html += '<div class="prov-sub' + (locOk ? " ok" : " warn") + '">' + esc(voice.localStatusText || "URL 설정 필요") + '</div>';
+          html += '</div>';
+          html += '<div class="prov-actions">';
+          if (localDrawerOpen) {
+            html += '<button class="btn" type="button" data-action="close-local">닫기</button>';
+          } else {
+            if (!locOk) {
+              html += '<button class="btn" type="button" data-action="edit-local">설정</button>';
+            }
+            html += '<div class="picker-wrap">';
+            html += '<button id="provMenuBtn-local_stt" class="icon-menu-btn" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="provMenu-local_stt" aria-label="로컬 음성 (STT) 옵션" data-action="toggle-menu" data-target="provMenu-local_stt">' + MORE_SVG + '</button>';
+            html += '<div id="provMenu-local_stt" class="popover menu-pop" role="menu" aria-label="로컬 음성 (STT) 옵션">';
+            html += '<button class="pop-item" type="button" role="menuitem" data-action="edit-local">설정 변경</button>';
+            html += '<button class="pop-item" type="button" role="menuitem" data-action="test-local">연결 확인</button>';
+            html += '<div class="pop-sep"></div>';
+            html += '<button class="pop-item danger" type="button" role="menuitem" data-action="remove-local">제거</button>';
+            html += '</div></div>';
+          }
+          html += '</div></div>';
+        }
+
+        var rowCount = enabledCli.length + (showLive ? 1 : 0) + (showLocal ? 1 : 0);
         var unadded = getUnaddedProviders(liveOk);
         if (unadded.length > 0) {
           var isEmpty = rowCount === 0;
@@ -1351,7 +1598,8 @@
         var html = "";
         for (var i = 0; i < unadded.length; i++) {
           var item = unadded[i];
-          var disabled = item.id !== "gemini_live" && !item.installed;
+          var isVoice = item.id === "gemini_live" || item.id === "local_stt";
+          var disabled = !isVoice && !item.installed;
           html += '<button class="pop-item" type="button" role="menuitem" data-add-provider="' + esc(item.id) + '"' + (disabled ? ' disabled' : '') + '>';
           html += '<span class="pop-item-left">' + miniIconSvg(item.id) + '<span>' + esc(item.name) + '</span></span>';
           if (disabled) {
@@ -1418,6 +1666,10 @@
               setKeyDrawerOpen(true, true);
               return;
             }
+            if (id === "local_stt") {
+              addLocalVoiceProvider();
+              return;
+            }
             addProvider(id);
           });
         }
@@ -1458,15 +1710,35 @@
           escEffBtn.style.display = "none";
         }
 
-        // Voice row (plain readout or direct link to key drawer)
+        // Voice row picker (Gemini Live 1 vs Local STT)
         var liveConnected = isLiveKeyConnected();
-        document.getElementById("voiceReadout").style.display = liveConnected ? "inline-flex" : "none";
-        document.getElementById("btnGoLiveKey").style.display = liveConnected ? "none" : "inline-flex";
-        document.getElementById("voiceDot").className = "status-dot " + (liveConnected ? "ok" : "warn");
-        document.getElementById("voiceText").textContent = "Gemini Live 1";
-        document.getElementById("liveSubHint").textContent = liveConnected
-          ? "실시간 음성 연결됨"
-          : "Gemini Live 음성 키를 등록해 주세요";
+        var voice = getVoiceState();
+        var isLocalActive = voice.provider === "local_stt" && Boolean(voice.localEnabled);
+        var voiceIconEl = document.getElementById("voiceModelIcon");
+        var voiceLabelEl = document.getElementById("voiceModelLabel");
+        var voiceWarnEl = document.getElementById("voiceWarnIcon");
+        if (isLocalActive) {
+          voiceIconEl.innerHTML = miniIconSvg("local_stt");
+          voiceLabelEl.textContent = "로컬 음성 (STT)";
+          voiceWarnEl.style.display = voice.localReachable ? "none" : "inline-flex";
+          document.getElementById("liveSubHint").textContent = voice.localReachable
+            ? "로컬 STT 연결됨 (⌥Space)"
+            : "로컬 STT 서버를 실행해 주세요";
+        } else if (liveConnected) {
+          voiceIconEl.innerHTML = miniIconSvg("gemini_live");
+          voiceLabelEl.textContent = "Gemini Live 1";
+          voiceWarnEl.style.display = "none";
+          document.getElementById("liveSubHint").textContent = "눌러서 말하기 (⌥Space)";
+        } else {
+          voiceIconEl.innerHTML = miniIconSvg("off");
+          voiceLabelEl.textContent = "음성 설정 필요";
+          voiceWarnEl.style.display = "inline-flex";
+          document.getElementById("liveSubHint").textContent = "Gemini 키 또는 로컬 STT 추가";
+        }
+
+        if (!localDrawerDirty) {
+          syncLocalDrawerFields(voice.local);
+        }
 
         // Never clobber open popover or overflow menu DOM mid-scroll / mid-click
         if (forcePopovers || !hasOpenPopover()) {
@@ -1474,6 +1746,10 @@
 
           var addPop = document.getElementById("addProviderPopover");
           if (addPop) wireAddPopover(addPop);
+
+          var voicePop = document.getElementById("voicePopover");
+          voicePop.innerHTML = buildVoicePopoverHTML(liveConnected);
+          wireVoicePopover(voicePop);
 
           var actionPop = document.getElementById("actionPopover");
           actionPop.innerHTML = buildModelPopoverHTML("action");
@@ -1640,14 +1916,139 @@
           .catch(function () { showToast("로그아웃 실패"); });
       }
 
+      function syncLocalDrawerFields(local) {
+        var cfg = local || {};
+        document.getElementById("localSttUrl").value = cfg.sttUrl || DEFAULT_LOCAL_STT_URL;
+        document.getElementById("localSttLang").value = cfg.language || "ko";
+        document.getElementById("localSttModel").value = cfg.sttModel || "";
+        document.getElementById("localClsUrl").value = cfg.classifierUrl || "";
+        document.getElementById("localClsModel").value = cfg.classifierModel || "";
+      }
+
+      function readLocalDrawerFields() {
+        return {
+          sttUrl: document.getElementById("localSttUrl").value.trim(),
+          language: document.getElementById("localSttLang").value || "ko",
+          sttModel: document.getElementById("localSttModel").value.trim(),
+          classifierUrl: document.getElementById("localClsUrl").value.trim(),
+          classifierModel: document.getElementById("localClsModel").value.trim()
+        };
+      }
+
+      function setLocalVoiceStatus(text, kind) {
+        var el = document.getElementById("localVoiceStatus");
+        if (!text) {
+          el.textContent = "";
+          el.className = "local-status";
+          return;
+        }
+        el.textContent = text;
+        el.className = "local-status show" + (kind ? " " + kind : "");
+      }
+
       function setKeyDrawerOpen(open, focusInput) {
         var drawer = document.getElementById("keyDrawer");
+        if (open) {
+          document.getElementById("localVoiceDrawer").classList.remove("open");
+          setLocalVoiceStatus("", "");
+        }
         drawer.classList.toggle("open", open);
         document.getElementById("keyError").classList.remove("show");
         renderProviders(true);
         if (open && focusInput) {
           setTimeout(function () { document.getElementById("liveKeyInput").focus(); }, 40);
         }
+      }
+
+      function setLocalDrawerOpen(open, focusInput) {
+        var drawer = document.getElementById("localVoiceDrawer");
+        if (open) {
+          document.getElementById("keyDrawer").classList.remove("open");
+          document.getElementById("keyError").classList.remove("show");
+          syncLocalDrawerFields(getVoiceState().local);
+          localDrawerDirty = false;
+        } else {
+          localDrawerDirty = false;
+          setLocalVoiceStatus("", "");
+        }
+        drawer.classList.toggle("open", open);
+        renderProviders(true);
+        if (open && focusInput) {
+          setTimeout(function () { document.getElementById("localSttUrl").focus(); }, 40);
+        }
+      }
+
+      function patchVoiceSettings(patch, toastMsg) {
+        return fetch(CORE_URL + "/providers/voice", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(patch)
+        })
+          .then(function (r) { return r.json(); })
+          .then(function (data) {
+            if (!data || !data.ok) {
+              var msg = (data && data.message) || "음성 설정 저장 실패";
+              if (document.getElementById("localVoiceDrawer").classList.contains("open")) {
+                setLocalVoiceStatus(msg, "err");
+              } else {
+                showToast(msg);
+              }
+              return null;
+            }
+            lastProviderJson = JSON.stringify(data);
+            providerState = data;
+            localDrawerDirty = false;
+            renderProviders(true);
+            post({ type: "refresh_health" });
+            if (toastMsg) showToast(toastMsg);
+            return data;
+          })
+          .catch(function () {
+            if (document.getElementById("localVoiceDrawer").classList.contains("open")) {
+              setLocalVoiceStatus("코어에 연결할 수 없습니다.", "err");
+            } else {
+              showToast("음성 설정 저장 실패");
+            }
+            return null;
+          });
+      }
+
+      function addLocalVoiceProvider() {
+        var patch = {
+          localEnabled: true,
+          local: Object.assign({ sttUrl: DEFAULT_LOCAL_STT_URL, language: "ko" }, getVoiceState().local || {})
+        };
+        if (!isLiveKeyConnected()) {
+          patch.provider = "local_stt";
+        }
+        patchVoiceSettings(patch, "로컬 음성 (STT) 추가됨").then(function (data) {
+          if (data) setLocalDrawerOpen(true, true);
+        });
+      }
+
+      function runLocalVoiceTest(localCfg) {
+        setLocalVoiceStatus("연결 확인 중…", "");
+        fetch(CORE_URL + "/providers/voice/test", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ local: localCfg })
+        })
+          .then(function (r) { return r.json(); })
+          .then(function (res) {
+            if (!res) {
+              setLocalVoiceStatus("연결 확인 실패", "err");
+              return;
+            }
+            var parts = [res.sttMessage || (res.sttOk ? "STT 연결됨" : "STT 연결 실패")];
+            if (res.classifierMessage) parts.push(res.classifierMessage);
+            var text = parts.join(" · ");
+            setLocalVoiceStatus(text, res.ok ? "ok" : "err");
+            showToast(res.ok ? "로컬 음성 연결 확인됨" : "로컬 음성 서버 확인 필요");
+            fetchProviders(true);
+          })
+          .catch(function () {
+            setLocalVoiceStatus("코어에 연결할 수 없습니다.", "err");
+          });
       }
 
       function syncPermissionDisclosure() {
@@ -1750,6 +2151,7 @@
       togglePopover("actionEffortBtn", "actionEffortPopover");
       togglePopover("escModelBtn", "escPopover");
       togglePopover("escEffortBtn", "escEffortPopover");
+      togglePopover("voiceModelBtn", "voicePopover");
 
       document.getElementById("providerList").addEventListener("click", function (e) {
         var btn = e.target.closest("[data-action]");
@@ -1819,6 +2221,27 @@
           showToast("Gemini Live 음성 키 목록에서 제거됨");
           return;
         }
+        if (action === "edit-local") {
+          closePopovers(false);
+          setLocalDrawerOpen(true, true);
+          return;
+        }
+        if (action === "close-local") {
+          setLocalDrawerOpen(false, false);
+          return;
+        }
+        if (action === "test-local") {
+          closePopovers(false);
+          setLocalDrawerOpen(true, false);
+          runLocalVoiceTest(getVoiceState().local);
+          return;
+        }
+        if (action === "remove-local") {
+          closePopovers(false);
+          setLocalDrawerOpen(false, false);
+          patchVoiceSettings({ localEnabled: false, provider: "gemini_live" }, "로컬 음성 (STT) 목록에서 제거됨");
+          return;
+        }
       });
 
       document.addEventListener("keydown", function (e) {
@@ -1853,13 +2276,43 @@
         showToast("상태 새로고침됨");
       });
 
-      document.getElementById("btnGoLiveKey").addEventListener("click", function () {
-        liveProviderManuallyAdded = true;
-        liveProviderHidden = false;
-        setKeyDrawerOpen(true, true);
-      });
       document.getElementById("btnOpenAiStudio").addEventListener("click", function () {
         post({ type: "open_url", url: "https://aistudio.google.com/apikey" });
+      });
+
+      ["localSttUrl", "localSttLang", "localSttModel", "localClsUrl", "localClsModel"].forEach(function (id) {
+        var el = document.getElementById(id);
+        el.addEventListener("input", function () { localDrawerDirty = true; });
+        el.addEventListener("change", function () { localDrawerDirty = true; });
+      });
+      document.getElementById("testLocalVoice").addEventListener("click", function () {
+        runLocalVoiceTest(readLocalDrawerFields());
+      });
+      document.getElementById("saveLocalVoice").addEventListener("click", function () {
+        var cfg = readLocalDrawerFields();
+        if (!cfg.sttUrl || !/^https?:\/\//i.test(cfg.sttUrl)) {
+          setLocalVoiceStatus("유효한 STT 서버 URL(http/https)을 입력해 주세요.", "err");
+          document.getElementById("localSttUrl").focus();
+          return;
+        }
+        if (cfg.classifierUrl && !/^https?:\/\//i.test(cfg.classifierUrl)) {
+          setLocalVoiceStatus("유효한 분류 모델 URL(http/https)을 입력해 주세요.", "err");
+          document.getElementById("localClsUrl").focus();
+          return;
+        }
+        setLocalVoiceStatus("", "");
+        patchVoiceSettings(
+          { localEnabled: true, provider: "local_stt", local: cfg },
+          "로컬 음성 (STT) 저장됨"
+        ).then(function (data) {
+          if (data) {
+            var v = data.voice || {};
+            setLocalVoiceStatus(
+              v.localStatusText || "저장됨",
+              v.localReachable ? "ok" : ""
+            );
+          }
+        });
       });
 
       document.getElementById("saveLiveKey").addEventListener("click", function () {
