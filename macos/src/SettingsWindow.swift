@@ -18,7 +18,6 @@ final class SettingsWindow: NSObject, WKScriptMessageHandler, WKNavigationDelega
     var onOpenPermission: ((String) -> Void)?
     var onWindowShown: (() -> Void)?
     var onPermissionsRefresh: (() -> Void)?
-    var onRefreshHealth: (() -> Void)?
     var onRelaunchApp: (() -> Void)?
     var onOpenExternalURL: ((String) -> Void)?
 
@@ -225,8 +224,6 @@ final class SettingsWindow: NSObject, WKScriptMessageHandler, WKNavigationDelega
                 if let target = body["target"] as? String {
                     self.onOpenPermission?(target)
                 }
-            case "refresh_health":
-                self.onRefreshHealth?()
             case "relaunch":
                 self.onRelaunchApp?()
             case "open_url":

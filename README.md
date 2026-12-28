@@ -25,7 +25,7 @@
 
 ### 왜 Softdive인가요?
 
-- **부담 없이 매일 오래** — 기존 Antigravity · Claude 구독을 그대로 연결해 추가 API 과금 없이 쓸 수 있습니다. 음성은 무료 티어 Gemini Live 키 또는 내장 로컬 STT(`TinyASR`, `Qwen3-ASR`, `Cohere Transcribe 2 Nano`, `Whisper Large V3 Turbo`) 중 선택할 수 있습니다. 로컬 모델은 `~/.softdive/voice/models`, 격리 런타임은 `~/.softdive/voice/venv`에 저장됩니다.
+- **부담 없이 매일 오래** — 기존 Antigravity · Claude 구독을 그대로 연결해 추가 API 과금 없이 쓸 수 있습니다. 실시간 음성이 필요하면 무료 티어 Gemini Live 키만 선택 등록하세요.
 - **시선을 방해하지 않는 디자인** — 복잡한 채팅창이나 긴 글 없이, 작은 유리 물방울 오브와 리퀴드 바만으로 상태를 보여줍니다.
 - **긴 작업도 안심하고** — 결제·삭제 같은 중요한 순간에만 멈춰 먼저 묻고, `"승인"` / `"중단"` 한마디 또는 `Esc` 두 번으로 바로 제어할 수 있습니다.
 - **깔끔하게 분리된 로그인 환경** — 개인 AI 설정·스킬을 건드리지 않도록 Softdive 전용 홈에 분리 로그인하며, 음성 키는 macOS 키체인에 안전하게 저장됩니다.

@@ -64,8 +64,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var currentLimitUsd: Double = 35.0
     private var activeProviderLabel: String = "Antigravity"
     private var activeModelLabel: String = "Helium"
-    private var voiceProvider: String = "gemini_live"
-    private var voiceReady: Bool = false
     private var lastTaskOutcome: String = "none"
     private var noticeText: String = ""
     private var noticeActionLabel: String = ""
@@ -263,12 +261,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard let button = statusItem?.button else { return }
         let iconMode: String
         let tip: String
-        let isVoiceConfigured = voiceReady || hasSeparateLiveKey || hasApiKey || !cachedLiveKeyMask.isEmpty
-        if currentState == "disconnected" || !isVoiceConfigured {
+        if currentState == "disconnected" || (!hasSeparateLiveKey && !hasApiKey && cachedLiveKeyMask.isEmpty) {
             iconMode = "warning"
             tip = currentState == "disconnected"
                 ? "Softdive (코어 연결 대기)"
-                : "Softdive (설정에서 음성 프로바이더를 연결해 주세요)"
+                : "Softdive (설정에서 음성 키를 등록해 주세요)"
         } else if currentState == "running" || pendingApprovalRequestId != nil {
             iconMode = "acting"
             tip = "Softdive (작업 실행 중 · Esc×2 중단)"
@@ -301,9 +298,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         settingsWindow.onPermissionsRefresh = { [weak self] in
             self?.pushPermissionsOnly()
-        }
-        settingsWindow.onRefreshHealth = { [weak self] in
-            self?.fetchHealthSnapshot()
         }
         settingsWindow.onRelaunchApp = { [weak self] in
             self?.relaunchApp()
@@ -615,7 +609,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
                 let errMsg = msg.message?.trimmingCharacters(in: .whitespacesAndNewlines)
                 self.showFloatingNotice(
-                    (errMsg?.isEmpty == false) ? errMsg! : "음성 연결에 실패했습니다. 설정에서 음성 프로바이더를 확인해 주세요."
+                    (errMsg?.isEmpty == false) ? errMsg! : "음성 연결에 실패했습니다. Gemini Live 음성 키를 확인해 주세요."
                 )
             }
 
@@ -1185,11 +1179,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 if let mu = snap.monthlyUsd { self.currentMonthlyUsd = mu }
                 if let wu = snap.warnUsd { self.currentWarnUsd = wu }
                 if let lu = snap.limitUsd { self.currentLimitUsd = lu }
-                if let vp = snap.voiceProvider { self.voiceProvider = vp }
-                if let vr = snap.voiceReady { self.voiceReady = vr }
                 self.syncAllUI()
-                let isVoiceConfigured = self.voiceReady || self.hasSeparateLiveKey || self.hasApiKey || !self.cachedLiveKeyMask.isEmpty
-                if !isVoiceConfigured && !self.didAutoPromptSettings {
+                if !self.hasSeparateLiveKey && !self.hasApiKey && self.cachedLiveKeyMask.isEmpty && !self.didAutoPromptSettings {
                     self.didAutoPromptSettings = true
                     self.settingsWindow.show()
                 }

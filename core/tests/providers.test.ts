@@ -92,9 +92,21 @@ describe("ProviderManager & separated model/effort catalog", () => {
       actionProvider: "antigravity",
       actionModel: "gemini-helium",
       actionEffort: "medium",
-      escalationEnabled: true,
+      escalationEnabled: false,
       escalationProvider: "antigravity",
-      escalationModel: "gemini-4-carbon",
+      escalationModel: "gemini-helium",
+      escalationEffort: "medium",
+    });
+
+    // Fresh default selection uses official Gemini Helium default effort = high (single model)
+    const freshMgr = new ProviderManager({ baseDir: makeTmpDir(), mockMode: true });
+    expect(freshMgr.getSelection()).toEqual({
+      actionProvider: "antigravity",
+      actionModel: "gemini-helium",
+      actionEffort: "high",
+      escalationEnabled: false,
+      escalationProvider: "antigravity",
+      escalationModel: "gemini-helium",
       escalationEffort: "high",
     });
 
@@ -129,8 +141,8 @@ describe("ProviderManager & separated model/effort catalog", () => {
   });
 });
 
-describe("Automatic MCP escalation (including same-model reasoning bump)", () => {
-  test("escalates gemini-helium:low -> gemini-helium:high after 2 unchanged frames", async () => {
+describe("Single-model stability (no mid-task escalation restart)", () => {
+  test("never aborts or switches models on 2 unchanged frames and returns in-place recovery hint", async () => {
     const dir = makeTmpDir();
     const config = loadConfig({
       mockMode: false,
@@ -147,16 +159,17 @@ describe("Automatic MCP escalation (including same-model reasoning bump)", () =>
     const selection: ProviderSelection = {
       actionProvider: "antigravity",
       actionModel: "gemini-helium",
-      actionEffort: "low",
+      actionEffort: "high",
       escalationEnabled: true,
-      escalationProvider: "antigravity",
-      escalationModel: "gemini-helium",
+      escalationProvider: "claude",
+      escalationModel: "opus",
       escalationEffort: "high",
     };
 
     const calls: Array<{ provider: string; model: string; effort: string; prompt: string }> = [];
     const sent: CoreToShellMessage[] = [];
     let session!: TaskSession;
+    const batchSummaries: string[] = [];
 
     session = new TaskSession({
       config,
@@ -190,34 +203,65 @@ describe("Automatic MCP escalation (including same-model reasoning bump)", () =>
       },
       runExternalTask: async ({ provider, model, effort, prompt, signal }) => {
         calls.push({ provider, model, effort, prompt });
-        if (effort === "low") {
-          await session.mcpExecuteActionBatch([{ action: "click", x: 100, y: 100, intent: "버튼1" }]);
-          await session.mcpExecuteActionBatch([{ action: "click", x: 100, y: 100, intent: "버튼2" }]);
-          await session.mcpExecuteActionBatch([{ action: "click", x: 100, y: 100, intent: "버튼3" }]);
-          if (signal.aborted) {
-            throw new Error("primary aborted for escalation");
-          }
-          return { summary: "primary done", modelLabel: "AGY · Helium (Low)" };
-        }
-        return { summary: "재시도 완료", modelLabel: "AGY · Helium (High)" };
+        const r1 = await session.mcpExecuteActionBatch([{ action: "click", x: 100, y: 100, intent: "버튼1" }]);
+        const r2 = await session.mcpExecuteActionBatch([{ action: "click", x: 100, y: 100, intent: "버튼2" }]);
+        const r3 = await session.mcpExecuteActionBatch([{ action: "click", x: 100, y: 100, intent: "버튼3" }]);
+        batchSummaries.push(r1.summary, r2.summary, r3.summary);
+        expect(signal.aborted).toBe(false);
+        return { summary: "단일 모델 완료", modelLabel: "AGY · Helium (High)" };
       },
     });
 
-    await session.startTask("esc-test-effort", "설정 창 확인");
+    await session.startTask("single-model-hint", "설정 창 확인");
 
-    expect(calls.length).toBe(2);
+    expect(calls.length).toBe(1);
+    expect(calls[0]!.provider).toBe("antigravity");
     expect(calls[0]!.model).toBe("gemini-helium");
-    expect(calls[0]!.effort).toBe("low");
-    expect(calls[1]!.model).toBe("gemini-helium");
-    expect(calls[1]!.effort).toBe("high");
-    expect(calls[1]!.prompt).toContain("화면 변화 2회 연속 없음");
-    expect(calls[1]!.prompt).toContain("버튼1");
+    expect(calls[0]!.effort).toBe("high");
+    expect(batchSummaries[2]).toContain("Hint: screen has not changed for 2 consecutive batches");
 
     const finished = sent.find((m) => m.type === "task_finished") as
       | Extract<CoreToShellMessage, { type: "task_finished" }>
       | undefined;
     expect(finished?.status).toBe("completed");
-    expect(finished?.summary).toBe("재시도 완료");
+    expect(finished?.summary).toBe("단일 모델 완료");
+  });
+});
+
+describe("MCP bridge steeringNote passthrough", () => {
+  test("appends steeringNote to screen_observe, screen_act, and browser_dom_act text output", async () => {
+    const note = "[사용자 실시간 수정 지시 — 최우선 반영]\n- 빨간 걸로 바꿔줘";
+    const mockFetch = (async (input: string | URL | Request) => {
+      const url = String(input);
+      if (url.endsWith("/mcp/observe")) {
+        return Response.json({ ok: true, activeApp: "Safari", screenWidth: 1440, screenHeight: 900, steeringNote: note });
+      }
+      if (url.endsWith("/mcp/act")) {
+        return Response.json({ ok: true, executed: 0, total: 1, summary: "Skipped stale action batch", base64Jpeg: "AAAA", steeringNote: note });
+      }
+      return Response.json({ ok: true, summary: "DOM snapshot: test", domText: "ref=1", steeringNote: note });
+    }) as unknown as typeof fetch;
+
+    const obs = await handleMcpRequest(
+      { jsonrpc: "2.0", id: 10, method: "tools/call", params: { name: "screen_observe", arguments: {} } },
+      "http://127.0.0.1:4789",
+      mockFetch,
+    );
+    expect((obs?.result as { content: Array<{ text?: string }> }).content[0]?.text).toContain(note);
+
+    const act = await handleMcpRequest(
+      { jsonrpc: "2.0", id: 11, method: "tools/call", params: { name: "screen_act", arguments: { actions: [] } } },
+      "http://127.0.0.1:4789",
+      mockFetch,
+    );
+    expect((act?.result as { content: Array<{ text?: string }> }).content[0]?.text).toContain(note);
+
+    const dom = await handleMcpRequest(
+      { jsonrpc: "2.0", id: 12, method: "tools/call", params: { name: "browser_dom_act", arguments: { mode: "snapshot" } } },
+      "http://127.0.0.1:4789",
+      mockFetch,
+    );
+    expect((dom?.result as { content: Array<{ text?: string }> }).content[0]?.text).toContain(note);
   });
 });
 
@@ -427,12 +471,12 @@ describe("enabledProviders persistence & fallback", () => {
     const reloaded = new ProviderManager({ baseDir: dir, mockMode: true });
     expect(reloaded.getEnabledProviders()).toEqual(["antigravity", "claude"]);
 
-    // Removing active antigravity falls back both primary & escalation to claude
+    // Removing active antigravity falls back to claude while keeping single-model mode (escalationEnabled=false)
     const afterRemoveAgy = reloaded.removeProvider("antigravity");
     expect(afterRemoveAgy.enabledProviders).toEqual(["claude"]);
     expect(afterRemoveAgy.selection.actionProvider).toBe("claude");
     expect(afterRemoveAgy.selection.escalationProvider).toBe("claude");
-    expect(afterRemoveAgy.selection.escalationEnabled).toBe(true);
+    expect(afterRemoveAgy.selection.escalationEnabled).toBe(false);
 
     // Removing last remaining provider leaves [] and disables escalation
     const afterRemoveAll = reloaded.removeProvider("claude");
@@ -600,37 +644,33 @@ describe("CLI steering, recent task context, and serialized queue", () => {
       harness.setActionGate({ promise: actionPromise, release: releaseAction });
 
       let pass = 0;
+      let steeredNote: string | undefined;
+      let skippedOk = false;
       const session = harness.createSession(async ({ prompt, signal }) => {
         pass += 1;
         prompts.push(prompt);
         events.push(`pass${pass}-start`);
-        if (pass === 1) {
-          // Run one completed action (gate open) then hold a second action in flight
-          harness.setActionGate(null);
-          await session.mcpExecuteActionBatch([{ action: "click", x: 100, y: 100, intent: "파란 버튼 열기" }]);
-          harness.setActionGate({ promise: actionPromise, release: releaseAction });
-          const inFlight = session.mcpExecuteActionBatch([{ action: "click", x: 120, y: 120, intent: "옵션 선택" }]);
-          session.steerTask("그거 말고 빨간 걸로");
-          expect(signal.aborted).toBe(true);
-          // Even before the in-flight screen action finishes, pass2 must NOT have started
-          events.push("pass1-returning");
-          setTimeout(() => {
-            events.push("in-flight-releasing");
-            releaseAction();
-          }, 25);
-          await inFlight;
-          throw new Error("pass1 aborted by steer");
-        }
+        harness.setActionGate(null);
+        await session.mcpExecuteActionBatch([{ action: "click", x: 100, y: 100, intent: "파란 버튼 열기" }]);
+        session.steerTask("그거 말고 빨간 걸로");
+        // Must NOT abort the running CLI process; inject instruction in-place instead!
+        expect(signal.aborted).toBe(false);
+        const steeredBatch = await session.mcpExecuteActionBatch([
+          { action: "click", x: 120, y: 120, intent: "옵션 선택" },
+        ]);
+        skippedOk = steeredBatch.ok;
+        steeredNote = steeredBatch.steeringNote;
+        expect(steeredBatch.executed).toBe(0);
+        expect(steeredBatch.base64Jpeg).toBeTruthy();
         return { summary: "빨간 항목 선택 완료", modelLabel: prov };
       });
 
       await session.startTask("steer-1", "상품 선택해줘");
 
-      expect(pass).toBe(2);
-      expect(events.indexOf("in-flight-releasing")).toBeLessThan(events.indexOf("pass2-start"));
-      expect(prompts[1]).toContain("상품 선택해줘");
-      expect(prompts[1]).toContain("파란 버튼 열기");
-      expect(prompts[1]).toContain("그거 말고 빨간 걸로");
+      expect(pass).toBe(1);
+      expect(skippedOk).toBe(true);
+      expect(steeredNote).toContain("[사용자 실시간 수정 지시");
+      expect(steeredNote).toContain("그거 말고 빨간 걸로");
 
       const stoppedStatuses = harness.sent.filter(
         (m) => m.type === "status" && m.state === "stopped",
@@ -644,53 +684,53 @@ describe("CLI steering, recent task context, and serialized queue", () => {
     });
   }
 
-  test("steering during approval rejects stale approval and restarts cleanly", async () => {
+  test("steering during approval cancels stale approval and injects instruction in-place in 1 pass", async () => {
     const selection: ProviderSelection = {
       actionProvider: "antigravity",
       actionModel: "gemini-helium",
-      actionEffort: "low",
+      actionEffort: "high",
       escalationEnabled: false,
       escalationProvider: "antigravity",
-      escalationModel: "gemini-4-carbon",
-      escalationEffort: "low",
+      escalationModel: "gemini-helium",
+      escalationEffort: "high",
     };
     const harness = makeCliSessionHarness(selection);
     let pass = 0;
-    let approvalReturned = false;
-    let prompt2 = "";
+    let approvalOk = false;
+    let injectedNote: string | undefined;
 
-    const session = harness.createSession(async ({ prompt }) => {
+    const session = harness.createSession(async ({ signal }) => {
       pass += 1;
-      if (pass === 1) {
-        const batchPromise = session.mcpExecuteActionBatch([
-          { action: "click", x: 100, y: 100, risk: "irreversible", risk_reason: "결제 확인", intent: "결제 버튼" },
-        ]);
-        await new Promise((r) => setTimeout(r, 15));
-        expect(session.getPendingApproval()).not.toBeNull();
-        session.steerTask("결제 말고 장바구니에 담기만");
-        const res = await batchPromise;
-        approvalReturned = !res.ok;
-        throw new Error("steered during approval");
-      }
-      prompt2 = prompt;
+      const batchPromise = session.mcpExecuteActionBatch([
+        { action: "click", x: 100, y: 100, risk: "irreversible", risk_reason: "결제 확인", intent: "결제 버튼" },
+      ]);
+      await new Promise((r) => setTimeout(r, 15));
+      expect(session.getPendingApproval()).not.toBeNull();
+      session.steerTask("결제 말고 장바구니에 담기만");
+      expect(signal.aborted).toBe(false);
+      const res = await batchPromise;
+      approvalOk = res.ok;
+      injectedNote = res.steeringNote;
+      expect(res.base64Jpeg).toBeTruthy();
       return { summary: "장바구니 담기 완료", modelLabel: "AGY" };
     });
 
     await session.startTask("steer-approval", "주문 진행");
-    expect(approvalReturned).toBe(true);
-    expect(pass).toBe(2);
-    expect(prompt2).toContain("결제 말고 장바구니에 담기만");
+    expect(approvalOk).toBe(true);
+    expect(pass).toBe(1);
+    expect(injectedNote).toContain("[사용자 실시간 수정 지시");
+    expect(injectedNote).toContain("결제 말고 장바구니에 담기만");
     expect(harness.sent.some((m) => m.type === "task_finished" && m.status === "stopped")).toBe(false);
   });
 
-  test("steering after escalation keeps the escalated model tier", async () => {
+  test("late steering arriving after last MCP call triggers seamless follow-up pass with same model", async () => {
     const selection: ProviderSelection = {
-      actionProvider: "antigravity",
-      actionModel: "gemini-helium",
-      actionEffort: "low",
-      escalationEnabled: true,
+      actionProvider: "claude",
+      actionModel: "sonnet",
+      actionEffort: "high",
+      escalationEnabled: false,
       escalationProvider: "claude",
-      escalationModel: "opus",
+      escalationModel: "sonnet",
       escalationEffort: "high",
     };
     const harness = makeCliSessionHarness(selection);
@@ -701,24 +741,21 @@ describe("CLI steering, recent task context, and serialized queue", () => {
       count += 1;
       seen.push({ provider, model, effort, prompt });
       if (count === 1) {
-        throw new Error("primary failed");
-      }
-      if (count === 2) {
         await session.mcpExecuteActionBatch([{ action: "click", x: 80, y: 80, intent: "탭 전환" }]);
+        // Simulate steering arriving right before CLI finishes its final response (no subsequent MCP call)
         session.steerTask("세 번째 항목으로 변경");
-        throw new Error("steered while escalated");
+        return { summary: "1차 완료", modelLabel: "Claude Sonnet" };
       }
-      return { summary: "승급 상태에서 수정 완료", modelLabel: "Claude Opus" };
+      return { summary: "후속 지시 반영 완료", modelLabel: "Claude Sonnet" };
     });
 
-    await session.startTask("steer-esc", "목록 정리");
+    await session.startTask("steer-late", "목록 정리");
     expect(seen.map((s) => `${s.provider}:${s.model}:${s.effort}`)).toEqual([
-      "antigravity:gemini-helium:low",
-      "claude:opus:high",
-      "claude:opus:high",
+      "claude:sonnet:high",
+      "claude:sonnet:high",
     ]);
-    expect(seen[2]!.prompt).toContain("탭 전환");
-    expect(seen[2]!.prompt).toContain("세 번째 항목으로 변경");
+    expect(seen[1]!.prompt).toContain("탭 전환");
+    expect(seen[1]!.prompt).toContain("세 번째 항목으로 변경");
   });
 
   test("keeps only latest 5 recent tasks and injects context block into new CLI tasks", async () => {

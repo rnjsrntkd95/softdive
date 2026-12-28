@@ -14,17 +14,6 @@ import {
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import type { SoftdiveConfig } from "./config.ts";
-import {
-  DEFAULT_LOCAL_STT_URL,
-  DEFAULT_VOICE_SETTINGS,
-  formatEndpointHost,
-  isValidHttpUrl,
-  probeLocalEndpointReachable,
-  type LocalVoiceConfig,
-  type LocalVoiceMode,
-  type VoiceProviderId,
-  type VoiceSettings,
-} from "./local-voice.ts";
 
 export type ActionProviderId = "antigravity" | "claude";
 export type ReasoningEffort = "low" | "medium" | "high" | "xhigh";
@@ -82,14 +71,6 @@ export interface ProvidersSnapshot {
     model: string;
     connected: boolean;
     freeTier: boolean;
-  };
-  voice: {
-    provider: VoiceProviderId;
-    localEnabled: boolean;
-    localReachable: boolean;
-    localStatusText: string;
-    local: LocalVoiceConfig;
-    geminiLiveConnected: boolean;
   };
   providers: ProviderStatusEntry[];
   isolatedHomes: {
@@ -152,6 +133,7 @@ export const SOFTDIVE_CLI_SYSTEM_PROMPT = [
   "- Act immediately and concisely; do NOT write verbose narration or filler.",
   "- Start with screen_observe (or browser_dom_act when working in a browser). Prefer browser_dom_act on web pages to stay fast and conserve quota.",
   "- Batch multiple consecutive steps in a single screen_act or browser_dom_act call when predictable.",
+  "- If any tool response includes '[사용자 실시간 수정 지시]', immediately apply that new user instruction from the current screen without repeating prior steps.",
   "- Set risk='irreversible' and a brief Korean risk_reason before payment, deletion, or final submission.",
   "- When the task is complete, reply with a single short Korean confirmation line (no extra fluff).",
 ].join("\n");
@@ -159,11 +141,11 @@ export const SOFTDIVE_CLI_SYSTEM_PROMPT = [
 const DEFAULT_SELECTION: ProviderSelection = {
   actionProvider: "antigravity",
   actionModel: "gemini-helium",
-  actionEffort: "low",
-  escalationEnabled: true,
+  actionEffort: "high",
+  escalationEnabled: false,
   escalationProvider: "antigravity",
-  escalationModel: "gemini-4-carbon",
-  escalationEffort: "low",
+  escalationModel: "gemini-helium",
+  escalationEffort: "high",
 };
 
 const VALID_EFFORTS: ReasoningEffort[] = ["low", "medium", "high", "xhigh"];
@@ -178,7 +160,7 @@ function parseLegacyModelAndEffort(
   let effortCandidate: ReasoningEffort =
     typeof rawEffort === "string" && VALID_EFFORTS.includes(rawEffort as ReasoningEffort)
       ? (rawEffort as ReasoningEffort)
-      : "low";
+      : "high";
 
   // Migrate legacy suffixed model IDs (e.g. "gemini-helium-low" -> "gemini-helium" + "low")
   const suffixMatch = modelCandidate.match(/^(.*)-(low|medium|high|xhigh)$/);
@@ -333,8 +315,6 @@ export class ProviderManager {
 
   private selection: ProviderSelection;
   private enabledProviders: ActionProviderId[] | null = null;
-  private voice: VoiceSettings;
-  private localProbeCache: { url: string; reachable: boolean; checkedAt: number } | null = null;
   private agyAuthCache: CachedCliAuth | null = null;
   private claudeAuthCache: CachedCliAuth | null = null;
   private loginProcs = new Map<string, ReturnType<typeof Bun.spawn>>();
@@ -357,7 +337,6 @@ export class ProviderManager {
     const persisted = this.loadPersistedState();
     this.selection = persisted.selection;
     this.enabledProviders = persisted.enabledProviders;
-    this.voice = persisted.voice;
   }
 
   public getAgyBinary(): string | null {
@@ -391,173 +370,32 @@ export class ProviderManager {
         raw.actionEffort,
       );
 
-      const escalationEnabled =
-        typeof raw.escalationEnabled === "boolean"
-          ? raw.escalationEnabled
-          : DEFAULT_SELECTION.escalationEnabled;
-      const rawEscProvider = raw.escalationProvider;
-      const escalationProvider: ActionProviderId =
-        rawEscProvider === "claude" ? "claude" : "antigravity";
-      const parsedEsc = parseLegacyModelAndEffort(
-        escalationProvider,
-        rawEscProvider === "antigravity" || rawEscProvider === "claude"
-          ? raw.escalationModel
-          : DEFAULT_SELECTION.escalationModel,
-        raw.escalationEffort,
-      );
-
       return {
         actionProvider,
         actionModel: parsedAction.model,
         actionEffort: parsedAction.effort,
-        escalationEnabled,
-        escalationProvider,
-        escalationModel: parsedEsc.model,
-        escalationEffort: parsedEsc.effort,
+        escalationEnabled: false,
+        escalationProvider: actionProvider,
+        escalationModel: parsedAction.model,
+        escalationEffort: parsedAction.effort,
       };
     } catch {
       return { ...DEFAULT_SELECTION };
     }
   }
 
-  private parseVoiceSettings(rawVoice: unknown): VoiceSettings {
-    if (!rawVoice || typeof rawVoice !== "object" || Array.isArray(rawVoice)) {
-      return {
-        provider: DEFAULT_VOICE_SETTINGS.provider,
-        localEnabled: DEFAULT_VOICE_SETTINGS.localEnabled,
-        local: { ...DEFAULT_VOICE_SETTINGS.local },
-      };
-    }
-    const v = rawVoice as Record<string, unknown>;
-    const localRaw =
-      v.local && typeof v.local === "object" && !Array.isArray(v.local)
-        ? (v.local as Record<string, unknown>)
-        : {};
-    const sttUrl =
-      typeof localRaw.sttUrl === "string" && localRaw.sttUrl.trim()
-        ? localRaw.sttUrl.trim()
-        : DEFAULT_LOCAL_STT_URL;
-    const sttModel = typeof localRaw.sttModel === "string" ? localRaw.sttModel.trim() : "";
-    const managedModelId =
-      typeof localRaw.managedModelId === "string" ? localRaw.managedModelId.trim() : "";
-    const customModelPath =
-      typeof localRaw.customModelPath === "string" ? localRaw.customModelPath.trim() : "";
-    const mode: LocalVoiceMode =
-      localRaw.mode === "external"
-        ? "external"
-        : localRaw.mode === "managed"
-          ? "managed"
-          : !managedModelId && !customModelPath && sttUrl !== DEFAULT_LOCAL_STT_URL
-            ? "external"
-            : "managed";
-    const language =
-      typeof localRaw.language === "string" && localRaw.language.trim()
-        ? localRaw.language.trim()
-        : "ko";
-    const classifierUrl =
-      typeof localRaw.classifierUrl === "string" ? localRaw.classifierUrl.trim() : "";
-    const classifierModel =
-      typeof localRaw.classifierModel === "string" ? localRaw.classifierModel.trim() : "";
-    const localEnabled = Boolean(v.localEnabled);
-    const provider: VoiceProviderId =
-      v.provider === "local_stt" && localEnabled ? "local_stt" : "gemini_live";
-    return {
-      provider,
-      localEnabled,
-      local: {
-        mode,
-        managedModelId,
-        customModelPath,
-        sttUrl,
-        sttModel,
-        language,
-        classifierUrl,
-        classifierModel,
-      },
-    };
-  }
-
-  public getVoiceSettings(): VoiceSettings {
-    return {
-      provider: this.voice.provider,
-      localEnabled: this.voice.localEnabled,
-      local: { ...this.voice.local },
-    };
-  }
-
-  public updateVoiceSettings(patch: {
-    provider?: VoiceProviderId;
-    localEnabled?: boolean;
-    local?: Partial<LocalVoiceConfig>;
-  }): VoiceSettings {
-    const nextLocalEnabled =
-      typeof patch.localEnabled === "boolean" ? patch.localEnabled : this.voice.localEnabled;
-    const mergedLocal: LocalVoiceConfig = {
-      mode:
-        patch.local?.mode === "external" || patch.local?.mode === "managed"
-          ? patch.local.mode
-          : this.voice.local.mode,
-      managedModelId:
-        typeof patch.local?.managedModelId === "string"
-          ? patch.local.managedModelId.trim()
-          : this.voice.local.managedModelId,
-      customModelPath:
-        typeof patch.local?.customModelPath === "string"
-          ? patch.local.customModelPath.trim()
-          : this.voice.local.customModelPath,
-      sttUrl:
-        typeof patch.local?.sttUrl === "string"
-          ? patch.local.sttUrl.trim() || (nextLocalEnabled ? DEFAULT_LOCAL_STT_URL : "")
-          : this.voice.local.sttUrl,
-      sttModel:
-        typeof patch.local?.sttModel === "string"
-          ? patch.local.sttModel.trim()
-          : this.voice.local.sttModel,
-      language:
-        typeof patch.local?.language === "string"
-          ? patch.local.language.trim() || "ko"
-          : this.voice.local.language,
-      classifierUrl:
-        typeof patch.local?.classifierUrl === "string"
-          ? patch.local.classifierUrl.trim()
-          : this.voice.local.classifierUrl,
-      classifierModel:
-        typeof patch.local?.classifierModel === "string"
-          ? patch.local.classifierModel.trim()
-          : this.voice.local.classifierModel,
-    };
-    let nextProvider: VoiceProviderId =
-      patch.provider === "local_stt" || patch.provider === "gemini_live"
-        ? patch.provider
-        : this.voice.provider;
-    if (!nextLocalEnabled && nextProvider === "local_stt") {
-      nextProvider = "gemini_live";
-    }
-    this.voice = {
-      provider: nextProvider,
-      localEnabled: nextLocalEnabled,
-      local: mergedLocal,
-    };
-    this.localProbeCache = null;
-    this.persistState();
-    return this.getVoiceSettings();
-  }
-
   private loadPersistedState(): {
     selection: ProviderSelection;
     enabledProviders: ActionProviderId[] | null;
-    voice: VoiceSettings;
   } {
     const selection = this.loadSelection();
-    const defaultVoice = this.parseVoiceSettings(null);
     try {
       if (!existsSync(this.settingsFilePath)) {
-        return { selection, enabledProviders: null, voice: defaultVoice };
+        return { selection, enabledProviders: null };
       }
       const raw = JSON.parse(readFileSync(this.settingsFilePath, "utf8")) as Record<string, unknown>;
-      const voice = this.parseVoiceSettings(raw.voice);
       if (!Array.isArray(raw.enabledProviders)) {
-        return { selection, enabledProviders: null, voice };
+        return { selection, enabledProviders: null };
       }
       const seen = new Set<ActionProviderId>();
       const valid: ActionProviderId[] = [];
@@ -567,9 +405,9 @@ export class ProviderManager {
           valid.push(item);
         }
       }
-      return { selection, enabledProviders: valid, voice };
+      return { selection, enabledProviders: valid };
     } catch {
-      return { selection, enabledProviders: null, voice: defaultVoice };
+      return { selection, enabledProviders: null };
     }
   }
 
@@ -578,7 +416,6 @@ export class ProviderManager {
     const payload = {
       ...this.selection,
       ...(this.enabledProviders !== null ? { enabledProviders: this.enabledProviders } : {}),
-      voice: this.voice,
     };
     writeFileSync(this.settingsFilePath, JSON.stringify(payload, null, 2), "utf8");
   }
@@ -608,11 +445,15 @@ export class ProviderManager {
     if (current.length === 0) {
       const models = PROVIDER_MODEL_CATALOG[provider];
       const nextModel = models[0]!.id;
+      const nextEffort = clampEffortForModel(provider, nextModel, this.selection.actionEffort);
       this.selection = {
-        ...this.selection,
         actionProvider: provider,
         actionModel: nextModel,
-        actionEffort: clampEffortForModel(provider, nextModel, this.selection.actionEffort),
+        actionEffort: nextEffort,
+        escalationEnabled: false,
+        escalationProvider: provider,
+        escalationModel: nextModel,
+        escalationEffort: nextEffort,
       };
     }
     this.persistState();
@@ -643,22 +484,10 @@ export class ProviderManager {
       );
     }
 
-    if (nextSelection.escalationProvider === provider) {
-      if (next.length > 0) {
-        const fb = next[0]!;
-        const fbModels = PROVIDER_MODEL_CATALOG[fb];
-        const fbModel = (fbModels[1] ?? fbModels[0])!.id;
-        nextSelection.escalationProvider = fb;
-        nextSelection.escalationModel = fbModel;
-        nextSelection.escalationEffort = clampEffortForModel(
-          fb,
-          fbModel,
-          nextSelection.escalationEffort,
-        );
-      } else {
-        nextSelection.escalationEnabled = false;
-      }
-    }
+    nextSelection.escalationEnabled = false;
+    nextSelection.escalationProvider = nextSelection.actionProvider;
+    nextSelection.escalationModel = nextSelection.actionModel;
+    nextSelection.escalationEffort = nextSelection.actionEffort;
 
     this.selection = nextSelection;
     this.persistState();
@@ -690,39 +519,14 @@ export class ProviderManager {
         : this.selection.actionEffort,
     );
 
-    const nextEscEnabled =
-      typeof patch.escalationEnabled === "boolean"
-        ? patch.escalationEnabled
-        : this.selection.escalationEnabled;
-    const nextEscProvider: ActionProviderId =
-      patch.escalationProvider === "antigravity" || patch.escalationProvider === "claude"
-        ? patch.escalationProvider
-        : this.selection.escalationProvider;
-    const escModels = PROVIDER_MODEL_CATALOG[nextEscProvider];
-    const nextEscModel =
-      patch.escalationModel && escModels.some((m) => m.id === patch.escalationModel)
-        ? patch.escalationModel
-        : patch.escalationProvider && patch.escalationProvider !== this.selection.escalationProvider
-          ? escModels[0]!.id
-          : escModels.some((m) => m.id === this.selection.escalationModel)
-            ? this.selection.escalationModel
-            : escModels[0]!.id;
-    const nextEscEffort = clampEffortForModel(
-      nextEscProvider,
-      nextEscModel,
-      patch.escalationEffort && VALID_EFFORTS.includes(patch.escalationEffort)
-        ? patch.escalationEffort
-        : this.selection.escalationEffort,
-    );
-
     this.selection = {
       actionProvider: nextProvider,
       actionModel: nextActionModel,
       actionEffort: nextActionEffort,
-      escalationEnabled: nextEscEnabled,
-      escalationProvider: nextEscProvider,
-      escalationModel: nextEscModel,
-      escalationEffort: nextEscEffort,
+      escalationEnabled: false,
+      escalationProvider: nextProvider,
+      escalationModel: nextActionModel,
+      escalationEffort: nextActionEffort,
     };
     if (this.enabledProviders !== null) {
       if (
@@ -731,14 +535,6 @@ export class ProviderManager {
         !this.enabledProviders.includes(patch.actionProvider)
       ) {
         this.enabledProviders = [...this.enabledProviders, patch.actionProvider];
-      }
-      if (
-        patch.escalationProvider &&
-        nextEscEnabled &&
-        (patch.escalationProvider === "antigravity" || patch.escalationProvider === "claude") &&
-        !this.enabledProviders.includes(patch.escalationProvider)
-      ) {
-        this.enabledProviders = [...this.enabledProviders, patch.escalationProvider];
       }
     }
     this.persistState();
@@ -993,44 +789,16 @@ export class ProviderManager {
     }
   }
 
-  private async checkLocalVoiceReachable(forceRefresh: boolean): Promise<boolean> {
-    if (!this.voice.localEnabled || !isValidHttpUrl(this.voice.local.sttUrl)) {
-      return false;
-    }
-    const url = this.voice.local.sttUrl.trim();
-    if (
-      !forceRefresh &&
-      this.localProbeCache &&
-      this.localProbeCache.url === url &&
-      Date.now() - this.localProbeCache.checkedAt < 5_000
-    ) {
-      return this.localProbeCache.reachable;
-    }
-    const reachable = await probeLocalEndpointReachable(url, 800);
-    this.localProbeCache = { url, reachable, checkedAt: Date.now() };
-    return reachable;
-  }
-
   public async getProvidersSnapshot(
     config: SoftdiveConfig,
     forceRefresh = false,
-    managedReadiness?: { ready: boolean; statusText: string },
   ): Promise<ProvidersSnapshot> {
-    const voice = this.getVoiceSettings();
-    const isManaged = voice.local.mode === "managed" && Boolean(managedReadiness);
-    const [agy, claude, externalReachable] = await Promise.all([
+    const [agy, claude] = await Promise.all([
       this.checkAgyAuth(forceRefresh),
       this.checkClaudeAuth(forceRefresh),
-      isManaged ? Promise.resolve(false) : this.checkLocalVoiceReachable(forceRefresh),
     ]);
     const hasSeparateLiveKey = Boolean(config.liveFreeTier && config.liveApiKey);
     const liveConnected = config.mockMode || Boolean(config.liveApiKey);
-    const localReachable = isManaged ? Boolean(managedReadiness?.ready) : externalReachable;
-    const localStatusText = isManaged
-      ? managedReadiness!.statusText
-      : !isValidHttpUrl(voice.local.sttUrl)
-        ? "URL 설정 필요"
-        : `${formatEndpointHost(voice.local.sttUrl)} · ${localReachable ? "연결됨" : "서버 미실행"}`;
     const loggedInMap: Record<ActionProviderId, boolean> = {
       antigravity: agy.loggedIn,
       claude: claude.loggedIn,
@@ -1044,14 +812,6 @@ export class ProviderManager {
         model: config.liveModel,
         connected: liveConnected,
         freeTier: hasSeparateLiveKey,
-      },
-      voice: {
-        provider: voice.provider,
-        localEnabled: voice.localEnabled,
-        localReachable,
-        localStatusText,
-        local: voice.local,
-        geminiLiveConnected: liveConnected,
       },
       providers: [
         {
@@ -1504,7 +1264,7 @@ export class CliTaskRunner {
   public prewarm(
     provider: ActionProviderId,
     model: string,
-    effort: ReasoningEffort = "low",
+    effort: ReasoningEffort = "high",
   ): void {
     if (this.disposed) return;
     if (provider === "antigravity") {
@@ -1516,7 +1276,7 @@ export class CliTaskRunner {
     this.prewarmClaude(model, effort);
   }
 
-  public prewarmAgy(model: string, effort: ReasoningEffort = "low"): void {
+  public prewarmAgy(model: string, effort: ReasoningEffort = "high"): void {
     if (this.disposed) return;
     const agy = this.manager.getAgyBinary();
     if (!agy) return;
@@ -1541,12 +1301,12 @@ export class CliTaskRunner {
     }
   }
 
-  public prewarmClaude(model: string, effort: ReasoningEffort = "low"): void {
+  public prewarmClaude(model: string, effort: ReasoningEffort = "high"): void {
     if (this.disposed) return;
     const claude = this.manager.getClaudeBinary();
     if (!claude) return;
     const { modelArg, effortArg } = resolveCliModelInvocation("claude", model, effort);
-    const resolvedEffort = effortArg ?? "low";
+    const resolvedEffort = effortArg ?? "high";
     if (
       this.warmClaude &&
       !this.warmClaude.dead &&
@@ -1806,7 +1566,7 @@ export class CliTaskRunner {
     prompt: string;
     signal: AbortSignal;
   }): Promise<{ summary: string; modelLabel: string }> {
-    const effort: ReasoningEffort = opts.effort ?? "low";
+    const effort: ReasoningEffort = opts.effort ?? "high";
     const invocation = resolveCliModelInvocation(opts.provider, opts.model, effort);
     const modelLabel = resolveProviderLabel(opts.provider, opts.model, effort);
     if (opts.provider === "antigravity") {
@@ -1818,7 +1578,7 @@ export class CliTaskRunner {
     return {
       summary: await this.runClaudeTask(
         invocation.modelArg,
-        invocation.effortArg ?? "low",
+        invocation.effortArg ?? "high",
         opts.prompt,
         opts.signal,
       ),

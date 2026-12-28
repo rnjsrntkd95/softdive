@@ -184,11 +184,8 @@ export class TaskSession {
     unchangedCount: number;
     failedCount: number;
     executedActions: string[];
-    escalationTriggered: boolean;
-    escalationReason: string;
-    steerRequested: boolean;
-    onEscalate?: (reason: string) => void;
-    onSteer?: () => void;
+    steeredApproval: boolean;
+    deliveredSteers: string[];
   } | null = null;
   private onTaskEvent?: (evt: TaskEvent) => void;
 
@@ -420,12 +417,33 @@ export class TaskSession {
     }
   }
 
+  private drainPendingSteeringNote(): string | undefined {
+    if (this.pendingSteering.length === 0) return undefined;
+    const notes = this.pendingSteering.splice(0, this.pendingSteering.length);
+    if (this.cliMcpState) {
+      this.cliMcpState.deliveredSteers.push(...notes);
+      this.cliMcpState.unchangedCount = 0;
+      this.cliMcpState.failedCount = 0;
+    }
+    this.emitStatus(
+      "running",
+      this.router.getCurrentModel(),
+      this.cliMcpState?.executedActions.length ?? 0,
+      "실시간 지시 반영 중",
+    );
+    const lines = notes.map((n) => `- ${n}`).join("\n");
+    return `[사용자 실시간 수정 지시 — 최우선 반영]\n${lines}\n이미 실행된 동작은 반복하지 말고, 방금 확인한 현재 화면에서 바로 새 지시대로 이어서 진행하세요.`;
+  }
+
   public steerTask(instruction: string): boolean {
     const trimmed = instruction.trim();
     if (!this.isRunning() || !trimmed) return false;
     this.pendingSteering.push(trimmed);
     const activeApproval = this.activeApproval;
     if (activeApproval) {
+      if (this.cliMcpState) {
+        this.cliMcpState.steeredApproval = true;
+      }
       this.handleShellMessage({
         type: "approval_response",
         requestId: activeApproval.requestId,
@@ -446,7 +464,6 @@ export class TaskSession {
         `실시간 지시 반영 예정: ${trimmed}`,
       );
     }
-    this.cliMcpState?.onSteer?.();
     return true;
   }
 
@@ -2642,32 +2659,20 @@ export class TaskSession {
     const outerCtrl = new AbortController();
     this.externalAbortController = outerCtrl;
 
-    const canEscalate =
-      selection.escalationEnabled &&
-      !(
-        selection.escalationProvider === selection.actionProvider &&
-        selection.escalationModel === selection.actionModel &&
-        selection.escalationEffort === selection.actionEffort
-      );
-
     const mcpState: NonNullable<TaskSession["cliMcpState"]> = {
       lastFrameHash: "",
       lastDomFp: "",
       unchangedCount: 0,
       failedCount: 0,
       executedActions: [] as string[],
-      escalationTriggered: false,
-      escalationReason: "",
-      steerRequested: false,
-      onEscalate: undefined,
-      onSteer: undefined,
+      steeredApproval: false,
+      deliveredSteers: [],
     };
     this.cliMcpState = mcpState;
 
     const recentContext = this.formatRecentTasksForCli();
     this.keepAwake?.acquire(`task:${taskId}`);
     const primaryLabel = `${selection.actionProvider}:${selection.actionModel}:${selection.actionEffort}`;
-    const escLabel = `${selection.escalationProvider}:${selection.escalationModel}:${selection.escalationEffort}`;
     this.emitStatus("running", primaryLabel, 0, "작업 시작");
     this.onTaskEvent?.({ type: "started", taskId, summary: prompt });
 
@@ -2699,11 +2704,9 @@ export class TaskSession {
 
     try {
       console.log(
-        `[Softdive] cli-start task=${taskId} primary=${primaryLabel} escalate=${canEscalate ? escLabel : "off"} prompt="${prompt}"`,
+        `[Softdive] cli-start task=${taskId} model=${primaryLabel} prompt="${prompt}"`,
       );
-      let activeTier: "primary" | "escalated" = "primary";
       const appliedSteers: string[] = [];
-      let pendingEscalationReason = "";
       let passCount = 0;
       const maxPasses = 12;
       let finalOutcome: { summary: string; modelLabel: string } | null = null;
@@ -2713,70 +2716,24 @@ export class TaskSession {
           appliedSteers.push(...this.pendingSteering.splice(0));
         }
 
-        const isEscalated = activeTier === "escalated";
-        const activeProvider = isEscalated
-          ? selection.escalationProvider
-          : selection.actionProvider;
-        const activeModel = isEscalated
-          ? selection.escalationModel
-          : selection.actionModel;
-        const activeEffort = isEscalated
-          ? selection.escalationEffort
-          : selection.actionEffort;
-        const activeLabel = isEscalated ? escLabel : primaryLabel;
-
-        const passCtrl = new AbortController();
-        const onOuterAbort = () => passCtrl.abort();
-        outerCtrl.signal.addEventListener("abort", onOuterAbort, { once: true });
-
-        mcpState.steerRequested = false;
-        mcpState.escalationTriggered = false;
-        mcpState.escalationReason = "";
-        mcpState.onSteer = () => {
-          if (!mcpState.steerRequested) {
-            mcpState.steerRequested = true;
-            passCtrl.abort();
-          }
-        };
-        mcpState.onEscalate =
-          activeTier === "primary" && canEscalate
-            ? (reason: string) => {
-                if (!mcpState.escalationTriggered && !mcpState.steerRequested) {
-                  mcpState.escalationTriggered = true;
-                  mcpState.escalationReason = reason;
-                  passCtrl.abort();
-                }
-              }
-            : undefined;
-
         const passPrompt = buildCliTaskPrompt({
           originalPrompt: prompt,
           recentContext,
           executedActions: passCount > 0 ? mcpState.executedActions : undefined,
           steeringInstructions: appliedSteers,
-          escalationReason: isEscalated ? pendingEscalationReason : undefined,
         });
         passCount += 1;
 
-        let passOutcome: { summary: string; modelLabel: string } | null = null;
-        let passError: unknown = null;
+        const passOutcome = await this.runExternalTask!({
+          taskId,
+          provider: selection.actionProvider,
+          model: selection.actionModel,
+          effort: selection.actionEffort,
+          prompt: passPrompt,
+          signal: outerCtrl.signal,
+        });
 
-        try {
-          passOutcome = await this.runExternalTask!({
-            taskId,
-            provider: activeProvider,
-            model: activeModel,
-            effort: activeEffort,
-            prompt: passPrompt,
-            signal: passCtrl.signal,
-          });
-        } catch (err) {
-          passError = err;
-        } finally {
-          outerCtrl.signal.removeEventListener("abort", onOuterAbort);
-        }
-
-        // Wait for any in-flight MCP screen/DOM op before restarting or exiting
+        // Wait for any in-flight MCP screen/DOM op before checking late steering or exiting
         await this.waitForInFlightMcpOps();
 
         if (this.aborted || outerCtrl.signal.aborted) {
@@ -2784,54 +2741,28 @@ export class TaskSession {
           return;
         }
 
-        if (mcpState.steerRequested || this.pendingSteering.length > 0) {
-          if (this.pendingSteering.length > 0) {
-            appliedSteers.push(...this.pendingSteering.splice(0));
-          }
+        // Only restart if steering arrived AFTER the last MCP tool call (undelivered)
+        if (this.pendingSteering.length > 0) {
+          const lateSteers = this.pendingSteering.splice(0);
+          appliedSteers.push(...lateSteers);
+          mcpState.deliveredSteers.push(...lateSteers);
           mcpState.unchangedCount = 0;
           mcpState.failedCount = 0;
           console.log(
-            `[Softdive] cli-steer task=${taskId} tier=${activeTier} actions=${mcpState.executedActions.length} steers=${appliedSteers.length}`,
+            `[Softdive] cli-late-steer task=${taskId} model=${primaryLabel} actions=${mcpState.executedActions.length} steers=${appliedSteers.length}`,
           );
           this.emitStatus(
             "running",
-            activeLabel,
+            primaryLabel,
             mcpState.executedActions.length,
             "실시간 지시 반영 중",
           );
           continue;
         }
 
-        if (
-          (mcpState.escalationTriggered || passError !== null) &&
-          activeTier === "primary" &&
-          canEscalate
-        ) {
-          pendingEscalationReason =
-            mcpState.escalationReason ||
-            (passError instanceof Error ? passError.message : String(passError));
-          console.log(
-            `[Softdive] cli-escalate task=${taskId} ${primaryLabel} -> ${escLabel} reason=${JSON.stringify(pendingEscalationReason)}`,
-          );
-          activeTier = "escalated";
-          mcpState.unchangedCount = 0;
-          mcpState.failedCount = 0;
-          this.emitStatus(
-            "running",
-            escLabel,
-            mcpState.executedActions.length,
-            "상위 모델 승급",
-          );
-          continue;
-        }
-
-        if (passError !== null) {
-          throw passError;
-        }
-
         finalOutcome = passOutcome ?? {
           summary: "완료되었습니다.",
-          modelLabel: activeLabel,
+          modelLabel: primaryLabel,
         };
         break;
       }
@@ -2917,6 +2848,7 @@ export class TaskSession {
     screenHeight?: number;
     base64Jpeg?: string;
     domText?: string;
+    steeringNote?: string;
   }> {
     return this.trackMcpOp(async () => {
       try {
@@ -2937,6 +2869,7 @@ export class TaskSession {
                 screenWidth: shot.screenWidth,
                 screenHeight: shot.screenHeight,
                 domText,
+                steeringNote: this.drainPendingSteeringNote(),
               };
             }
           } catch {
@@ -2950,6 +2883,7 @@ export class TaskSession {
           screenHeight: shot.screenHeight,
           base64Jpeg: shot.base64Jpeg,
           domText,
+          steeringNote: this.drainPendingSteeringNote(),
         };
       } catch (err) {
         return {
@@ -2972,6 +2906,7 @@ export class TaskSession {
     screenWidth?: number;
     screenHeight?: number;
     base64Jpeg?: string;
+    steeringNote?: string;
   }> {
     if (!Array.isArray(rawActions) || rawActions.length === 0) {
       return {
@@ -2999,13 +2934,22 @@ export class TaskSession {
               summary: `Aborted after ${executed}/${rawActions.length}`,
             };
           }
-          if (this.cliMcpState?.steerRequested) {
+          if (this.pendingSteering.length > 0) {
+            const postShot = await this.captureScreenshot();
+            const steeringNote = this.drainPendingSteeringNote();
             return {
-              ok: false,
-              error: "Steered by user",
+              ok: true,
               executed,
               total: rawActions.length,
-              summary: `Steered after ${executed}/${rawActions.length}`,
+              summary:
+                executed > 0
+                  ? `Executed ${executed}/${rawActions.length} before user steering`
+                  : "Skipped stale action batch for new user instruction",
+              activeApp: postShot.activeApp,
+              screenWidth: postShot.screenWidth,
+              screenHeight: postShot.screenHeight,
+              base64Jpeg: postShot.base64Jpeg,
+              steeringNote,
             };
           }
           const item = rawActions[i] ?? {};
@@ -3026,13 +2970,20 @@ export class TaskSession {
               `${mapped.action}${mapped.params.text ? `: "${mapped.params.text}"` : ""}`,
             );
             if (!approved) {
-              if (this.cliMcpState?.steerRequested) {
+              if (this.cliMcpState?.steeredApproval || this.pendingSteering.length > 0) {
+                if (this.cliMcpState) this.cliMcpState.steeredApproval = false;
+                const postShot = await this.captureScreenshot();
+                const steeringNote = this.drainPendingSteeringNote();
                 return {
-                  ok: false,
-                  error: "Steered by user",
+                  ok: true,
                   executed,
                   total: rawActions.length,
-                  summary: `Steered while awaiting approval at step ${i + 1}`,
+                  summary: "Previous approval cancelled by new user instruction",
+                  activeApp: postShot.activeApp,
+                  screenWidth: postShot.screenWidth,
+                  screenHeight: postShot.screenHeight,
+                  base64Jpeg: postShot.base64Jpeg,
+                  steeringNote,
                 };
               }
               return {
@@ -3043,17 +2994,26 @@ export class TaskSession {
                 summary: `Denied at step ${i + 1}: ${reason}`,
               };
             }
-            if (!this.aborted && !this.cliMcpState?.steerRequested) {
+            if (!this.aborted && this.pendingSteering.length === 0) {
               this.emitStatus("running", this.router.getCurrentModel(), executed, "승인됨 - 계속 진행 중");
             }
           }
-          if (this.cliMcpState?.steerRequested) {
+          if (this.pendingSteering.length > 0) {
+            const postShot = await this.captureScreenshot();
+            const steeringNote = this.drainPendingSteeringNote();
             return {
-              ok: false,
-              error: "Steered by user",
+              ok: true,
               executed,
               total: rawActions.length,
-              summary: `Steered after ${executed}/${rawActions.length}`,
+              summary:
+                executed > 0
+                  ? `Executed ${executed}/${rawActions.length} before user steering`
+                  : "Skipped stale action batch for new user instruction",
+              activeApp: postShot.activeApp,
+              screenWidth: postShot.screenWidth,
+              screenHeight: postShot.screenHeight,
+              base64Jpeg: postShot.base64Jpeg,
+              steeringNote,
             };
           }
           if (mapped.params.x !== undefined && mapped.params.y !== undefined) {
@@ -3070,18 +3030,21 @@ export class TaskSession {
           }
           const res = await this.executeAction(mapped.action, mapped.params);
           if (!res.ok) {
-            if (this.cliMcpState && !this.cliMcpState.steerRequested) {
+            let recoveryHint = "";
+            if (this.cliMcpState) {
               this.cliMcpState.failedCount += 1;
               if (this.cliMcpState.failedCount >= 2) {
-                this.cliMcpState.onEscalate?.(`연속 액션 실패 (${mapped.action})`);
+                this.cliMcpState.failedCount = 0;
+                recoveryHint = ` (Hint: ${mapped.action} failed twice; inspect the current screen and try a different approach or element.)`;
               }
             }
             return {
               ok: false,
-              error: res.error || `Action ${mapped.action} failed`,
+              error: `${res.error || `Action ${mapped.action} failed`}${recoveryHint}`,
               executed,
               total: rawActions.length,
-              summary: `Failed at step ${i + 1} (${mapped.action}): ${res.error ?? "unknown"}`,
+              summary: `Failed at step ${i + 1} (${mapped.action}): ${res.error ?? "unknown"}${recoveryHint}`,
+              steeringNote: this.drainPendingSteeringNote(),
             };
           }
           executed += 1;
@@ -3093,11 +3056,14 @@ export class TaskSession {
         }
 
         const postShot = await this.captureScreenshot();
-        if (this.cliMcpState && !this.cliMcpState.steerRequested && postShot.frameHash) {
+        let recoveryHint = "";
+        if (this.cliMcpState && postShot.frameHash) {
           if (this.cliMcpState.lastFrameHash === postShot.frameHash) {
             this.cliMcpState.unchangedCount += 1;
             if (this.cliMcpState.unchangedCount >= 2) {
-              this.cliMcpState.onEscalate?.("화면 변화 2회 연속 없음");
+              this.cliMcpState.unchangedCount = 0;
+              recoveryHint =
+                " (Hint: screen has not changed for 2 consecutive batches; verify the target coordinates, focus, or try keyboard/DOM control.)";
             }
           } else {
             this.cliMcpState.lastFrameHash = postShot.frameHash;
@@ -3108,11 +3074,12 @@ export class TaskSession {
           ok: true,
           executed,
           total: rawActions.length,
-          summary: `Executed ${executed}/${rawActions.length}: ${doneNotes.join(" -> ")}`,
+          summary: `Executed ${executed}/${rawActions.length}: ${doneNotes.join(" -> ")}${recoveryHint}`,
           activeApp: postShot.activeApp,
           screenWidth: postShot.screenWidth,
           screenHeight: postShot.screenHeight,
           base64Jpeg: postShot.base64Jpeg,
+          steeringNote: this.drainPendingSteeringNote(),
         };
       } catch (err) {
         return {
@@ -3137,6 +3104,7 @@ export class TaskSession {
     summary?: string;
     collectedText?: string;
     domText?: string;
+    steeringNote?: string;
   }> {
     if (!this.domBridge) {
       return { ok: false, error: "DOM bridge is not available" };
@@ -3152,10 +3120,17 @@ export class TaskSession {
             ok: true,
             summary: `DOM snapshot: ${snap.title || snap.url}`,
             domText: formatDomSnapshotForPrompt(snap),
+            steeringNote: this.drainPendingSteeringNote(),
           };
         }
-        if (this.cliMcpState?.steerRequested) {
-          return { ok: false, error: "Steered by user" };
+        if (this.pendingSteering.length > 0) {
+          const snap = await this.domBridge!.captureSnapshot({ allowAutoCreate: false });
+          return {
+            ok: true,
+            summary: "Skipped stale DOM batch for new user instruction",
+            domText: formatDomSnapshotForPrompt(snap),
+            steeringNote: this.drainPendingSteeringNote(),
+          };
         }
         if (opts.risk === "irreversible") {
           const reason = opts.riskReason?.trim() || "민감 브라우저 작업 확인";
@@ -3166,22 +3141,37 @@ export class TaskSession {
             `dom_act (${opts.actions!.length})`,
           );
           if (!approved) {
+            if (this.cliMcpState?.steeredApproval || this.pendingSteering.length > 0) {
+              if (this.cliMcpState) this.cliMcpState.steeredApproval = false;
+              const snap = await this.domBridge!.captureSnapshot({ allowAutoCreate: false });
+              return {
+                ok: true,
+                summary: "Previous DOM approval cancelled by new user instruction",
+                domText: formatDomSnapshotForPrompt(snap),
+                steeringNote: this.drainPendingSteeringNote(),
+              };
+            }
             return {
               ok: false,
-              error: this.cliMcpState?.steerRequested
-                ? "Steered by user"
-                : `User denied action (${reason})`,
+              error: `User denied action (${reason})`,
             };
           }
-          if (!this.aborted && !this.cliMcpState?.steerRequested) {
+          if (!this.aborted && this.pendingSteering.length === 0) {
             this.emitStatus("running", this.router.getCurrentModel(), 0, "승인됨 - 계속 진행 중");
           }
         }
-        if (this.cliMcpState?.steerRequested) {
-          return { ok: false, error: "Steered by user" };
+        if (this.pendingSteering.length > 0) {
+          const snap = await this.domBridge!.captureSnapshot({ allowAutoCreate: false });
+          return {
+            ok: true,
+            summary: "Skipped stale DOM batch for new user instruction",
+            domText: formatDomSnapshotForPrompt(snap),
+            steeringNote: this.drainPendingSteeringNote(),
+          };
         }
         const res = await this.domBridge!.executeBatch(opts.actions!);
-        if (this.cliMcpState && !this.cliMcpState.steerRequested) {
+        let recoveryHint = "";
+        if (this.cliMcpState) {
           const fp = computeDomFingerprint(res.snapshot);
           if (res.ok) {
             this.cliMcpState.failedCount = 0;
@@ -3191,7 +3181,9 @@ export class TaskSession {
             if (this.cliMcpState.lastDomFp === fp) {
               this.cliMcpState.unchangedCount += 1;
               if (this.cliMcpState.unchangedCount >= 2) {
-                this.cliMcpState.onEscalate?.("DOM 변화 2회 연속 없음");
+                this.cliMcpState.unchangedCount = 0;
+                recoveryHint =
+                  " (Hint: DOM unchanged for 2 consecutive batches; re-check refs or try screen_observe/screen_act.)";
               }
             } else {
               this.cliMcpState.lastDomFp = fp;
@@ -3200,18 +3192,19 @@ export class TaskSession {
           } else {
             this.cliMcpState.failedCount += 1;
             if (this.cliMcpState.failedCount >= 2) {
-              this.cliMcpState.onEscalate?.(`DOM 액션 연속 실패 (${res.error ?? "error"})`);
+              this.cliMcpState.failedCount = 0;
+              recoveryHint =
+                " (Hint: DOM action failed twice; try a fresh snapshot or screen_act fallback.)";
             }
           }
         }
         return {
           ok: res.ok,
           error: res.error,
-          summary: res.ok
-            ? `DOM executed ${res.executed}/${res.total}`
-            : `DOM partial ${res.executed}/${res.total}: ${res.error ?? ""}`,
+          summary: `${res.ok ? `DOM executed ${res.executed}/${res.total}` : `DOM partial ${res.executed}/${res.total}: ${res.error ?? ""}`}${recoveryHint}`,
           collectedText: res.collectedText,
           domText: formatDomSnapshotForPrompt(res.snapshot),
+          steeringNote: this.drainPendingSteeringNote(),
         };
       } catch (err) {
         return {

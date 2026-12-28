@@ -84,12 +84,6 @@ export interface LiveConnectOptions {
   model: string;
   voiceName: string;
   recentContext?: string;
-  getVoiceContext?: () => {
-    hasPendingApproval: boolean;
-    hasActiveTask: boolean;
-    activeTaskPrompt: string | null;
-    recentContext: string;
-  };
   callbacks: LiveUpstreamCallbacks;
 }
 
@@ -598,7 +592,6 @@ export class LiveVoiceController {
   private readonly keepAwake?: KeepAwakeGuard;
   private readonly getHybridDomEnabled?: () => boolean;
   private readonly setHybridDomEnabled?: (enabled: boolean) => void;
-  private readonly isLocalVoice?: () => boolean;
   private readonly sessionId: string;
 
   private state: LiveSessionState = "disconnected";
@@ -622,7 +615,6 @@ export class LiveVoiceController {
     keepAwake?: KeepAwakeGuard;
     getHybridDomEnabled?: () => boolean;
     setHybridDomEnabled?: (enabled: boolean) => void;
-    isLocalVoice?: () => boolean;
   }) {
     this.config = options.config;
     this.provider = options.provider;
@@ -632,16 +624,13 @@ export class LiveVoiceController {
     this.keepAwake = options.keepAwake;
     this.getHybridDomEnabled = options.getHybridDomEnabled;
     this.setHybridDomEnabled = options.setHybridDomEnabled;
-    this.isLocalVoice = options.isLocalVoice;
     this.videoEnabled = !options.config.liveFreeTier;
     this.voiceName = options.config.liveVoiceName;
     this.sessionId = `live-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     this.emitStatus(
-      options.isLocalVoice?.()
-        ? "로컬 음성 (STT) 대기 중"
-        : options.config.liveFreeTier
-          ? "무료 티어 Live 대기 중 (프라이버시 보호: 화면 공유 기본 꺼짐)"
-          : "음성 대기 중",
+      options.config.liveFreeTier
+        ? "무료 티어 Live 대기 중 (프라이버시 보호: 화면 공유 기본 꺼짐)"
+        : "음성 대기 중",
     );
   }
 
@@ -736,8 +725,7 @@ export class LiveVoiceController {
     if (this.disposed) return;
     if (this.state === "active" || this.state === "connecting") return;
 
-    const localMode = this.isLocalVoice?.() ?? false;
-    if (!localMode && !this.config.liveFreeTier && !this.budget.canSpend()) {
+    if (!this.config.liveFreeTier && !this.budget.canSpend()) {
       this.state = "blocked_budget";
       this.emitStatus(
         `월 예산 상한($${this.config.limitUsd.toFixed(2)}) 도달로 Live 시작 차단됨`,
@@ -747,29 +735,17 @@ export class LiveVoiceController {
 
     this.state = "connecting";
     this.emitStatus(
-      localMode
-        ? "로컬 음성 (STT) 연결 중..."
-        : this.config.liveFreeTier
-          ? `${this.config.liveModel} 무료 티어 키로 연결 중...`
-          : `${this.config.liveModel} 연결 중...`,
+      this.config.liveFreeTier
+        ? `${this.config.liveModel} 무료 티어 키로 연결 중...`
+        : `${this.config.liveModel} 연결 중...`,
     );
 
     try {
       const recentContext = this.getShellSession()?.formatRecentTasksForLive() ?? "";
       const upstream = await this.provider.connect({
-        model: localMode ? "local_stt" : this.config.liveModel,
+        model: this.config.liveModel,
         voiceName: this.voiceName,
         recentContext: recentContext || undefined,
-        getVoiceContext: () => {
-          const shell = this.getShellSession();
-          const activeInfo = shell?.getActiveTaskInfo() ?? null;
-          return {
-            hasPendingApproval: (shell?.getPendingApproval() ?? null) !== null,
-            hasActiveTask: shell?.isRunning() ?? false,
-            activeTaskPrompt: activeInfo?.prompt ?? null,
-            recentContext: shell?.formatRecentTasksForLive() ?? "",
-          };
-        },
         callbacks: {
           onOpen: () => {
             if (this.disposed) return;
@@ -795,7 +771,7 @@ export class LiveVoiceController {
           },
           onUsage: (usage) => {
             if (this.disposed) return;
-            if (localMode || this.config.liveFreeTier) {
+            if (this.config.liveFreeTier) {
               this.sessionUsd = 0;
               return;
             }
@@ -865,15 +841,13 @@ export class LiveVoiceController {
       this.startIdleLoop();
       this.syncVideoLoop();
       this.emitStatus(
-        localMode
-          ? "로컬 음성 (STT) 활성"
-          : this.config.mockMode
-            ? this.config.liveFreeTier
-              ? "Mock 무료 티어 Live 연결됨 ($0)"
-              : "Mock Live 연결됨 (음성 + 1 FPS)"
-            : this.config.liveFreeTier
-              ? "무료 티어 Live 활성 (음성 전용 권장 · $0)"
-              : "음성 대화 활성 (무음 자동 절전 대기)",
+        this.config.mockMode
+          ? this.config.liveFreeTier
+            ? "Mock 무료 티어 Live 연결됨 ($0)"
+            : "Mock Live 연결됨 (음성 + 1 FPS)"
+          : this.config.liveFreeTier
+            ? "무료 티어 Live 활성 (음성 전용 권장 · $0)"
+            : "음성 대화 활성 (무음 자동 절전 대기)",
       );
     } catch (err) {
       const msg = redactApiKey(err instanceof Error ? err.message : String(err));
@@ -1237,18 +1211,6 @@ export class LiveVoiceController {
       return;
     }
     this.syncSettings();
-  }
-
-  public handleVoiceProviderUpdated(): void {
-    if (this.disposed) return;
-    const msg = this.isLocalVoice?.()
-      ? "로컬 음성 (STT) 모드로 전환되었습니다."
-      : "Gemini Live 모드로 전환되었습니다.";
-    if (this.state === "active" || this.state === "connecting") {
-      this.stop("disconnected", msg);
-      return;
-    }
-    this.syncSettings(msg);
   }
 
   private emitStatus(message: string): void {

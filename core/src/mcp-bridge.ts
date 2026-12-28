@@ -147,6 +147,7 @@ interface CoreObserveResponse {
   screenHeight?: number;
   base64Jpeg?: string;
   domText?: string;
+  steeringNote?: string;
 }
 
 interface CoreActResponse {
@@ -159,6 +160,7 @@ interface CoreActResponse {
   screenWidth?: number;
   screenHeight?: number;
   base64Jpeg?: string;
+  steeringNote?: string;
 }
 
 interface CoreDomResponse {
@@ -167,6 +169,7 @@ interface CoreDomResponse {
   summary?: string;
   collectedText?: string;
   domText?: string;
+  steeringNote?: string;
 }
 
 async function postCore<T>(
@@ -264,7 +267,10 @@ export async function handleMcpRequest(
         if (data.domText) {
           lines.push(data.domText);
         }
-        content.push({ type: "text", text: lines.join("\n") });
+        const text = data.steeringNote
+          ? `${lines.join("\n")}\n\n${data.steeringNote}`
+          : lines.join("\n");
+        content.push({ type: "text", text });
         if (data.base64Jpeg) {
           content.push({
             type: "image",
@@ -282,12 +288,13 @@ export async function handleMcpRequest(
           { actions: Array.isArray(args.actions) ? args.actions : [] },
           fetchImpl,
         );
+        const baseText = data.ok
+          ? data.summary || `Executed ${data.executed ?? 0}/${data.total ?? 0} actions`
+          : data.error || "screen_act failed";
         const content: McpContentItem[] = [
           {
             type: "text",
-            text: data.ok
-              ? data.summary || `Executed ${data.executed ?? 0}/${data.total ?? 0} actions`
-              : data.error || "screen_act failed",
+            text: data.steeringNote ? `${baseText}\n\n${data.steeringNote}` : baseText,
           },
         ];
         if (data.base64Jpeg) {
@@ -321,6 +328,7 @@ export async function handleMcpRequest(
         if (data.collectedText) parts.push(`[collected]\n${data.collectedText}`);
         if (data.domText) parts.push(data.domText);
         if (!data.ok && data.error) parts.unshift(data.error);
+        if (data.steeringNote) parts.push(data.steeringNote);
         return {
           jsonrpc: "2.0",
           id,
