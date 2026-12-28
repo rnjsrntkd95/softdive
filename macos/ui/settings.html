@@ -861,7 +861,7 @@
                 <button id="btnOpenAiStudio" class="btn-link" type="button">키 무료 발급 ↗</button>
               </div>
               <div class="input-row">
-                <input id="liveKeyInput" type="password" placeholder="AIza... 키 붙여넣기 (⌘V)" autocomplete="off" />
+                <input id="liveKeyInput" type="password" placeholder="API 키 붙여넣기 (⌘V)" autocomplete="off" />
                 <button id="saveLiveKey" class="btn btn-primary" type="button">저장</button>
                 <button id="clearLiveKey" class="btn btn-subtle" type="button" style="display:none;">삭제</button>
               </div>
@@ -1716,7 +1716,7 @@
 
           document.getElementById("liveKeyInput").placeholder = s.liveKeyMask
             ? "저장됨 · " + s.liveKeyMask
-            : "AIza... 키 붙여넣기 (⌘V)";
+            : "API 키 붙여넣기 (⌘V)";
           document.getElementById("clearLiveKey").style.display = s.liveKeyMask ? "inline-flex" : "none";
 
           setSwitch("toggleAwake", Boolean(s.keepAwake));
@@ -1877,12 +1877,6 @@
         var v = inp.value.trim();
         if (!v) {
           err.textContent = "API 키를 입력해 주세요.";
-          err.classList.add("show");
-          inp.focus();
-          return;
-        }
-        if (v.length < 16 || v.indexOf("AIza") !== 0) {
-          err.textContent = "AI Studio 키는 보통 'AIza'로 시작합니다. 키를 다시 확인해 주세요.";
           err.classList.add("show");
           inp.focus();
           return;
