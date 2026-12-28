@@ -12,6 +12,7 @@
     "typecheck": "tsc --noEmit",
     "test": "bun test",
     "build:mac": "chmod +x macos/build.sh && ./macos/build.sh",
+    "setup:cert": "chmod +x macos/setup-local-cert.sh && ./macos/setup-local-cert.sh",
     "postinstall": "bun core/src/setup.ts --quiet",
     "setup": "bun core/src/setup.ts",
     "login:agy": "bun core/src/setup.ts login antigravity",

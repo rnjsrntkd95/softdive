@@ -65,3 +65,5 @@ open macos/build/Softdive.app
 bun run login:agy
 bun run login:claude
 ```
+
+직접 빌드해 자주 업데이트한다면 `bun run setup:cert`를 1회 실행해 두세요. 로컬 macOS 키체인에만 자체 서명 인증서가 생성되며(저장소에 포함되지 않음), 이후 재빌드해도 권한이 초기화되지 않습니다.
