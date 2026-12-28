@@ -444,7 +444,7 @@ export class ProviderManager {
     if (loggedIn.length > 0) {
       return [...loggedIn];
     }
-    return [this.selection.actionProvider];
+    return [];
   }
 
   public addProvider(

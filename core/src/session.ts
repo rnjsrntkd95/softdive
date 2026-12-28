@@ -2634,6 +2634,7 @@ export class TaskSession {
         );
         if (safety.requiresApproval) {
           const reason = safety.reason ?? "민감 작업 확인";
+          this.emitStatus("waiting_approval", this.router.getCurrentModel(), executed, reason);
           const approved = await this.requestApproval(
             mapped.params.intent || name,
             reason,
@@ -2647,6 +2648,9 @@ export class TaskSession {
               total: rawActions.length,
               summary: `Denied at step ${i + 1}: ${reason}`,
             };
+          }
+          if (!this.aborted) {
+            this.emitStatus("running", this.router.getCurrentModel(), executed, "승인됨 - 계속 진행 중");
           }
         }
         if (mapped.params.x !== undefined && mapped.params.y !== undefined) {
@@ -2747,6 +2751,7 @@ export class TaskSession {
       }
       if (opts.risk === "irreversible") {
         const reason = opts.riskReason?.trim() || "민감 브라우저 작업 확인";
+        this.emitStatus("waiting_approval", this.router.getCurrentModel(), 0, reason);
         const approved = await this.requestApproval(
           opts.actions![0]?.intent || "브라우저 작업",
           reason,
@@ -2754,6 +2759,9 @@ export class TaskSession {
         );
         if (!approved) {
           return { ok: false, error: `User denied action (${reason})` };
+        }
+        if (!this.aborted) {
+          this.emitStatus("running", this.router.getCurrentModel(), 0, "승인됨 - 계속 진행 중");
         }
       }
       const res = await this.domBridge.executeBatch(opts.actions!);

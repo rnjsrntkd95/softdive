@@ -57,6 +57,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var pendingApprovalRequestId: String?
     private var pendingApprovalTitle: String = ""
     private var pendingApprovalReason: String = ""
+    private var approvalReturnApp: NSRunningApplication?
 
     private var hybridDomEnabled: Bool = true
     private var keepAwakeEnabled: Bool = true
@@ -636,7 +637,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
                 let errMsg = msg.message?.trimmingCharacters(in: .whitespacesAndNewlines)
                 self.showFloatingNotice(
-                    (errMsg?.isEmpty == false) ? errMsg! : "음성 연결에 실패했습니다. 무료 키를 확인해 주세요."
+                    (errMsg?.isEmpty == false) ? errMsg! : "음성 연결에 실패했습니다. Gemini Live 음성 키를 확인해 주세요."
                 )
             }
 
@@ -672,6 +673,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             killSwitch.setTaskActive(isActive)
             if isActive {
                 inputDriver.resetAbort()
+            }
+            if st == "waiting_approval" {
+                killSwitch.setPausedForApproval(true)
+            } else if st == "running" && pendingApprovalRequestId == nil {
+                killSwitch.setPausedForApproval(false)
+            }
+            if st == "idle" || st == "stopped" || st == "error" {
+                approvalReturnApp = nil
             }
             if st != "waiting_approval" && pendingApprovalRequestId != nil && st == "idle" {
                 pendingApprovalRequestId = nil
@@ -744,6 +753,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         case "request_approval":
             guard let reqId = msg.requestId else { return }
+            if let front = NSWorkspace.shared.frontmostApplication,
+               front.bundleIdentifier != Bundle.main.bundleIdentifier {
+                approvalReturnApp = front
+            }
+            killSwitch.setPausedForApproval(true)
             pendingApprovalRequestId = reqId
             let rawIntent = (msg.intent ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             let rawReason = (msg.reason ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1231,11 +1245,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func resolvePendingApproval(approved: Bool) {
         guard let reqId = pendingApprovalRequestId else { return }
+        let returnApp = approvalReturnApp
+        approvalReturnApp = nil
         pendingApprovalRequestId = nil
         pendingApprovalTitle = ""
         pendingApprovalReason = ""
-        bridge.send(ApprovalResponsePayload(requestId: reqId, approved: approved))
+        killSwitch.setPausedForApproval(false)
         syncAllUI()
+
+        if approved {
+            if NSWorkspace.shared.frontmostApplication?.bundleIdentifier == Bundle.main.bundleIdentifier {
+                returnApp?.activate(options: [])
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.09) { [weak self] in
+                    self?.bridge.send(ApprovalResponsePayload(requestId: reqId, approved: true))
+                }
+            } else {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.03) { [weak self] in
+                    self?.bridge.send(ApprovalResponsePayload(requestId: reqId, approved: true))
+                }
+            }
+        } else {
+            bridge.send(ApprovalResponsePayload(requestId: reqId, approved: false))
+        }
     }
 
     // MARK: - Settings & REST Sync
@@ -1308,7 +1339,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         inputDriver.cancelPending()
         audioEngine.interruptPlayback()
         overlay.clearTarget()
+        approvalReturnApp = nil
         pendingApprovalRequestId = nil
+        killSwitch.setPausedForApproval(false)
         lastTaskOutcome = "aborted"
         currentState = "idle"
         currentStatusMessage = localizedKillReason(reason)
@@ -1319,18 +1352,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // MARK: - UI Sync
 
     private func pushPresenceState() {
+        let isTaskRunning = (currentState == "running" || currentState == "waiting_approval")
         let mode: String
         let level: Float
         var outcome = "none"
         if pendingApprovalRequestId != nil {
             mode = "approval"
             level = 0.0
-        } else if !noticeText.isEmpty && currentState != "running" && !isPttActive {
+        } else if !noticeText.isEmpty && !isTaskRunning && !isPttActive {
             mode = "notice"
             level = 0.0
-        } else if isPttActive || (isHandsFreeActive && isVoiceEntering) {
+        } else if isPttActive {
             mode = "voice_active"
-            level = isPttActive ? max(0.18, currentInputLevel) : currentInputLevel
+            level = max(0.18, currentInputLevel)
+        } else if isTaskRunning {
+            mode = "acting"
+            level = 0.0
+        } else if isHandsFreeActive && isVoiceEntering {
+            mode = "voice_active"
+            level = currentInputLevel
         } else if isHandsFreeActive {
             mode = "hands_free_standby"
             level = 0.0
@@ -1338,9 +1378,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 outcome = lastTaskOutcome
                 lastTaskOutcome = "none"
             }
-        } else if currentState == "running" {
-            mode = "acting"
-            level = 0.0
         } else {
             mode = "idle"
             level = 0.0
@@ -1358,7 +1395,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             approvalReason: pendingApprovalReason,
             outcome: outcome,
             noticeText: mode == "notice" ? noticeText : "",
-            noticeActionLabel: mode == "notice" ? noticeActionLabel : ""
+            noticeActionLabel: mode == "notice" ? noticeActionLabel : "",
+            isRunning: isTaskRunning || pendingApprovalRequestId != nil
         )
     }
 

@@ -8,6 +8,12 @@ private final class FloatingGlassPanel: NSPanel {
     override var canBecomeMain: Bool { return false }
 }
 
+private final class FirstMouseWebView: WKWebView {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
+        return true
+    }
+}
+
 final class PresencePanel: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
     private let panelWidth: CGFloat = 420
     private let panelHeight: CGFloat = 152
@@ -47,7 +53,7 @@ final class PresencePanel: NSObject, WKScriptMessageHandler, WKNavigationDelegat
         let config = WKWebViewConfiguration()
         config.userContentController.add(self, name: "softdiveUI")
 
-        let wv = WKWebView(frame: NSRect(x: 0, y: 0, width: panelWidth, height: panelHeight), configuration: config)
+        let wv = FirstMouseWebView(frame: NSRect(x: 0, y: 0, width: panelWidth, height: panelHeight), configuration: config)
         wv.autoresizingMask = [.width, .height]
         wv.navigationDelegate = self
         wv.setValue(false, forKey: "drawsBackground")
@@ -109,7 +115,8 @@ final class PresencePanel: NSObject, WKScriptMessageHandler, WKNavigationDelegat
         approvalReason: String = "",
         outcome: String = "none",
         noticeText: String = "",
-        noticeActionLabel: String = ""
+        noticeActionLabel: String = "",
+        isRunning: Bool = false
     ) {
         let payload: [String: Any] = [
             "mode": mode,
@@ -119,7 +126,8 @@ final class PresencePanel: NSObject, WKScriptMessageHandler, WKNavigationDelegat
             "approvalReason": approvalReason,
             "outcome": outcome,
             "noticeText": noticeText,
-            "noticeActionLabel": noticeActionLabel
+            "noticeActionLabel": noticeActionLabel,
+            "isRunning": isRunning
         ]
         guard let data = try? JSONSerialization.data(withJSONObject: payload, options: []),
               let json = String(data: data, encoding: .utf8) else {
@@ -138,9 +146,8 @@ final class PresencePanel: NSObject, WKScriptMessageHandler, WKNavigationDelegat
 
             if mode == "approval" {
                 self.panel.ignoresMouseEvents = false
-                self.panel.allowKeyFocus = true
+                self.panel.allowKeyFocus = false
                 self.panel.orderFrontRegardless()
-                self.panel.makeKey()
             } else if mode == "notice" {
                 self.panel.ignoresMouseEvents = false
                 self.panel.allowKeyFocus = false

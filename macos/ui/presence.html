@@ -246,6 +246,15 @@
       transition: opacity 260ms ease 140ms;
     }
 
+            .orb-wrap.acting.approval-pinned {
+      height: 22px;
+      transform: scale(1) translateY(0);
+    }
+
+    .approval-card.with-bar {
+      top: 38px;
+    }
+
     /* Unified macOS Frosted Light Liquid Glass Approval Card */
     .approval-card {
       position: absolute;
@@ -598,13 +607,20 @@
             var reason = (payload.approvalReason || "").trim();
             approvalReason.textContent = reason;
             approvalReason.style.display = reason ? "-webkit-box" : "none";
+            if (payload.isRunning !== false) {
+              orbWrap.classList.add("visible", "acting", "approval-pinned");
+              approvalCard.classList.add("with-bar");
+            } else {
+              orbWrap.classList.remove("visible", "acting", "approval-pinned");
+              approvalCard.classList.remove("with-bar");
+            }
             setCardHidden(approvalCard, false);
-            orbWrap.classList.remove("visible", "acting");
             srStatus.textContent = "승인 필요: " + approvalTitle.textContent + (reason ? ". " + reason : "");
-            btnCancel.focus({ preventScroll: true });
           } else if (nextMode === "notice") {
             clearCompleteTimer();
             stopLoop();
+            orbWrap.classList.remove("approval-pinned");
+            approvalCard.classList.remove("with-bar");
             setCardHidden(approvalCard, true);
             var msg = (payload.noticeText || "").trim();
             var actLabel = (payload.noticeActionLabel || "").trim();
@@ -615,6 +631,8 @@
             orbWrap.classList.remove("visible", "acting");
             srStatus.textContent = msg;
           } else if (nextMode === "idle") {
+            orbWrap.classList.remove("approval-pinned");
+            approvalCard.classList.remove("with-bar");
             setCardHidden(approvalCard, true);
             setCardHidden(noticeCard, true);
             stopLoop();
@@ -641,6 +659,8 @@
             }
           } else if (nextMode === "acting") {
             clearCompleteTimer();
+            orbWrap.classList.remove("approval-pinned");
+            approvalCard.classList.remove("with-bar");
             setCardHidden(approvalCard, true);
             setCardHidden(noticeCard, true);
             stopLoop();
@@ -648,6 +668,8 @@
             orbWrap.classList.add("visible", "acting");
             srStatus.textContent = "작업 실행 중";
           } else if (nextMode === "hands_free_standby") {
+            orbWrap.classList.remove("approval-pinned");
+            approvalCard.classList.remove("with-bar");
             setCardHidden(approvalCard, true);
             setCardHidden(noticeCard, true);
             if (prevMode === "acting" && outcome === "completed") {
@@ -667,6 +689,8 @@
           } else {
             // voice_active
             clearCompleteTimer();
+            orbWrap.classList.remove("approval-pinned");
+            approvalCard.classList.remove("with-bar");
             setCardHidden(approvalCard, true);
             setCardHidden(noticeCard, true);
             orbWrap.classList.remove("acting");

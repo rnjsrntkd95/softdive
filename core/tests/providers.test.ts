@@ -410,9 +410,7 @@ describe("enabledProviders persistence & fallback", () => {
       "antigravity",
       "claude",
     ]);
-    expect(mgr.getEnabledProviders({ antigravity: false, claude: false })).toEqual([
-      "antigravity",
-    ]);
+    expect(mgr.getEnabledProviders({ antigravity: false, claude: false })).toEqual([]);
   });
 
   test("addProvider persists across reload and removeProvider falls back cleanly", () => {
