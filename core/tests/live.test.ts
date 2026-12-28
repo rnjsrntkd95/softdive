@@ -158,19 +158,14 @@ describe("silent-action mode", () => {
     ).toBe(false);
   });
 
-  test("buildLiveConnectConfig omits audio & output transcription in TEXT mode", () => {
-    const textCfg = buildLiveConnectConfig("text", "Aoede");
-    expect(textCfg.responseModalities).toEqual([Modality.TEXT]);
-    expect("speechConfig" in textCfg).toBe(false);
-    expect("outputAudioTranscription" in textCfg).toBe(false);
-    expect(textCfg.inputAudioTranscription).toEqual({});
-
-    const audioCfg = buildLiveConnectConfig("audio", "Aoede");
+  test("buildLiveConnectConfig uses AUDIO modality without output transcription and appends recentContext", () => {
+    const audioCfg = buildLiveConnectConfig("Aoede");
     expect(audioCfg.responseModalities).toEqual([Modality.AUDIO]);
     expect(audioCfg.speechConfig?.voiceConfig?.prebuiltVoiceConfig?.voiceName).toBe("Aoede");
     expect("outputAudioTranscription" in audioCfg).toBe(false);
+    expect(audioCfg.inputAudioTranscription).toEqual({});
 
-    const ctxCfg = buildLiveConnectConfig("text", "Aoede", "[참고: 최근 작업]\n1. 메모장 열기 (완료)");
+    const ctxCfg = buildLiveConnectConfig("Aoede", "[참고: 최근 작업]\n1. 메모장 열기 (완료)");
     expect(ctxCfg.systemInstruction).toContain("[참고: 최근 작업]");
     expect(ctxCfg.systemInstruction).toContain("메모장 열기");
   });

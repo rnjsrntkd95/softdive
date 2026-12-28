@@ -108,21 +108,12 @@ export function shouldSpeakTaskEvent(_evt: TaskEvent): boolean {
 }
 
 export function buildLiveConnectConfig(
-  modality: "text" | "audio",
   voiceName: string,
   recentContext?: string,
 ) {
   const systemInstruction = recentContext?.trim()
     ? `${LIVE_SYSTEM_INSTRUCTION}\n\n${recentContext.trim()}`
     : LIVE_SYSTEM_INSTRUCTION;
-  if (modality === "text") {
-    return {
-      responseModalities: [Modality.TEXT],
-      inputAudioTranscription: {},
-      systemInstruction,
-      tools: [{ functionDeclarations: LIVE_TOOL_DECLARATIONS }],
-    };
-  }
   return {
     responseModalities: [Modality.AUDIO],
     speechConfig: {
@@ -320,7 +311,6 @@ function redactApiKey(message: string): string {
 
 export class GeminiLiveProvider implements LiveProvider {
   private ai: GoogleGenAI | null = null;
-  private textModalityUnsupported = new Set<string>();
 
   constructor(apiKey: string) {
     this.setApiKey(apiKey);
@@ -338,58 +328,17 @@ export class GeminiLiveProvider implements LiveProvider {
     if (!this.ai) {
       throw new Error("Gemini API 키가 설정되지 않았습니다. Softdive 설정(⌘,)에서 API 키를 입력해 주세요.");
     }
-    if (!this.textModalityUnsupported.has(options.model)) {
-      try {
-        return await this.connectWithModality(options, "text");
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        if (/1007|modalit|response_modalities|voice|unsupported|invalid argument/i.test(msg)) {
-          this.textModalityUnsupported.add(options.model);
-          console.log(
-            `[Softdive Live] ${options.model} TEXT 응답 모드 미지원 — 무음 AUDIO 모드로 폴백 (${redactApiKey(msg)})`,
-          );
-          return await this.connectWithModality(options, "audio");
-        }
-        throw err;
-      }
-    }
-    return await this.connectWithModality(options, "audio");
-  }
-
-  private async connectWithModality(
-    options: LiveConnectOptions,
-    modality: "text" | "audio",
-  ): Promise<LiveUpstreamSession> {
-    const ai = this.ai!;
     let prevUsage: UsageMetadata | null = null;
-    let setupSettled = false;
-    let resolveSetup!: () => void;
-    let rejectSetup!: (err: Error) => void;
-    const setupPromise = new Promise<void>((resolve, reject) => {
-      resolveSetup = resolve;
-      rejectSetup = reject;
-    });
-    const setupTimer = setTimeout(() => {
-      if (!setupSettled) {
-        setupSettled = true;
-        rejectSetup(new Error("Gemini Live setupComplete timeout"));
-      }
-    }, 10_000);
-
     const { callbacks } = options;
-    const session = await ai.live.connect({
+
+    const session = await this.ai.live.connect({
       model: options.model,
-      config: buildLiveConnectConfig(modality, options.voiceName, options.recentContext),
+      config: buildLiveConnectConfig(options.voiceName, options.recentContext),
       callbacks: {
         onopen: () => {
           callbacks.onOpen?.();
         },
         onmessage: (message: LiveServerMessage) => {
-          if (message.setupComplete && !setupSettled) {
-            setupSettled = true;
-            clearTimeout(setupTimer);
-            resolveSetup();
-          }
           const content = message.serverContent;
           if (content?.interrupted) {
             callbacks.onInterrupted();
@@ -427,38 +376,13 @@ export class GeminiLiveProvider implements LiveProvider {
           }
         },
         onerror: (err: ErrorEvent) => {
-          const msg = redactApiKey(err.message || "Gemini Live WebSocket 오류");
-          if (!setupSettled) {
-            setupSettled = true;
-            clearTimeout(setupTimer);
-            rejectSetup(new Error(msg));
-            return;
-          }
-          callbacks.onError(msg);
+          callbacks.onError(redactApiKey(err.message || "Gemini Live WebSocket 오류"));
         },
         onclose: (event: CloseEvent) => {
-          const reason = redactApiKey(event.reason || `code ${event.code}`);
-          if (!setupSettled) {
-            setupSettled = true;
-            clearTimeout(setupTimer);
-            rejectSetup(new Error(`code ${event.code}: ${reason}`));
-            return;
-          }
-          callbacks.onClose(reason);
+          callbacks.onClose(redactApiKey(event.reason || `code ${event.code}`));
         },
       },
     });
-
-    try {
-      await setupPromise;
-    } catch (err) {
-      try {
-        session.close();
-      } catch {
-        // Ignore close errors
-      }
-      throw err;
-    }
 
     return {
       sendAudio(base64Pcm16k: string) {
