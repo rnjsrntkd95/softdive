@@ -167,7 +167,8 @@ final class AudioEngine {
         }
     }
 
-    func stopCapture(flushRemaining: Bool = true) {
+    @discardableResult
+    func stopCapture(flushRemaining: Bool = true) -> String? {
         isCapturing = false
         pendingRestartWorkItem?.cancel()
         pendingRestartWorkItem = nil
@@ -175,32 +176,27 @@ final class AudioEngine {
             NotificationCenter.default.removeObserver(obs)
             captureConfigObserver = nil
         }
-        let callback = self.onPcmChunkWithLevel
         if let engine = captureEngine {
             engine.inputNode.removeTap(onBus: 0)
             engine.stop()
             captureEngine = nil
         }
         captureConverter = nil
+        self.onPcmChunkWithLevel = nil
 
-        audioQueue.async { [weak self] in
-            guard let self = self else { return }
+        var trailingBase64: String? = nil
+        audioQueue.sync {
             if flushRemaining && !self.captureBuffer.isEmpty {
-                let remaining = self.captureBuffer
-                let levelToEmit = self.latestChunkLevel
-                self.captureBuffer.removeAll(keepingCapacity: true)
-                self.latestChunkLevel = 0.0
-                callback?(remaining.base64EncodedString(), levelToEmit)
-            } else {
-                self.captureBuffer.removeAll(keepingCapacity: true)
-                self.latestChunkLevel = 0.0
+                trailingBase64 = self.captureBuffer.base64EncodedString()
             }
+            self.captureBuffer.removeAll(keepingCapacity: true)
+            self.latestChunkLevel = 0.0
         }
 
-        self.onPcmChunkWithLevel = nil
         DispatchQueue.main.async { [weak self] in
             self?.onInputLevel?(0.0)
         }
+        return trailingBase64
     }
 
     func enqueuePcm24k(base64: String) {

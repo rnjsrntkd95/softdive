@@ -5,7 +5,6 @@ import Foundation
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusItem: NSStatusItem!
     private var statusSummaryItem: NSMenuItem!
-    private var handsFreeMenuItem: NSMenuItem!
     private var stopMenuItem: NSMenuItem!
 
     private enum PrefKey {
@@ -40,17 +39,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var voiceState: String = "disconnected"
 
     private var isPttActive: Bool = false
-    private var isHandsFreeActive: Bool = false
-    private var isVoiceEntering: Bool = false
     private var currentInputLevel: Float = 0.0
-    private var speechReleaseWorkItem: DispatchWorkItem?
 
     private var preRollChunks: [String] = []
-    private let maxPreRollChunks = 5
-    private let maxPttPreRollChunks = 50
+    private let maxPttPreRollChunks = 150
     private var pendingVoiceConnectForPtt = false
     private var pendingPttReleaseFlush = false
-    private var pendingVoiceConnectForHandsFree = false
 
     private var pendingApprovalRequestId: String?
     private var pendingApprovalTitle: String = ""
@@ -119,7 +113,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         stopHotkeyMonitors()
-        speechReleaseWorkItem?.cancel()
         audioEngine.stopAll()
         killSwitch.stop()
         voiceBridge.disconnect()
@@ -244,12 +237,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         menu.addItem(NSMenuItem.separator())
 
-        // 2. Always-listening toggle & emergency stop (native right-aligned shortcut)
-        handsFreeMenuItem = NSMenuItem(title: "항상 듣기", action: #selector(toggleHandsFreeFromMenu), keyEquivalent: " ")
-        handsFreeMenuItem.keyEquivalentModifierMask = [.option, .shift]
-        handsFreeMenuItem.target = self
-        menu.addItem(handsFreeMenuItem)
-
+        // 2. Emergency stop
         stopMenuItem = NSMenuItem(title: "작업 즉시 중단 (Esc×2)", action: #selector(stopFromMenu), keyEquivalent: "")
         stopMenuItem.target = self
         stopMenuItem.isEnabled = false
@@ -281,11 +269,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         } else if currentState == "running" || pendingApprovalRequestId != nil {
             iconMode = "acting"
             tip = "Softdive (작업 실행 중 · Esc×2 중단)"
-        } else if isPttActive || isHandsFreeActive {
+        } else if isPttActive {
             iconMode = "listening"
-            tip = isHandsFreeActive
-                ? "Softdive (항상 듣기 켜짐 · ⌥⇧Space)"
-                : "Softdive (듣는 중)"
+            tip = "Softdive (듣는 중)"
         } else {
             iconMode = "idle"
             tip = "Softdive · \(activeProviderLabel) (\(activeModelLabel))"
@@ -539,7 +525,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         audioEngine.onInputLevel = { [weak self] level in
             guard let self = self else { return }
             self.currentInputLevel = level
-            if self.isPttActive || self.isHandsFreeActive {
+            if self.isPttActive {
                 self.pushPresenceState()
             }
         }
@@ -613,14 +599,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 } else if self.pendingVoiceConnectForPtt && self.isPttActive {
                     self.pendingVoiceConnectForPtt = false
                     self.flushPreRollChunks()
-                } else if self.pendingVoiceConnectForHandsFree && self.isHandsFreeActive {
-                    self.pendingVoiceConnectForHandsFree = false
-                    self.flushPreRollChunks()
                 }
             } else if self.voiceState == "error" || self.voiceState == "blocked_budget" {
                 self.pendingPttReleaseFlush = false
                 self.pendingVoiceConnectForPtt = false
-                self.pendingVoiceConnectForHandsFree = false
                 self.preRollChunks.removeAll()
                 if self.isPttActive {
                     self.endPtt(sendAudioEnd: false)
@@ -788,7 +770,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 presencePanel.update(
                     mode: previewMode,
                     level: previewLevel,
-                    handsFree: previewMode == "hands_free_standby",
+                    isListening: previewMode == "voice_active",
                     approvalTitle: previewMode == "approval" ? "최종 결제 확정" : "",
                     approvalReason: previewMode == "approval" ? "되돌릴 수 없는 작업 확인" : ""
                 )
@@ -799,7 +781,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    // MARK: - Dual Voice Hotkeys (⌥Space PTT & ⌥⇧Space Hands-Free)
+    // MARK: - Push-to-Talk Hotkey (⌥Space)
 
     private func startHotkeyMonitors() {
         if installEventTap() {
@@ -902,10 +884,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         removeFallbackMonitors()
     }
 
+    private func runOnMainSyncIfNeeded(_ block: @escaping () -> Void) {
+        if Thread.isMainThread {
+            block()
+        } else {
+            DispatchQueue.main.async(execute: block)
+        }
+    }
+
     private func handleCGKeyEvent(type: CGEventType, event: CGEvent) -> Bool {
         if type == .flagsChanged {
             if isPttActive && !event.flags.contains(.maskAlternate) {
-                DispatchQueue.main.async { [weak self] in
+                runOnMainSyncIfNeeded { [weak self] in
                     self?.endPtt()
                 }
             }
@@ -941,29 +931,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if isPttActive && isRepeat {
                 return true
             }
-            guard hasOption && !hasCmdOrCtrl else { return false }
+            guard hasOption && !hasShift && !hasCmdOrCtrl else { return false }
 
-            if hasShift {
-                if !isRepeat {
-                    DispatchQueue.main.async { [weak self] in
-                        self?.toggleHandsFreeMode()
-                    }
+            if !isRepeat && !isPttActive {
+                runOnMainSyncIfNeeded { [weak self] in
+                    self?.beginPtt()
                 }
-                return true
             }
-
-            if !isHandsFreeActive {
-                if !isRepeat && !isPttActive {
-                    DispatchQueue.main.async { [weak self] in
-                        self?.beginPtt()
-                    }
-                }
-                return true
-            }
+            return true
         }
 
         if type == .keyUp && isPttActive {
-            DispatchQueue.main.async { [weak self] in
+            runOnMainSyncIfNeeded { [weak self] in
                 self?.endPtt()
             }
             return true
@@ -998,31 +977,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let hasOption = flags.contains(.option)
             let hasShift = flags.contains(.shift)
             let hasCmdOrCtrl = flags.contains(.command) || flags.contains(.control)
-            guard hasOption && !hasCmdOrCtrl else { return false }
+            guard hasOption && !hasShift && !hasCmdOrCtrl else { return false }
 
-            // ⌥⇧Space: toggle Hands-Free always-listening mode
-            if hasShift {
-                if !event.isARepeat {
-                    DispatchQueue.main.async { [weak self] in
-                        self?.toggleHandsFreeMode()
-                    }
+            // ⌥Space (without Shift): hold-to-talk PTT
+            if !event.isARepeat && !isPttActive {
+                runOnMainSyncIfNeeded { [weak self] in
+                    self?.beginPtt()
                 }
-                return true
             }
-
-            // ⌥Space (without Shift): hold-to-talk PTT (ignored while Hands-Free is already ON)
-            if !isHandsFreeActive {
-                if !event.isARepeat && !isPttActive {
-                    DispatchQueue.main.async { [weak self] in
-                        self?.beginPtt()
-                    }
-                }
-                return true
-            }
+            return true
         }
 
         if event.type == .keyUp && isPttActive {
-            DispatchQueue.main.async { [weak self] in
+            runOnMainSyncIfNeeded { [weak self] in
                 self?.endPtt()
             }
             return true
@@ -1033,13 +1000,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func handleFlagsChanged(_ event: NSEvent) {
         if isPttActive && !event.modifierFlags.contains(.option) {
-            DispatchQueue.main.async { [weak self] in
+            runOnMainSyncIfNeeded { [weak self] in
                 self?.endPtt()
             }
         }
     }
 
-    // MARK: - Voice Capture Modes (PTT & Zero-Cost Hands-Free)
+    // MARK: - Voice Capture (Push-to-Talk)
 
     private func ensureMicrophonePermission(onAuthorized: @escaping () -> Void) {
         let status = AudioEngine.microphoneAuthorizationStatus()
@@ -1062,11 +1029,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func beginPtt() {
-        guard !isPttActive, !isHandsFreeActive else { return }
+        guard !isPttActive else { return }
         ensureMicrophonePermission { [weak self] in
-            guard let self = self, !self.isPttActive, !self.isHandsFreeActive else { return }
+            guard let self = self, !self.isPttActive else { return }
             self.isPttActive = true
-            self.isVoiceEntering = true
             self.pendingPttReleaseFlush = false
             self.preRollChunks.removeAll()
 
@@ -1082,7 +1048,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             if !started {
                 self.isPttActive = false
-                self.isVoiceEntering = false
                 self.pendingVoiceConnectForPtt = false
                 self.pendingPttReleaseFlush = false
                 self.currentStatusMessage = "마이크 장치 열기 실패"
@@ -1095,94 +1060,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func endPtt(sendAudioEnd: Bool = true) {
         guard isPttActive else { return }
         isPttActive = false
-        isVoiceEntering = false
         currentInputLevel = 0.0
-        speechReleaseWorkItem?.cancel()
-        speechReleaseWorkItem = nil
+
+        let finalChunk = audioEngine.stopCapture(flushRemaining: sendAudioEnd)
 
         if sendAudioEnd && pendingVoiceConnectForPtt && voiceState != "active" {
+            if let chunk = finalChunk {
+                appendPreRoll(chunk, limit: maxPttPreRollChunks)
+            }
             // Live socket is still connecting — preserve captured audio and flush once active
             pendingPttReleaseFlush = true
-            audioEngine.stopCapture(flushRemaining: true)
             syncAllUI()
             return
         }
 
         pendingPttReleaseFlush = false
         pendingVoiceConnectForPtt = false
-        audioEngine.stopCapture(flushRemaining: sendAudioEnd)
-        preRollChunks.removeAll()
         if sendAudioEnd {
+            if let chunk = finalChunk, voiceState == "active" {
+                voiceBridge.sendAudio(base64Pcm16k: chunk)
+            }
             voiceBridge.sendAudioEnd()
         }
-        syncAllUI()
-    }
-
-    private func toggleHandsFreeMode() {
-        if isHandsFreeActive {
-            disableHandsFreeMode()
-        } else {
-            enableHandsFreeMode()
-        }
-    }
-
-    private func enableHandsFreeMode() {
-        if isPttActive {
-            endPtt(sendAudioEnd: false)
-        }
-        ensureMicrophonePermission { [weak self] in
-            guard let self = self else { return }
-            self.isHandsFreeActive = true
-            self.isVoiceEntering = false
-            self.currentInputLevel = 0.0
-            self.preRollChunks.removeAll()
-
-            let started = self.audioEngine.startCapture { [weak self] chunk, level in
-                self?.handleCapturedAudioChunk(chunk: chunk, level: level)
-            }
-            if !started {
-                self.isHandsFreeActive = false
-                self.currentStatusMessage = "마이크 장치 열기 실패"
-                self.showFloatingNotice("마이크를 열 수 없습니다. 입력 장치를 확인해 주세요.")
-            }
-            self.syncAllUI()
-        }
-    }
-
-    private func disableHandsFreeMode() {
-        guard isHandsFreeActive else { return }
-        isHandsFreeActive = false
-        pendingVoiceConnectForHandsFree = false
-        isVoiceEntering = false
-        currentInputLevel = 0.0
-        speechReleaseWorkItem?.cancel()
-        speechReleaseWorkItem = nil
         preRollChunks.removeAll()
-        audioEngine.stopCapture(flushRemaining: false)
-        voiceBridge.sendAudioEnd()
-        if voiceState == "active" || voiceState == "connecting" {
-            voiceBridge.stopLive(reason: "hands_free_off")
-        }
         syncAllUI()
     }
 
     private func handleCapturedAudioChunk(chunk: String, level: Float) {
         DispatchQueue.main.async { [weak self] in
             guard let self = self else { return }
-
-            if level >= 0.05 {
-                self.isVoiceEntering = true
-                self.speechReleaseWorkItem?.cancel()
-                let releaseItem = DispatchWorkItem { [weak self] in
-                    guard let self = self else { return }
-                    if !self.isPttActive {
-                        self.isVoiceEntering = false
-                        self.pushPresenceState()
-                    }
-                }
-                self.speechReleaseWorkItem = releaseItem
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.75, execute: releaseItem)
-            }
 
             if self.isPttActive {
                 if self.voiceState == "active" {
@@ -1197,20 +1103,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if self.pendingPttReleaseFlush && self.voiceState != "active" {
                 self.appendPreRoll(chunk, limit: self.maxPttPreRollChunks)
                 return
-            }
-
-            if self.isHandsFreeActive {
-                if self.voiceState == "active" {
-                    self.voiceBridge.sendAudio(base64Pcm16k: chunk)
-                } else {
-                    // Keep 500ms pre-roll while paused_idle so zero API cost during silence!
-                    self.appendPreRoll(chunk, limit: self.maxPreRollChunks)
-                    if level >= 0.055 && !self.pendingVoiceConnectForHandsFree && self.voiceState != "connecting" {
-                        self.pendingVoiceConnectForHandsFree = true
-                        self.voiceBridge.startLive(videoEnabled: self.videoEnabled)
-                    }
-                }
-                self.pushPresenceState()
             }
         }
     }
@@ -1347,7 +1239,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         var outcome = "none"
         if pendingApprovalRequestId != nil {
             mode = "approval"
-            level = 0.0
+            level = isPttActive ? max(0.18, currentInputLevel) : 0.0
         } else if !noticeText.isEmpty && !isTaskRunning && !isPttActive {
             mode = "notice"
             level = 0.0
@@ -1357,16 +1249,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         } else if isTaskRunning {
             mode = "acting"
             level = 0.0
-        } else if isHandsFreeActive && isVoiceEntering {
-            mode = "voice_active"
-            level = currentInputLevel
-        } else if isHandsFreeActive {
-            mode = "hands_free_standby"
-            level = 0.0
-            if lastTaskOutcome != "none" {
-                outcome = lastTaskOutcome
-                lastTaskOutcome = "none"
-            }
         } else {
             mode = "idle"
             level = 0.0
@@ -1379,7 +1261,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         presencePanel.update(
             mode: mode,
             level: level,
-            handsFree: isHandsFreeActive,
+            isListening: isPttActive,
             approvalTitle: pendingApprovalTitle,
             approvalReason: pendingApprovalReason,
             outcome: outcome,
@@ -1399,7 +1281,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             } else {
                 self.statusSummaryItem.title = "상태: \(truncated) · \(self.activeProviderLabel) (\(self.activeModelLabel))"
             }
-            self.handsFreeMenuItem.state = self.isHandsFreeActive ? .on : .off
             self.stopMenuItem.isEnabled = (self.currentState == "running" || self.pendingApprovalRequestId != nil)
 
             self.updateMenuBarIcon()
@@ -1414,10 +1295,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func openSettingsWindow() {
         settingsWindow.show()
-    }
-
-    @objc private func toggleHandsFreeFromMenu() {
-        toggleHandsFreeMode()
     }
 
     @objc private func stopFromMenu() {

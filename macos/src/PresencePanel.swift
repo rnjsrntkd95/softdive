@@ -110,7 +110,7 @@ final class PresencePanel: NSObject, WKScriptMessageHandler, WKNavigationDelegat
     func update(
         mode: String,
         level: Float,
-        handsFree: Bool,
+        isListening: Bool = false,
         approvalTitle: String = "",
         approvalReason: String = "",
         outcome: String = "none",
@@ -121,7 +121,7 @@ final class PresencePanel: NSObject, WKScriptMessageHandler, WKNavigationDelegat
         let payload: [String: Any] = [
             "mode": mode,
             "level": Double(max(0.0, min(1.0, level))),
-            "handsFree": handsFree,
+            "isListening": isListening,
             "approvalTitle": approvalTitle,
             "approvalReason": approvalReason,
             "outcome": outcome,

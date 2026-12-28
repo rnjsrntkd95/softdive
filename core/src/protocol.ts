@@ -174,7 +174,7 @@ export type CoreToShellMessage =
     }
   | {
       type: "preview_ui";
-      mode?: "idle" | "hands_free_standby" | "voice_active" | "acting" | "approval";
+      mode?: "idle" | "voice_active" | "acting" | "approval";
       level?: number;
       openSettings?: boolean;
     };

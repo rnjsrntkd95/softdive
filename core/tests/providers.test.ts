@@ -16,7 +16,7 @@ import { MockComputerUseProvider } from "../src/gemini.ts";
 import { startSoftdiveServer } from "../src/index.ts";
 import { handleMcpRequest, SOFTDIVE_MCP_TOOLS } from "../src/mcp-bridge.ts";
 import type { CoreToShellMessage } from "../src/protocol.ts";
-import { TaskSession } from "../src/session.ts";
+import { buildCliTaskPrompt, TaskSession } from "../src/session.ts";
 import { initIsolatedHomes } from "../src/setup.ts";
 
 const tempDirs: string[] = [];
@@ -479,5 +479,360 @@ describe("enabledProviders persistence & fallback", () => {
       readFileSync(join(dir, ".gemini/antigravity-cli/session-marker.txt"), "utf8"),
     ).toBe("keep-me");
     expect(existsSync(join(dir, "agy-home/.gemini"))).toBe(false);
+  });
+});
+
+describe("CLI steering, recent task context, and serialized queue", () => {
+  function makeCliSessionHarness(selection: ProviderSelection) {
+    const dir = makeTmpDir();
+    const config = loadConfig({
+      mockMode: false,
+      apiKey: "",
+      liveApiKey: "",
+      usageFilePath: join(dir, "usage.json"),
+    });
+    const budget = new BudgetTracker({
+      filePath: join(dir, "usage.json"),
+      warnUsd: 30,
+      limitUsd: 35,
+    });
+    const sent: CoreToShellMessage[] = [];
+    let activeApprovalResolver: ((approved: boolean) => void) | null = null;
+    let actionGate: { promise: Promise<void>; release: () => void } | null = null;
+
+    const createSession = (
+      runExternalTask: ConstructorParameters<typeof TaskSession>[0]["runExternalTask"],
+    ) => {
+      let session!: TaskSession;
+      session = new TaskSession({
+        config,
+        provider: new MockComputerUseProvider(),
+        budget,
+        getActiveActionSelection: () => selection,
+        send: (msg) => {
+          sent.push(msg);
+          if (msg.type === "execute_action") {
+            const finish = () =>
+              session.handleShellMessage({
+                type: "action_result",
+                requestId: msg.requestId,
+                ok: true,
+              });
+            if (actionGate) {
+              void actionGate.promise.then(finish);
+            } else {
+              queueMicrotask(finish);
+            }
+          } else if (msg.type === "capture_screenshot") {
+            queueMicrotask(() =>
+              session.handleShellMessage({
+                type: "screenshot_result",
+                requestId: msg.requestId,
+                base64Jpeg: "AAAA",
+                frameHash: `hash-${Math.random().toString(36).slice(2, 6)}`,
+                activeApp: "Finder",
+                windowId: "w1",
+                screenWidth: 1440,
+                screenHeight: 900,
+              }),
+            );
+          } else if (msg.type === "request_approval") {
+            activeApprovalResolver = (approved: boolean) => {
+              session.handleShellMessage({
+                type: "approval_response",
+                requestId: msg.requestId,
+                approved,
+              });
+            };
+          }
+        },
+        runExternalTask,
+      });
+      return session;
+    };
+
+    return {
+      sent,
+      createSession,
+      setActionGate(gate: { promise: Promise<void>; release: () => void } | null) {
+        actionGate = gate;
+      },
+      getActiveApprovalResolver() {
+        return activeApprovalResolver;
+      },
+    };
+  }
+
+  for (const prov of ["antigravity", "claude"] as const) {
+    test(`steers running ${prov} CLI task without overlap or stopped status`, async () => {
+      const selection: ProviderSelection =
+        prov === "antigravity"
+          ? {
+              actionProvider: "antigravity",
+              actionModel: "gemini-helium",
+              actionEffort: "low",
+              escalationEnabled: false,
+              escalationProvider: "antigravity",
+              escalationModel: "gemini-4-carbon",
+              escalationEffort: "low",
+            }
+          : {
+              actionProvider: "claude",
+              actionModel: "sonnet",
+              actionEffort: "low",
+              escalationEnabled: false,
+              escalationProvider: "claude",
+              escalationModel: "opus",
+              escalationEffort: "low",
+            };
+
+      const harness = makeCliSessionHarness(selection);
+      const events: string[] = [];
+      const prompts: string[] = [];
+      let releaseAction!: () => void;
+      const actionPromise = new Promise<void>((r) => {
+        releaseAction = r;
+      });
+      harness.setActionGate({ promise: actionPromise, release: releaseAction });
+
+      let pass = 0;
+      const session = harness.createSession(async ({ prompt, signal }) => {
+        pass += 1;
+        prompts.push(prompt);
+        events.push(`pass${pass}-start`);
+        if (pass === 1) {
+          // Run one completed action (gate open) then hold a second action in flight
+          harness.setActionGate(null);
+          await session.mcpExecuteActionBatch([{ action: "click", x: 100, y: 100, intent: "파란 버튼 열기" }]);
+          harness.setActionGate({ promise: actionPromise, release: releaseAction });
+          const inFlight = session.mcpExecuteActionBatch([{ action: "click", x: 120, y: 120, intent: "옵션 선택" }]);
+          session.steerTask("그거 말고 빨간 걸로");
+          expect(signal.aborted).toBe(true);
+          // Even before the in-flight screen action finishes, pass2 must NOT have started
+          events.push("pass1-returning");
+          setTimeout(() => {
+            events.push("in-flight-releasing");
+            releaseAction();
+          }, 25);
+          await inFlight;
+          throw new Error("pass1 aborted by steer");
+        }
+        return { summary: "빨간 항목 선택 완료", modelLabel: prov };
+      });
+
+      await session.startTask("steer-1", "상품 선택해줘");
+
+      expect(pass).toBe(2);
+      expect(events.indexOf("in-flight-releasing")).toBeLessThan(events.indexOf("pass2-start"));
+      expect(prompts[1]).toContain("상품 선택해줘");
+      expect(prompts[1]).toContain("파란 버튼 열기");
+      expect(prompts[1]).toContain("그거 말고 빨간 걸로");
+
+      const stoppedStatuses = harness.sent.filter(
+        (m) => m.type === "status" && m.state === "stopped",
+      );
+      expect(stoppedStatuses.length).toBe(0);
+      const finishedMsgs = harness.sent.filter((m) => m.type === "task_finished") as Array<
+        Extract<CoreToShellMessage, { type: "task_finished" }>
+      >;
+      expect(finishedMsgs.length).toBe(1);
+      expect(finishedMsgs[0]!.status).toBe("completed");
+    });
+  }
+
+  test("steering during approval rejects stale approval and restarts cleanly", async () => {
+    const selection: ProviderSelection = {
+      actionProvider: "antigravity",
+      actionModel: "gemini-helium",
+      actionEffort: "low",
+      escalationEnabled: false,
+      escalationProvider: "antigravity",
+      escalationModel: "gemini-4-carbon",
+      escalationEffort: "low",
+    };
+    const harness = makeCliSessionHarness(selection);
+    let pass = 0;
+    let approvalReturned = false;
+    let prompt2 = "";
+
+    const session = harness.createSession(async ({ prompt }) => {
+      pass += 1;
+      if (pass === 1) {
+        const batchPromise = session.mcpExecuteActionBatch([
+          { action: "click", x: 100, y: 100, risk: "irreversible", risk_reason: "결제 확인", intent: "결제 버튼" },
+        ]);
+        await new Promise((r) => setTimeout(r, 15));
+        expect(session.getPendingApproval()).not.toBeNull();
+        session.steerTask("결제 말고 장바구니에 담기만");
+        const res = await batchPromise;
+        approvalReturned = !res.ok;
+        throw new Error("steered during approval");
+      }
+      prompt2 = prompt;
+      return { summary: "장바구니 담기 완료", modelLabel: "AGY" };
+    });
+
+    await session.startTask("steer-approval", "주문 진행");
+    expect(approvalReturned).toBe(true);
+    expect(pass).toBe(2);
+    expect(prompt2).toContain("결제 말고 장바구니에 담기만");
+    expect(harness.sent.some((m) => m.type === "task_finished" && m.status === "stopped")).toBe(false);
+  });
+
+  test("steering after escalation keeps the escalated model tier", async () => {
+    const selection: ProviderSelection = {
+      actionProvider: "antigravity",
+      actionModel: "gemini-helium",
+      actionEffort: "low",
+      escalationEnabled: true,
+      escalationProvider: "claude",
+      escalationModel: "opus",
+      escalationEffort: "high",
+    };
+    const harness = makeCliSessionHarness(selection);
+    const seen: Array<{ provider: string; model: string; effort: string; prompt: string }> = [];
+    let count = 0;
+
+    const session = harness.createSession(async ({ provider, model, effort, prompt }) => {
+      count += 1;
+      seen.push({ provider, model, effort, prompt });
+      if (count === 1) {
+        throw new Error("primary failed");
+      }
+      if (count === 2) {
+        await session.mcpExecuteActionBatch([{ action: "click", x: 80, y: 80, intent: "탭 전환" }]);
+        session.steerTask("세 번째 항목으로 변경");
+        throw new Error("steered while escalated");
+      }
+      return { summary: "승급 상태에서 수정 완료", modelLabel: "Claude Opus" };
+    });
+
+    await session.startTask("steer-esc", "목록 정리");
+    expect(seen.map((s) => `${s.provider}:${s.model}:${s.effort}`)).toEqual([
+      "antigravity:gemini-helium:low",
+      "claude:opus:high",
+      "claude:opus:high",
+    ]);
+    expect(seen[2]!.prompt).toContain("탭 전환");
+    expect(seen[2]!.prompt).toContain("세 번째 항목으로 변경");
+  });
+
+  test("keeps only latest 5 recent tasks and injects context block into new CLI tasks", async () => {
+    const selection: ProviderSelection = {
+      actionProvider: "antigravity",
+      actionModel: "gemini-helium",
+      actionEffort: "low",
+      escalationEnabled: false,
+      escalationProvider: "antigravity",
+      escalationModel: "gemini-4-carbon",
+      escalationEffort: "low",
+    };
+    const harness = makeCliSessionHarness(selection);
+    const prompts: string[] = [];
+    let idx = 0;
+
+    const session = harness.createSession(async ({ prompt }) => {
+      idx += 1;
+      prompts.push(prompt);
+      await session.mcpExecuteActionBatch([{ action: "click", x: 50, y: 50, intent: `동작${idx}` }]);
+      if (idx === 3) {
+        throw new Error("일시 오류");
+      }
+      return { summary: `결과${idx}`, modelLabel: "AGY" };
+    });
+
+    for (let i = 1; i <= 6; i++) {
+      await session.startTask(`ctx-${i}`, `요청${i}`);
+    }
+
+    const recent = session.getRecentTasks();
+    expect(recent.length).toBe(5);
+    expect(recent.map((r) => r.prompt)).toEqual(["요청2", "요청3", "요청4", "요청5", "요청6"]);
+    expect(recent[1]!.status).toBe("error");
+    expect(prompts[5]).toContain("[참고: 최근 작업");
+    expect(prompts[5]).toContain("현재 요청과 화면이 항상 우선");
+    expect(prompts[5]).toContain("요청5");
+
+    const built = buildCliTaskPrompt({
+      originalPrompt: "새 작업",
+      recentContext: session.formatRecentTasksForCli(),
+      executedActions: ["열기"],
+      steeringInstructions: ["빨간색"],
+    });
+    expect(built).toContain("새 작업");
+    expect(built).toContain("열기");
+    expect(built).toContain("빨간색");
+  });
+
+  test("serializes queued tasks across completion and error, clears queue on abort, and replaces cleanly", async () => {
+    const selection: ProviderSelection = {
+      actionProvider: "claude",
+      actionModel: "sonnet",
+      actionEffort: "low",
+      escalationEnabled: false,
+      escalationProvider: "claude",
+      escalationModel: "opus",
+      escalationEffort: "low",
+    };
+    const harness = makeCliSessionHarness(selection);
+    const log: string[] = [];
+    let releaseA!: () => void;
+    const gateA = new Promise<void>((r) => {
+      releaseA = r;
+    });
+
+    const session = harness.createSession(async ({ taskId, signal }) => {
+      log.push(`${taskId}:start`);
+      if (taskId === "A") {
+        await gateA;
+        if (signal.aborted) {
+          log.push("A:aborted");
+          throw new Error("A aborted");
+        }
+        log.push("A:err");
+        throw new Error("A failed");
+      }
+      if (taskId === "C") {
+        await new Promise<void>((resolve) => {
+          signal.addEventListener("abort", () => {
+            log.push("C:aborted");
+            setTimeout(resolve, 20);
+          });
+        });
+        throw new Error("C aborted");
+      }
+      log.push(`${taskId}:done`);
+      return { summary: `${taskId} 완료`, modelLabel: "Claude" };
+    });
+
+    // Queue B behind failing A -> B must still execute strictly after A finishes
+    const first = session.enqueueOrStartTask("A", "작업A", "queue");
+    const second = session.enqueueOrStartTask("B", "작업B", "queue");
+    expect(first.action).toBe("started");
+    expect(second.action).toBe("queued");
+    await new Promise((r) => setTimeout(r, 10));
+    releaseA();
+    await second.done;
+    expect(log).toEqual(["A:start", "A:err", "B:start", "B:done"]);
+
+    // Queue D behind C, then abort -> D must NEVER start
+    log.length = 0;
+    const runC = session.enqueueOrStartTask("C", "작업C", "queue");
+    session.enqueueOrStartTask("D", "작업D", "queue");
+    await new Promise((r) => setTimeout(r, 10));
+    session.abort("esc_double_tap");
+    await runC.done;
+    expect(session.getQueuedCount()).toBe(0);
+    expect(log.includes("D:start")).toBe(false);
+
+    // Replace C with E -> C finishes teardown BEFORE E starts
+    log.length = 0;
+    const runC2 = session.enqueueOrStartTask("C", "작업C2", "queue");
+    await new Promise((r) => setTimeout(r, 10));
+    const repE = session.enqueueOrStartTask("E", "작업E", "replace");
+    expect(repE.action).toBe("replaced");
+    await Promise.all([runC2.done, repE.done]);
+    expect(log.indexOf("C:aborted")).toBeLessThan(log.indexOf("E:start"));
+    expect(log).toContain("E:done");
   });
 });

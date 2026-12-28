@@ -41,7 +41,6 @@
 | 단축키 | 동작 |
 | :--- | :--- |
 | <kbd>⌥</kbd> + <kbd>Space</kbd> | 길게 눌러 말하기 |
-| <kbd>⌥</kbd> + <kbd>⇧</kbd> + <kbd>Space</kbd> | 항상 듣기 켜기 / 끄기 |
 | <kbd>Esc</kbd> × 2 또는 마우스 이동 | 작업 즉시 중단 |
 | <kbd>⌘</kbd> + <kbd>,</kbd> | 설정창 열기 |
 

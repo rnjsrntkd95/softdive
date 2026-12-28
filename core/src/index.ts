@@ -472,13 +472,13 @@ export function startSoftdiveServer(
           );
         }
         let body: {
-          mode?: "idle" | "hands_free_standby" | "voice_active" | "acting" | "approval";
+          mode?: "idle" | "voice_active" | "acting" | "approval";
           level?: number;
           openSettings?: boolean;
         } = {};
         try {
           body = (await req.json()) as {
-            mode?: "idle" | "hands_free_standby" | "voice_active" | "acting" | "approval";
+            mode?: "idle" | "voice_active" | "acting" | "approval";
             level?: number;
             openSettings?: boolean;
           };
