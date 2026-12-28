@@ -125,6 +125,7 @@ export function startSoftdiveServer(
       }
       if (url.pathname === "/health") {
         const selection = providerManager.getSelection();
+        const warmStatus = cliRunner.getWarmStatus();
         return jsonCors({
           ok: true,
           service: "softdive-core",
@@ -138,6 +139,8 @@ export function startSoftdiveServer(
           escalationProvider: selection.escalationProvider,
           escalationModel: selection.escalationModel,
           escalationEffort: selection.escalationEffort,
+          warmCliProvider: warmStatus.provider,
+          warmCliReady: warmStatus.ready,
           hasApiKey: config.mockMode || Boolean(config.apiKey),
           hasSeparateLiveKey: Boolean(separateLiveKey),
           defaultModel: config.defaultModel,
@@ -295,8 +298,12 @@ export function startSoftdiveServer(
           return jsonCors({ ok: false, error: "invalid_escalation_provider" }, { status: 400 });
         }
         const selection = providerManager.select(body);
-        if (!config.mockMode && selection.actionProvider === "antigravity") {
-          cliRunner.prewarmAgy(selection.actionModel, selection.actionEffort);
+        if (!config.mockMode) {
+          cliRunner.prewarm(
+            selection.actionProvider,
+            selection.actionModel,
+            selection.actionEffort,
+          );
         }
         const snapshot = await providerManager.getProvidersSnapshot(config, false);
         return jsonCors({ ok: true, ...snapshot });
@@ -350,7 +357,15 @@ export function startSoftdiveServer(
         if (body.logout && !config.mockMode) {
           await providerManager.logout(body.provider);
         }
-        providerManager.removeProvider(body.provider, loggedInMap);
+        cliRunner.clearWarmPool(body.provider);
+        const removed = providerManager.removeProvider(body.provider, loggedInMap);
+        if (!config.mockMode && removed.enabledProviders.includes(removed.selection.actionProvider)) {
+          cliRunner.prewarm(
+            removed.selection.actionProvider,
+            removed.selection.actionModel,
+            removed.selection.actionEffort,
+          );
+        }
         const after = await providerManager.getProvidersSnapshot(config, false);
         return jsonCors({ ok: true, ...after });
       }
@@ -388,6 +403,7 @@ export function startSoftdiveServer(
         if (body.provider !== "antigravity" && body.provider !== "claude") {
           return jsonCors({ ok: false, error: "invalid_provider" }, { status: 400 });
         }
+        cliRunner.clearWarmPool(body.provider);
         const result = await providerManager.logout(body.provider);
         return jsonCors(result);
       }
@@ -675,9 +691,7 @@ export function startSoftdiveServer(
         mcpBridgePath,
       );
       const sel = providerManager.getSelection();
-      if (sel.actionProvider === "antigravity") {
-        cliRunner.prewarmAgy(sel.actionModel, sel.actionEffort);
-      }
+      cliRunner.prewarm(sel.actionProvider, sel.actionModel, sel.actionEffort);
     } catch (err) {
       console.log(
         `[Softdive Core] 격리 CLI 홈 초기화 건너뜀: ${err instanceof Error ? err.message : String(err)}`,

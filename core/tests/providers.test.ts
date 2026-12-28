@@ -1,10 +1,11 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BudgetTracker } from "../src/budget.ts";
 import {
   clampEffortForModel,
+  CliTaskRunner,
   PROVIDER_MODEL_CATALOG,
   ProviderManager,
   resolveCliModelInvocation,
@@ -834,5 +835,256 @@ describe("CLI steering, recent task context, and serialized queue", () => {
     await Promise.all([runC2.done, repE.done]);
     expect(log.indexOf("C:aborted")).toBeLessThan(log.indexOf("E:start"));
     expect(log).toContain("E:done");
+  });
+});
+
+function writeMockAgyScript(dir: string, logPath: string): string {
+  const scriptPath = join(dir, "mock-agy.py");
+  const source = `#!/usr/bin/env python3
+import json, sys, time
+log_path = ${JSON.stringify(logPath)}
+with open(log_path, "a", encoding="utf-8") as f:
+    f.write(json.dumps({"kind": "spawn", "args": sys.argv[1:]}) + "\\n")
+print(json.dumps({"event": "init"}), flush=True)
+for line in sys.stdin:
+    line = line.strip()
+    if not line:
+        continue
+    obj = json.loads(line)
+    prompt = obj.get("message", {}).get("content", "")
+    if "SLOW" in prompt:
+        time.sleep(0.25)
+    print(json.dumps({"event": "result", "result": {"status": "SUCCESS", "response": "AGY:" + prompt}}), flush=True)
+`;
+  writeFileSync(scriptPath, source, "utf8");
+  chmodSync(scriptPath, 0o755);
+  return scriptPath;
+}
+
+function writeMockClaudeScript(dir: string, logPath: string): string {
+  const scriptPath = join(dir, "mock-claude.py");
+  const source = `#!/usr/bin/env python3
+import json, sys, time
+log_path = ${JSON.stringify(logPath)}
+with open(log_path, "a", encoding="utf-8") as f:
+    f.write(json.dumps({"kind": "spawn", "args": sys.argv[1:]}) + "\\n")
+for line in sys.stdin:
+    line = line.strip()
+    if not line:
+        continue
+    obj = json.loads(line)
+    prompt = obj.get("message", {}).get("content", "")
+    print(json.dumps({"type": "system", "subtype": "init"}), flush=True)
+    if "HANG" in prompt:
+        time.sleep(5.0)
+        continue
+    if "FAIL" in prompt:
+        print(json.dumps({"type": "result", "is_error": True, "result": "claude_boom"}), flush=True)
+        continue
+    if "SLOW" in prompt:
+        time.sleep(0.25)
+    print(json.dumps({"type": "result", "is_error": False, "result": "CLAUDE:" + prompt}), flush=True)
+`;
+  writeFileSync(scriptPath, source, "utf8");
+  chmodSync(scriptPath, 0o755);
+  return scriptPath;
+}
+
+function readSpawnLog(logPath: string): Array<{ kind: string; args: string[] }> {
+  if (!existsSync(logPath)) return [];
+  return readFileSync(logPath, "utf8")
+    .trim()
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => JSON.parse(line) as { kind: string; args: string[] });
+}
+
+async function waitFor(
+  pred: () => boolean,
+  timeoutMs = 3000,
+  stepMs = 15,
+): Promise<void> {
+  const start = Date.now();
+  while (Date.now() - start < timeoutMs) {
+    if (pred()) return;
+    await new Promise((r) => setTimeout(r, stepMs));
+  }
+  throw new Error(`waitFor timeout after ${timeoutMs}ms`);
+}
+
+describe("CliTaskRunner warm standby pool", () => {
+  test("prewarms agy, replenishes immediately during active task, and preserves primary warm standby during escalation", async () => {
+    const dir = makeTmpDir();
+    const logPath = join(dir, "agy-log.jsonl");
+    const mockAgy = writeMockAgyScript(dir, logPath);
+    const mgr = new ProviderManager({
+      baseDir: dir,
+      agyBinary: mockAgy,
+      claudeBinary: null,
+      mockMode: true,
+    });
+    mgr.select({
+      actionProvider: "antigravity",
+      actionModel: "gemini-helium",
+      actionEffort: "low",
+    });
+    const runner = new CliTaskRunner(mgr);
+    try {
+      runner.prewarm("antigravity", "gemini-helium", "low");
+      await waitFor(() => runner.getWarmStatus().ready === true);
+      expect(runner.getWarmStatus()).toEqual({
+        provider: "antigravity",
+        ready: true,
+        model: "gemini-helium-low",
+      });
+      expect(readSpawnLog(logPath).length).toBe(1);
+
+      // Start a slow primary task: replacement standby must spawn BEFORE task finishes
+      const task1Promise = runner.runTask({
+        provider: "antigravity",
+        model: "gemini-helium",
+        effort: "low",
+        prompt: "SLOW-1",
+        signal: new AbortController().signal,
+      });
+      await waitFor(() => readSpawnLog(logPath).length >= 2);
+      expect(readSpawnLog(logPath).length).toBe(2);
+      const task1 = await task1Promise;
+      expect(task1.summary).toBe("AGY:SLOW-1");
+
+      // Escalated cold task must NOT consume or kill the ready primary standby
+      const esc = await runner.runTask({
+        provider: "antigravity",
+        model: "gemini-4-carbon",
+        effort: "high",
+        prompt: "ESC-1",
+        signal: new AbortController().signal,
+      });
+      expect(esc.summary).toBe("AGY:ESC-1");
+      expect(readSpawnLog(logPath).length).toBe(3);
+      expect(runner.getWarmStatus().provider).toBe("antigravity");
+      expect(runner.getWarmStatus().model).toBe("gemini-helium-low");
+
+      // Follow-up primary task consumes the preserved warm standby (spawn #4 is replenishment)
+      const task2 = await runner.runTask({
+        provider: "antigravity",
+        model: "gemini-helium",
+        effort: "low",
+        prompt: "FAST-2",
+        signal: new AbortController().signal,
+      });
+      expect(task2.summary).toBe("AGY:FAST-2");
+      await waitFor(() => readSpawnLog(logPath).length >= 4);
+      expect(readSpawnLog(logPath).length).toBe(4);
+    } finally {
+      runner.dispose();
+    }
+    expect(runner.getWarmStatus()).toEqual({ provider: null, ready: false, model: null });
+  });
+
+  test("prewarms claude with stream-json & --no-session-persistence, replenishes immediately, propagates errors, and aborts cleanly", async () => {
+    const dir = makeTmpDir();
+    const logPath = join(dir, "claude-log.jsonl");
+    const mockClaude = writeMockClaudeScript(dir, logPath);
+    const mgr = new ProviderManager({
+      baseDir: dir,
+      agyBinary: null,
+      claudeBinary: mockClaude,
+      mockMode: true,
+    });
+    mgr.select({
+      actionProvider: "claude",
+      actionModel: "sonnet",
+      actionEffort: "low",
+    });
+    const runner = new CliTaskRunner(mgr);
+    try {
+      runner.prewarm("claude", "sonnet", "low");
+      await waitFor(() => readSpawnLog(logPath).length >= 1);
+      const initial = readSpawnLog(logPath);
+      expect(initial.length).toBe(1);
+      expect(initial[0]!.args).toContain("--input-format");
+      expect(initial[0]!.args).toContain("stream-json");
+      expect(initial[0]!.args).toContain("--no-session-persistence");
+      expect(runner.getWarmStatus()).toEqual({
+        provider: "claude",
+        ready: true,
+        model: "sonnet:low",
+      });
+
+      // Slow task consumes standby and immediately spawns replacement while still running
+      const t1Promise = runner.runTask({
+        provider: "claude",
+        model: "sonnet",
+        effort: "low",
+        prompt: "SLOW-C1",
+        signal: new AbortController().signal,
+      });
+      await waitFor(() => readSpawnLog(logPath).length >= 2);
+      expect(readSpawnLog(logPath).length).toBe(2);
+      expect((await t1Promise).summary).toBe("CLAUDE:SLOW-C1");
+
+      // Error result propagates cleanly
+      await expect(
+        runner.runTask({
+          provider: "claude",
+          model: "sonnet",
+          effort: "low",
+          prompt: "FAIL-C2",
+          signal: new AbortController().signal,
+        }),
+      ).rejects.toThrow("claude_boom");
+
+      // Abort cancels hanging task quickly
+      const ctrl = new AbortController();
+      const hangPromise = runner.runTask({
+        provider: "claude",
+        model: "sonnet",
+        effort: "low",
+        prompt: "HANG-C3",
+        signal: ctrl.signal,
+      });
+      setTimeout(() => ctrl.abort(), 80);
+      await expect(hangPromise).rejects.toThrow("중단");
+    } finally {
+      runner.dispose();
+    }
+    expect(runner.getWarmStatus()).toEqual({ provider: null, ready: false, model: null });
+  });
+
+  test("switching provider kills previous standby and clearWarmPool clears target provider", async () => {
+    const dir = makeTmpDir();
+    const agyLog = join(dir, "agy.jsonl");
+    const claudeLog = join(dir, "claude.jsonl");
+    const mockAgy = writeMockAgyScript(dir, agyLog);
+    const mockClaude = writeMockClaudeScript(dir, claudeLog);
+    const mgr = new ProviderManager({
+      baseDir: dir,
+      agyBinary: mockAgy,
+      claudeBinary: mockClaude,
+      mockMode: true,
+    });
+    const runner = new CliTaskRunner(mgr);
+    try {
+      runner.prewarm("antigravity", "gemini-helium", "low");
+      await new Promise((r) => setTimeout(r, 100));
+      expect(runner.getWarmStatus().provider).toBe("antigravity");
+
+      runner.prewarm("claude", "sonnet", "medium");
+      await new Promise((r) => setTimeout(r, 100));
+      expect(runner.getWarmStatus()).toEqual({
+        provider: "claude",
+        ready: true,
+        model: "sonnet:medium",
+      });
+
+      runner.clearWarmPool("antigravity");
+      expect(runner.getWarmStatus().provider).toBe("claude");
+
+      runner.clearWarmPool("claude");
+      expect(runner.getWarmStatus()).toEqual({ provider: null, ready: false, model: null });
+    } finally {
+      runner.dispose();
+    }
   });
 });

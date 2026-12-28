@@ -995,24 +995,60 @@ export class ProviderManager {
   }
 }
 
-interface WarmAgyProcess {
-  model: string;
-  proc: Bun.Subprocess<"pipe", "pipe", "pipe">;
+interface LineReadableStream {
   reader: ReadableStreamDefaultReader<Uint8Array>;
   decoder: TextDecoder;
   buffer: string;
+}
+
+interface WarmAgyProcess extends LineReadableStream {
+  model: string;
+  proc: Bun.Subprocess<"pipe", "pipe", "pipe">;
+  spawnedAt: number;
   ready: Promise<void>;
+  isReady: boolean;
   dead: boolean;
+}
+
+interface WarmClaudeProcess extends LineReadableStream {
+  model: string;
+  effort: "low" | "medium" | "high";
+  proc: Bun.Subprocess<"pipe", "pipe", "pipe">;
+  spawnedAt: number;
+  dead: boolean;
+}
+
+export interface WarmPoolStatus {
+  provider: ActionProviderId | null;
+  ready: boolean;
+  model: string | null;
 }
 
 export class CliTaskRunner {
   private readonly manager: ProviderManager;
   private warmAgy: WarmAgyProcess | null = null;
+  private warmClaude: WarmClaudeProcess | null = null;
   private activeProc: { kill: (sig?: number | NodeJS.Signals) => void } | null = null;
+  private readonly maxWarmAgeMs = 10 * 60_000;
   private disposed = false;
 
   constructor(manager: ProviderManager) {
     this.manager = manager;
+  }
+
+  public prewarm(
+    provider: ActionProviderId,
+    model: string,
+    effort: ReasoningEffort = "low",
+  ): void {
+    if (this.disposed) return;
+    if (provider === "antigravity") {
+      this.killWarmClaude();
+      this.prewarmAgy(model, effort);
+      return;
+    }
+    this.killWarmAgy();
+    this.prewarmClaude(model, effort);
   }
 
   public prewarmAgy(model: string, effort: ReasoningEffort = "low"): void {
@@ -1020,7 +1056,12 @@ export class CliTaskRunner {
     const agy = this.manager.getAgyBinary();
     if (!agy) return;
     const { modelArg } = resolveCliModelInvocation("antigravity", model, effort);
-    if (this.warmAgy && !this.warmAgy.dead && this.warmAgy.model === modelArg) {
+    if (
+      this.warmAgy &&
+      !this.warmAgy.dead &&
+      this.warmAgy.model === modelArg &&
+      Date.now() - this.warmAgy.spawnedAt < this.maxWarmAgeMs
+    ) {
       return;
     }
     this.killWarmAgy();
@@ -1033,6 +1074,86 @@ export class CliTaskRunner {
     } catch {
       this.warmAgy = null;
     }
+  }
+
+  public prewarmClaude(model: string, effort: ReasoningEffort = "low"): void {
+    if (this.disposed) return;
+    const claude = this.manager.getClaudeBinary();
+    if (!claude) return;
+    const { modelArg, effortArg } = resolveCliModelInvocation("claude", model, effort);
+    const resolvedEffort = effortArg ?? "low";
+    if (
+      this.warmClaude &&
+      !this.warmClaude.dead &&
+      this.warmClaude.model === modelArg &&
+      this.warmClaude.effort === resolvedEffort &&
+      Date.now() - this.warmClaude.spawnedAt < this.maxWarmAgeMs
+    ) {
+      return;
+    }
+    this.killWarmClaude();
+    try {
+      this.warmClaude = this.spawnWarmClaude(claude, modelArg, resolvedEffort);
+    } catch {
+      this.warmClaude = null;
+    }
+  }
+
+  public clearWarmPool(provider?: ActionProviderId): void {
+    if (!provider || provider === "antigravity") {
+      this.killWarmAgy();
+    }
+    if (!provider || provider === "claude") {
+      this.killWarmClaude();
+    }
+  }
+
+  public getWarmStatus(): WarmPoolStatus {
+    if (this.warmAgy && !this.warmAgy.dead) {
+      return {
+        provider: "antigravity",
+        ready: this.warmAgy.isReady,
+        model: this.warmAgy.model,
+      };
+    }
+    if (this.warmClaude && !this.warmClaude.dead) {
+      return {
+        provider: "claude",
+        ready: true,
+        model: `${this.warmClaude.model}:${this.warmClaude.effort}`,
+      };
+    }
+    return { provider: null, ready: false, model: null };
+  }
+
+  private replenishActivePrimary(): void {
+    if (this.disposed) return;
+    const sel = this.manager.getSelection();
+    const enabled = this.manager.getEnabledProviders();
+    if (enabled.length > 0 && !enabled.includes(sel.actionProvider)) {
+      return;
+    }
+    this.prewarm(sel.actionProvider, sel.actionModel, sel.actionEffort);
+  }
+
+  private isStandbyMatchingPrimary(): boolean {
+    const sel = this.manager.getSelection();
+    if (sel.actionProvider === "antigravity" && this.warmAgy && !this.warmAgy.dead) {
+      const { modelArg } = resolveCliModelInvocation("antigravity", sel.actionModel, sel.actionEffort);
+      return (
+        this.warmAgy.model === modelArg &&
+        Date.now() - this.warmAgy.spawnedAt < this.maxWarmAgeMs
+      );
+    }
+    if (sel.actionProvider === "claude" && this.warmClaude && !this.warmClaude.dead) {
+      const { modelArg, effortArg } = resolveCliModelInvocation("claude", sel.actionModel, sel.actionEffort);
+      return (
+        this.warmClaude.model === modelArg &&
+        this.warmClaude.effort === (effortArg ?? "low") &&
+        Date.now() - this.warmClaude.spawnedAt < this.maxWarmAgeMs
+      );
+    }
+    return false;
   }
 
   private spawnWarmAgy(agy: string, model: string): WarmAgyProcess {
@@ -1065,12 +1186,15 @@ export class CliTaskRunner {
       reader,
       decoder,
       buffer: "",
+      spawnedAt: Date.now(),
       ready: Promise.resolve(),
+      isReady: false,
       dead: false,
     };
 
     void proc.exited.then(() => {
       warm.dead = true;
+      warm.isReady = false;
       if (this.warmAgy === warm) this.warmAgy = null;
     });
 
@@ -1084,7 +1208,10 @@ export class CliTaskRunner {
         }
         try {
           const obj = JSON.parse(line) as { event?: string };
-          if (obj.event === "init") return;
+          if (obj.event === "init") {
+            warm.isReady = true;
+            return;
+          }
         } catch {
           // Ignore non-JSON lines
         }
@@ -1101,18 +1228,75 @@ export class CliTaskRunner {
     return warm;
   }
 
-  private async readNextLine(warm: WarmAgyProcess): Promise<string | null> {
+  private spawnWarmClaude(
+    claude: string,
+    model: string,
+    effort: "low" | "medium" | "high",
+  ): WarmClaudeProcess {
+    mkdirSync(this.manager.claudeWorkspace, { recursive: true });
+    const proc = Bun.spawn(
+      [
+        claude,
+        "-p",
+        "--input-format",
+        "stream-json",
+        "--output-format",
+        "stream-json",
+        "--verbose",
+        "--no-session-persistence",
+        "--tools",
+        "",
+        "--strict-mcp-config",
+        "--mcp-config",
+        this.manager.claudeMcpConfigPath,
+        "--system-prompt",
+        SOFTDIVE_CLI_SYSTEM_PROMPT,
+        "--dangerously-skip-permissions",
+        "--effort",
+        effort,
+        "--model",
+        model,
+      ],
+      {
+        env: this.manager.getClaudeEnv(),
+        cwd: this.manager.workspaceDir,
+        stdin: "pipe",
+        stdout: "pipe",
+        stderr: "pipe",
+      },
+    ) as Bun.Subprocess<"pipe", "pipe", "pipe">;
+
+    const warm: WarmClaudeProcess = {
+      model,
+      effort,
+      proc,
+      reader: proc.stdout.getReader(),
+      decoder: new TextDecoder(),
+      buffer: "",
+      spawnedAt: Date.now(),
+      dead: false,
+    };
+
+    void proc.exited.then(() => {
+      warm.dead = true;
+      if (this.warmClaude === warm) this.warmClaude = null;
+    });
+
+    return warm;
+  }
+
+  private async readNextLine(stream: LineReadableStream): Promise<string | null> {
     while (true) {
-      const nl = warm.buffer.indexOf("\n");
+      const nl = stream.buffer.indexOf("\n");
       if (nl >= 0) {
-        const line = warm.buffer.slice(0, nl).trim();
-        warm.buffer = warm.buffer.slice(nl + 1);
+        const line = stream.buffer.slice(0, nl).trim();
+        stream.buffer = stream.buffer.slice(nl + 1);
         if (line.length > 0) return line;
         continue;
       }
-      const { value, done } = await warm.reader.read();
+      const { value, done } = await stream.reader.read();
       if (done) return null;
-      warm.buffer += warm.decoder.decode(value, { stream: true });
+      stream.buffer += stream.decoder.decode(value, { stream: true });
     }
   }
 
@@ -1121,6 +1305,29 @@ export class CliTaskRunner {
     this.warmAgy = null;
     if (!warm) return;
     warm.dead = true;
+    warm.isReady = false;
+    try {
+      warm.proc.stdin.end();
+    } catch {
+      // Ignore
+    }
+    try {
+      warm.proc.kill("SIGTERM");
+    } catch {
+      // Ignore
+    }
+  }
+
+  private killWarmClaude(): void {
+    const warm = this.warmClaude;
+    this.warmClaude = null;
+    if (!warm) return;
+    warm.dead = true;
+    try {
+      warm.proc.stdin.end();
+    } catch {
+      // Ignore
+    }
     try {
       warm.proc.kill("SIGTERM");
     } catch {
@@ -1166,11 +1373,23 @@ export class CliTaskRunner {
     }
 
     let warm: WarmAgyProcess;
-    if (this.warmAgy && !this.warmAgy.dead && this.warmAgy.model === model) {
-      warm = this.warmAgy;
+    const isFreshWarmHit =
+      this.warmAgy !== null &&
+      !this.warmAgy.dead &&
+      this.warmAgy.model === model &&
+      Date.now() - this.warmAgy.spawnedAt < this.maxWarmAgeMs;
+
+    if (isFreshWarmHit) {
+      warm = this.warmAgy!;
       this.warmAgy = null;
+      console.log(`[Softdive] cli-warm-hit provider=antigravity model=${model}`);
+      // Immediately replenish standby so steer / queued / next task pays 0 boot cost
+      this.replenishActivePrimary();
     } else {
-      this.killWarmAgy();
+      if (this.warmAgy && (this.warmAgy.dead || Date.now() - this.warmAgy.spawnedAt >= this.maxWarmAgeMs)) {
+        this.killWarmAgy();
+      }
+      console.log(`[Softdive] cli-cold-start provider=antigravity model=${model}`);
       warm = this.spawnWarmAgy(agy, model);
     }
 
@@ -1230,7 +1449,7 @@ export class CliTaskRunner {
       if (this.activeProc === warm.proc) {
         this.activeProc = null;
       }
-      // Recycle session after each task to prevent screenshot accumulation inside Ultra quota
+      // Recycle consumed session after each task to prevent screenshot accumulation
       warm.dead = true;
       try {
         warm.proc.stdin.end();
@@ -1242,13 +1461,8 @@ export class CliTaskRunner {
       } catch {
         // Ignore
       }
-      if (!this.disposed) {
-        setTimeout(() => {
-          const sel = this.manager.getSelection();
-          if (sel.actionProvider === "antigravity") {
-            this.prewarmAgy(sel.actionModel, sel.actionEffort);
-          }
-        }, 120);
+      if (!this.disposed && !this.isStandbyMatchingPrimary()) {
+        this.replenishActivePrimary();
       }
     }
   }
@@ -1263,41 +1477,37 @@ export class CliTaskRunner {
     if (!claude) {
       throw new Error("Claude CLI(claude)가 설치되어 있지 않습니다.");
     }
-    mkdirSync(this.manager.claudeWorkspace, { recursive: true });
 
-    const proc = Bun.spawn(
-      [
-        claude,
-        "-p",
-        prompt,
-        "--output-format",
-        "stream-json",
-        "--verbose",
-        "--tools",
-        "",
-        "--strict-mcp-config",
-        "--mcp-config",
-        this.manager.claudeMcpConfigPath,
-        "--system-prompt",
-        SOFTDIVE_CLI_SYSTEM_PROMPT,
-        "--dangerously-skip-permissions",
-        "--effort",
-        effort,
-        "--model",
-        model,
-      ],
-      {
-        env: this.manager.getClaudeEnv(),
-        cwd: this.manager.workspaceDir,
-        stdout: "pipe",
-        stderr: "pipe",
-      },
-    );
+    let warm: WarmClaudeProcess;
+    const isFreshWarmHit =
+      this.warmClaude !== null &&
+      !this.warmClaude.dead &&
+      this.warmClaude.model === model &&
+      this.warmClaude.effort === effort &&
+      Date.now() - this.warmClaude.spawnedAt < this.maxWarmAgeMs;
 
-    this.activeProc = proc;
+    if (isFreshWarmHit) {
+      warm = this.warmClaude!;
+      this.warmClaude = null;
+      console.log(`[Softdive] cli-warm-hit provider=claude model=${model} effort=${effort}`);
+      // Immediately replenish standby so steer / queued / next task pays 0 boot cost
+      this.replenishActivePrimary();
+    } else {
+      if (
+        this.warmClaude &&
+        (this.warmClaude.dead || Date.now() - this.warmClaude.spawnedAt >= this.maxWarmAgeMs)
+      ) {
+        this.killWarmClaude();
+      }
+      console.log(`[Softdive] cli-cold-start provider=claude model=${model} effort=${effort}`);
+      warm = this.spawnWarmClaude(claude, model, effort);
+    }
+
+    this.activeProc = warm.proc;
     const onAbort = () => {
+      warm.dead = true;
       try {
-        proc.kill("SIGTERM");
+        warm.proc.kill("SIGTERM");
       } catch {
         // Ignore
       }
@@ -1305,66 +1515,85 @@ export class CliTaskRunner {
     signal.addEventListener("abort", onAbort, { once: true });
 
     try {
-      const reader = proc.stdout.getReader();
-      const decoder = new TextDecoder();
-      let buf = "";
+      if (signal.aborted) {
+        throw new Error("작업이 중단되었습니다.");
+      }
+
+      const payload =
+        JSON.stringify({
+          type: "user",
+          message: { role: "user", content: prompt },
+        }) + "\n";
+      warm.proc.stdin.write(payload);
+      await warm.proc.stdin.flush();
+
       let finalResult = "";
       let lastError = "";
 
       while (true) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        buf += decoder.decode(value, { stream: true });
-        let nl: number;
-        while ((nl = buf.indexOf("\n")) >= 0) {
-          const line = buf.slice(0, nl).trim();
-          buf = buf.slice(nl + 1);
-          if (!line) continue;
-          try {
-            const obj = JSON.parse(line) as {
-              type?: string;
-              is_error?: boolean;
-              result?: string;
-              error?: string;
-            };
-            if (obj.type === "result") {
-              if (obj.is_error) {
-                lastError = obj.result || obj.error || "Claude 실행 실패";
-              } else if (typeof obj.result === "string") {
-                finalResult = obj.result.trim();
-              }
-            }
-          } catch {
-            // Ignore non-JSON lines
+        const line = await this.readNextLine(warm);
+        if (line === null) {
+          if (signal.aborted) {
+            throw new Error("작업이 중단되었습니다.");
           }
+          if (lastError) {
+            throw new Error(lastError);
+          }
+          if (finalResult) {
+            return finalResult;
+          }
+          const stderrText = await new Response(warm.proc.stderr).text().catch(() => "");
+          throw new Error(
+            stderrText.trim() || "Claude CLI 실행 중 프로세스가 종료되었습니다.",
+          );
+        }
+        try {
+          const obj = JSON.parse(line) as {
+            type?: string;
+            is_error?: boolean;
+            result?: string;
+            error?: string;
+          };
+          if (obj.type === "result") {
+            if (obj.is_error) {
+              lastError = obj.result || obj.error || "Claude 실행 실패";
+              throw new Error(lastError);
+            }
+            finalResult = typeof obj.result === "string" ? obj.result.trim() : "";
+            return finalResult || "완료되었습니다.";
+          }
+        } catch (err) {
+          if (err instanceof Error && err.message === lastError && lastError) {
+            throw err;
+          }
+          // Ignore non-JSON lines
         }
       }
-
-      const code = await proc.exited;
-      if (signal.aborted) {
-        throw new Error("작업이 중단되었습니다.");
-      }
-      if (lastError) {
-        throw new Error(lastError);
-      }
-      if (code !== 0 && !finalResult) {
-        const stderrText = await new Response(proc.stderr).text().catch(() => "");
-        throw new Error(
-          stderrText.trim() || `Claude CLI가 종료 코드 ${code}(으)로 실패했습니다.`,
-        );
-      }
-      return finalResult || "완료되었습니다.";
     } finally {
       signal.removeEventListener("abort", onAbort);
-      if (this.activeProc === proc) {
+      if (this.activeProc === warm.proc) {
         this.activeProc = null;
+      }
+      warm.dead = true;
+      try {
+        warm.proc.stdin.end();
+      } catch {
+        // Ignore
+      }
+      try {
+        warm.proc.kill("SIGTERM");
+      } catch {
+        // Ignore
+      }
+      if (!this.disposed && !this.isStandbyMatchingPrimary()) {
+        this.replenishActivePrimary();
       }
     }
   }
 
   public dispose(): void {
     this.disposed = true;
-    this.killWarmAgy();
+    this.clearWarmPool();
     if (this.activeProc) {
       try {
         this.activeProc.kill("SIGTERM");
