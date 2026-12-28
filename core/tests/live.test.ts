@@ -14,8 +14,14 @@ import {
   buildLiveConnectConfig,
   computePcm16Rms,
   LIVE_SYSTEM_INSTRUCTION,
+  LiveVoiceController,
   shouldSpeakTaskEvent,
+  type LiveConnectOptions,
+  type LiveProvider,
+  type LiveUpstreamCallbacks,
 } from "../src/live.ts";
+import { MockComputerUseProvider } from "../src/gemini.ts";
+import { TaskSession } from "../src/session.ts";
 import type {
   CoreToShellMessage,
   LiveCoreToClientMessage,
@@ -163,6 +169,108 @@ describe("silent-action mode", () => {
     expect(audioCfg.responseModalities).toEqual([Modality.AUDIO]);
     expect(audioCfg.speechConfig?.voiceConfig?.prebuiltVoiceConfig?.voiceName).toBe("Aoede");
     expect("outputAudioTranscription" in audioCfg).toBe(false);
+
+    const ctxCfg = buildLiveConnectConfig("text", "Aoede", "[참고: 최근 작업]\n1. 메모장 열기 (완료)");
+    expect(ctxCfg.systemInstruction).toContain("[참고: 최근 작업]");
+    expect(ctxCfg.systemInstruction).toContain("메모장 열기");
+  });
+
+  test("LIVE_SYSTEM_INSTRUCTION clearly distinguishes steer_task, queue, and replace", () => {
+    expect(LIVE_SYSTEM_INSTRUCTION).toContain("steer_task");
+    expect(LIVE_SYSTEM_INSTRUCTION).toContain('mode="queue"');
+    expect(LIVE_SYSTEM_INSTRUCTION).toContain('mode="replace"');
+  });
+
+  test("LiveVoiceController turns late steer_task into follow-up and passes recentContext on reconnect", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "softdive-live-ctx-"));
+    try {
+      const config = loadConfig({
+        mockMode: false,
+        apiKey: "",
+        liveApiKey: "test-key",
+        liveFreeTier: true,
+        usageFilePath: join(dir, "usage.json"),
+      });
+      const budget = new BudgetTracker({ filePath: join(dir, "usage.json"), warnUsd: 30, limitUsd: 35 });
+
+      const session = new TaskSession({
+        config,
+        provider: new MockComputerUseProvider(),
+        budget,
+        getActiveActionSelection: () => ({
+          actionProvider: "antigravity",
+          actionModel: "gemini-helium",
+          actionEffort: "low",
+          escalationEnabled: false,
+          escalationProvider: "antigravity",
+          escalationModel: "gemini-4-carbon",
+          escalationEffort: "low",
+        }),
+        send: () => {},
+        runExternalTask: async ({ prompt }) => {
+          return { summary: `처리됨: ${prompt.split("\n")[0]}`, modelLabel: "AGY" };
+        },
+      });
+
+      const connectCalls: LiveConnectOptions[] = [];
+      let currentCb: LiveUpstreamCallbacks | null = null;
+      const toolResponses: Array<{ name: string; response: Record<string, unknown> }> = [];
+
+      const fakeProvider: LiveProvider = {
+        connect: async (opts) => {
+          connectCalls.push(opts);
+          currentCb = opts.callbacks;
+          opts.callbacks.onOpen?.();
+          return {
+            sendAudio() {},
+            sendAudioStreamEnd() {},
+            sendVideoFrame() {},
+            sendText() {},
+            sendToolResponse(_id, name, response) {
+              toolResponses.push({ name, response });
+            },
+            close() {},
+          };
+        },
+      };
+
+      const controller = new LiveVoiceController({
+        config,
+        provider: fakeProvider,
+        budget,
+        getShellSession: () => session,
+        send: () => {},
+      });
+
+      // Run and finish an initial task so recentTasks contains it
+      await session.startTask("init-1", "노트 앱 열기");
+      expect(session.isRunning()).toBe(false);
+
+      // First Live connect after disconnect must receive recentContext!
+      await controller.start();
+      expect(connectCalls.length).toBe(1);
+      expect(connectCalls[0]!.recentContext).toContain("노트 앱 열기");
+
+      // Late steer_task with no active task must NOT drop the instruction -> launches follow-up
+      currentCb!.onToolCall({
+        id: "late-steer-1",
+        name: "steer_task",
+        args: { instruction: "방금 연 노트에서 검색창 클릭" },
+      });
+      await new Promise((r) => setTimeout(r, 30));
+      expect(toolResponses[0]?.response.status).toBe("started_followup");
+      expect(session.getRecentTasks().some((t) => t.prompt.includes("검색창 클릭"))).toBe(true);
+
+      // Reconnect after stop must include the newly completed follow-up task
+      controller.stop("paused_idle", "무음 절전");
+      await controller.start();
+      expect(connectCalls.length).toBe(2);
+      expect(connectCalls[1]!.recentContext).toContain("검색창 클릭");
+
+      controller.dispose();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   test("LIVE_SYSTEM_INSTRUCTION requests silent tool invocation without filler", () => {
