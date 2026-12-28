@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BudgetTracker } from "../src/budget.ts";
@@ -511,6 +511,38 @@ describe("enabledProviders persistence & fallback", () => {
     expect(env.HOME).not.toBe(dir);
     expect(env.HOME).not.toBe(mgr.claudeConfigDir);
     expect(env.CLAUDE_CONFIG_DIR).toBe(join(dir, ".claude"));
+  });
+
+  test("ensureIsolatedHomes symlinks macOS Library/Keychains into agyHome when present", () => {
+    const dirWithKeychain = makeTmpDir();
+    const fakeHomeWithKeychain = makeTmpDir();
+    const realKeychains = join(fakeHomeWithKeychain, "Library", "Keychains");
+    mkdirSync(realKeychains, { recursive: true });
+
+    const mgr1 = new ProviderManager({
+      baseDir: dirWithKeychain,
+      userHome: fakeHomeWithKeychain,
+      mockMode: true,
+    });
+    mgr1.ensureIsolatedHomes("http://127.0.0.1:4789", "/tmp/mcp-bridge.ts");
+    const linkPath = join(dirWithKeychain, "Library", "Keychains");
+    expect(lstatSync(linkPath).isSymbolicLink()).toBe(true);
+    expect(readlinkSync(linkPath)).toBe(realKeychains);
+
+    // Calling again is idempotent
+    mgr1.ensureIsolatedHomes("http://127.0.0.1:4789", "/tmp/mcp-bridge.ts");
+    expect(readlinkSync(linkPath)).toBe(realKeychains);
+
+    // When real Library/Keychains does not exist, skip cleanly
+    const dirWithoutKeychain = makeTmpDir();
+    const fakeHomeWithoutKeychain = makeTmpDir();
+    const mgr2 = new ProviderManager({
+      baseDir: dirWithoutKeychain,
+      userHome: fakeHomeWithoutKeychain,
+      mockMode: true,
+    });
+    mgr2.ensureIsolatedHomes("http://127.0.0.1:4789", "/tmp/mcp-bridge.ts");
+    expect(existsSync(join(dirWithoutKeychain, "Library", "Keychains"))).toBe(false);
   });
 
   test("ensureIsolatedHomes migrates legacy agy-home/.gemini into .gemini", () => {

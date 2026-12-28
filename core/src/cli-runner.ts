@@ -8,6 +8,7 @@ import {
   renameSync,
   rmSync,
   statSync,
+  symlinkSync,
   unlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -549,6 +550,29 @@ export class ProviderManager {
     };
   }
 
+  private ensureAgyKeychainLink(): void {
+    if (this.agyHome === this.userHome) return;
+    const realKeychains = join(this.userHome, "Library", "Keychains");
+    if (!existsSync(realKeychains)) return;
+    const agyLibraryDir = join(this.agyHome, "Library");
+    const agyKeychains = join(agyLibraryDir, "Keychains");
+    try {
+      mkdirSync(agyLibraryDir, { recursive: true });
+      let exists = false;
+      try {
+        lstatSync(agyKeychains);
+        exists = true;
+      } catch {
+        exists = false;
+      }
+      if (!exists) {
+        symlinkSync(realKeychains, agyKeychains);
+      }
+    } catch {
+      // Never block setup or auth checks on symlink failure
+    }
+  }
+
   public ensureIsolatedHomes(coreUrl: string, mcpBridgePath: string): void {
     // Migrate legacy ~/.softdive/agy-home/.gemini -> ~/.softdive/.gemini automatically
     const legacyAgyGemini = join(this.baseDir, "agy-home", ".gemini");
@@ -564,6 +588,7 @@ export class ProviderManager {
     mkdirSync(agyConfigDir, { recursive: true });
     mkdirSync(this.claudeConfigDir, { recursive: true });
     mkdirSync(this.workspaceDir, { recursive: true });
+    this.ensureAgyKeychainLink();
 
     const bunPath = resolveBunBinary(this.userHome);
     const mcpConfig = {
@@ -642,6 +667,7 @@ export class ProviderManager {
     }
 
     try {
+      this.ensureAgyKeychainLink();
       const proc = Bun.spawn([agy, "login", "--status"], {
         env: { ...process.env, HOME: this.agyHome },
         stdout: "pipe",
@@ -859,6 +885,7 @@ export class ProviderManager {
         return { started: false, message: "Antigravity CLI(agy)가 설치되어 있지 않습니다." };
       }
       mkdirSync(this.agyWorkspace, { recursive: true });
+      this.ensureAgyKeychainLink();
       const proc = Bun.spawn([agy, "login"], {
         env: { ...process.env, HOME: this.agyHome },
         cwd: this.agyWorkspace,
