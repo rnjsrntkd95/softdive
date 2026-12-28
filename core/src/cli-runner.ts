@@ -1,4 +1,14 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  readlinkSync,
+  renameSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import type { SoftdiveConfig } from "./config.ts";
@@ -287,8 +297,10 @@ export class ProviderManager {
   public readonly baseDir: string;
   public readonly agyHome: string;
   public readonly agyWorkspace: string;
+  public readonly claudeConfigDir: string;
   public readonly claudeHome: string;
   public readonly claudeWorkspace: string;
+  public readonly workspaceDir: string;
   public readonly claudeMcpConfigPath: string;
   public readonly settingsFilePath: string;
 
@@ -307,11 +319,13 @@ export class ProviderManager {
   constructor(options?: ProviderManagerOptions) {
     this.userHome = options?.userHome ?? homedir();
     this.baseDir = resolve(options?.baseDir ?? join(this.userHome, ".softdive"));
-    this.agyHome = join(this.baseDir, "agy-home");
-    this.agyWorkspace = join(this.agyHome, "workspace");
-    this.claudeHome = join(this.baseDir, "claude-home");
-    this.claudeWorkspace = join(this.claudeHome, "workspace");
-    this.claudeMcpConfigPath = join(this.claudeHome, "mcp_config.json");
+    this.agyHome = this.baseDir;
+    this.claudeConfigDir = join(this.baseDir, ".claude");
+    this.claudeHome = this.claudeConfigDir;
+    this.workspaceDir = join(this.baseDir, "workspace");
+    this.agyWorkspace = this.workspaceDir;
+    this.claudeWorkspace = this.workspaceDir;
+    this.claudeMcpConfigPath = join(this.claudeConfigDir, "mcp_config.json");
     this.settingsFilePath = join(this.baseDir, "provider-settings.json");
     this.mockMode = Boolean(options?.mockMode);
     this.authCacheTtlMs = options?.authCacheTtlMs ?? 15_000;
@@ -580,13 +594,29 @@ export class ProviderManager {
     return this.getSelection();
   }
 
+  public getClaudeEnv(): NodeJS.ProcessEnv {
+    return {
+      ...process.env,
+      HOME: this.userHome,
+      CLAUDE_CONFIG_DIR: this.claudeConfigDir,
+    };
+  }
+
   public ensureIsolatedHomes(coreUrl: string, mcpBridgePath: string): void {
+    // Migrate legacy ~/.softdive/agy-home/.gemini -> ~/.softdive/.gemini automatically
+    const legacyAgyGemini = join(this.baseDir, "agy-home", ".gemini");
+    const newAgyGemini = join(this.agyHome, ".gemini");
+    if (existsSync(legacyAgyGemini) && !existsSync(newAgyGemini)) {
+      mkdirSync(this.agyHome, { recursive: true });
+      renameSync(legacyAgyGemini, newAgyGemini);
+    }
+
     const agyCliDir = join(this.agyHome, ".gemini/antigravity-cli");
     const agyConfigDir = join(this.agyHome, ".gemini/config");
     mkdirSync(agyCliDir, { recursive: true });
     mkdirSync(agyConfigDir, { recursive: true });
-    mkdirSync(this.agyWorkspace, { recursive: true });
-    mkdirSync(this.claudeWorkspace, { recursive: true });
+    mkdirSync(this.claudeConfigDir, { recursive: true });
+    mkdirSync(this.workspaceDir, { recursive: true });
 
     const bunPath = resolveBunBinary(this.userHome);
     const mcpConfig = {
@@ -605,6 +635,14 @@ export class ProviderManager {
     // agy v1.6.4 symlinks antigravity-cli/mcp_config.json -> config/mcp_config.json
     writeFileSync(join(agyConfigDir, "mcp_config.json"), mcpJson, "utf8");
     const agyCliMcpPath = join(agyCliDir, "mcp_config.json");
+    try {
+      const stat = lstatSync(agyCliMcpPath);
+      if (stat.isSymbolicLink() && readlinkSync(agyCliMcpPath).includes("agy-home")) {
+        unlinkSync(agyCliMcpPath);
+      }
+    } catch {
+      // File doesn't exist yet
+    }
     if (!existsSync(agyCliMcpPath)) {
       writeFileSync(agyCliMcpPath, mcpJson, "utf8");
     }
@@ -615,8 +653,8 @@ export class ProviderManager {
       writeFileSync(agySettingsPath, JSON.stringify({ agentMode: "auto" }, null, 2) + "\n", "utf8");
     }
 
-    writeFileSync(join(this.agyWorkspace, "AGENTS.md"), SOFTDIVE_CLI_SYSTEM_PROMPT + "\n", "utf8");
-    writeFileSync(join(this.claudeWorkspace, "CLAUDE.md"), SOFTDIVE_CLI_SYSTEM_PROMPT + "\n", "utf8");
+    writeFileSync(join(this.workspaceDir, "AGENTS.md"), SOFTDIVE_CLI_SYSTEM_PROMPT + "\n", "utf8");
+    writeFileSync(join(this.workspaceDir, "CLAUDE.md"), SOFTDIVE_CLI_SYSTEM_PROMPT + "\n", "utf8");
   }
 
   public invalidateAuthCache(provider?: "antigravity" | "claude"): void {
@@ -745,11 +783,7 @@ export class ProviderManager {
 
     try {
       const proc = Bun.spawn([claude, "auth", "status"], {
-        env: {
-          ...process.env,
-          HOME: this.claudeHome,
-          CLAUDE_CONFIG_DIR: this.claudeHome,
-        },
+        env: this.getClaudeEnv(),
         stdout: "pipe",
         stderr: "pipe",
       });
@@ -858,7 +892,7 @@ export class ProviderManager {
       ],
       isolatedHomes: {
         antigravity: this.agyHome,
-        claude: this.claudeHome,
+        claude: this.claudeConfigDir,
       },
     };
   }
@@ -896,14 +930,11 @@ export class ProviderManager {
     if (!claude) {
       return { started: false, message: "Claude CLI(claude)가 설치되어 있지 않습니다." };
     }
-    mkdirSync(this.claudeWorkspace, { recursive: true });
+    mkdirSync(this.claudeConfigDir, { recursive: true });
+    mkdirSync(this.workspaceDir, { recursive: true });
     const proc = Bun.spawn([claude, "auth", "login", "--claudeai"], {
-      env: {
-        ...process.env,
-        HOME: this.claudeHome,
-        CLAUDE_CONFIG_DIR: this.claudeHome,
-      },
-      cwd: this.claudeWorkspace,
+      env: this.getClaudeEnv(),
+      cwd: this.workspaceDir,
       stdout: "ignore",
       stderr: "ignore",
     });
@@ -943,11 +974,7 @@ export class ProviderManager {
     const claude = this.getClaudeBinary();
     if (!claude) return { ok: false, message: "claude 미설치" };
     const proc = Bun.spawn([claude, "auth", "logout"], {
-      env: {
-        ...process.env,
-        HOME: this.claudeHome,
-        CLAUDE_CONFIG_DIR: this.claudeHome,
-      },
+      env: this.getClaudeEnv(),
       stdout: "pipe",
       stderr: "pipe",
     });
@@ -1260,12 +1287,8 @@ export class CliTaskRunner {
         model,
       ],
       {
-        env: {
-          ...process.env,
-          HOME: this.manager.claudeHome,
-          CLAUDE_CONFIG_DIR: this.manager.claudeHome,
-        },
-        cwd: this.manager.claudeWorkspace,
+        env: this.manager.getClaudeEnv(),
+        cwd: this.manager.workspaceDir,
         stdout: "pipe",
         stderr: "pipe",
       },

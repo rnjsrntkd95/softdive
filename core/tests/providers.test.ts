@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BudgetTracker } from "../src/budget.ts";
@@ -443,14 +443,43 @@ describe("enabledProviders persistence & fallback", () => {
     expect(reAdded.selection.actionProvider).toBe("antigravity");
   });
 
-  test("initIsolatedHomes creates isolated agy and claude home files", () => {
+  test("initIsolatedHomes creates unified ~/.softdive layout files", () => {
     const dir = makeTmpDir();
     const res = initIsolatedHomes({ baseDir: dir, coreUrl: "http://127.0.0.1:4789" });
-    expect(res.agyHome).toBe(join(dir, "agy-home"));
-    expect(res.claudeHome).toBe(join(dir, "claude-home"));
-    expect(existsSync(join(res.agyHome, ".gemini/config/mcp_config.json"))).toBe(true);
-    expect(existsSync(join(res.agyHome, "workspace/AGENTS.md"))).toBe(true);
-    expect(existsSync(join(res.claudeHome, "mcp_config.json"))).toBe(true);
-    expect(existsSync(join(res.claudeHome, "workspace/CLAUDE.md"))).toBe(true);
+    expect(res.baseDir).toBe(dir);
+    expect(res.agyHome).toBe(dir);
+    expect(res.claudeConfigDir).toBe(join(dir, ".claude"));
+    expect(res.workspaceDir).toBe(join(dir, "workspace"));
+    expect(existsSync(join(dir, ".gemini/config/mcp_config.json"))).toBe(true);
+    expect(existsSync(join(dir, ".claude/mcp_config.json"))).toBe(true);
+    expect(existsSync(join(dir, "workspace/AGENTS.md"))).toBe(true);
+    expect(existsSync(join(dir, "workspace/CLAUDE.md"))).toBe(true);
+  });
+
+  test("getClaudeEnv preserves real macOS HOME while isolating CLAUDE_CONFIG_DIR", () => {
+    const dir = makeTmpDir();
+    const fakeUserHome = makeTmpDir();
+    const mgr = new ProviderManager({ baseDir: dir, userHome: fakeUserHome, mockMode: true });
+    const env = mgr.getClaudeEnv();
+    expect(env.HOME).toBe(fakeUserHome);
+    expect(env.HOME).not.toBe(dir);
+    expect(env.HOME).not.toBe(mgr.claudeConfigDir);
+    expect(env.CLAUDE_CONFIG_DIR).toBe(join(dir, ".claude"));
+  });
+
+  test("ensureIsolatedHomes migrates legacy agy-home/.gemini into .gemini", () => {
+    const dir = makeTmpDir();
+    const legacyDir = join(dir, "agy-home/.gemini/antigravity-cli");
+    mkdirSync(legacyDir, { recursive: true });
+    writeFileSync(join(legacyDir, "session-marker.txt"), "keep-me", "utf8");
+
+    const mgr = new ProviderManager({ baseDir: dir, mockMode: true });
+    mgr.ensureIsolatedHomes("http://127.0.0.1:4789", "/tmp/mcp-bridge.ts");
+
+    expect(existsSync(join(dir, ".gemini/antigravity-cli/session-marker.txt"))).toBe(true);
+    expect(
+      readFileSync(join(dir, ".gemini/antigravity-cli/session-marker.txt"), "utf8"),
+    ).toBe("keep-me");
+    expect(existsSync(join(dir, "agy-home/.gemini"))).toBe(false);
   });
 });

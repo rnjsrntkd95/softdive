@@ -57,7 +57,7 @@ open macos/build/Softdive.app
 
 실행 후 <kbd>⌘</kbd>+<kbd>,</kbd> 설정창의 **프로바이더 → `+ 추가`**에서 Antigravity 또는 Claude에 로그인하면 바로 사용할 수 있습니다.
 
-`bun install` 실행 시 Softdive 전용 격리 홈(`~/.softdive/agy-home`, `~/.softdive/claude-home`)이 자동 초기화됩니다. 다시 초기화하려면 `bun run setup`을 실행하세요.
+`bun install` 실행 시 Softdive 전용 폴더(`~/.softdive`)가 자동 초기화됩니다. Antigravity는 `~/.softdive/.gemini`, Claude는 `CLAUDE_CONFIG_DIR=~/.softdive/.claude`로 분리하며 macOS 기본 키체인은 그대로 사용합니다. 다시 초기화하려면 `bun run setup`을 실행하세요.
 
 터미널에서 직접 로그인할 때는 개인 설정과 섞이지 않도록 기본 `agy login` / `claude auth login` 대신 아래 명령을 사용해 주세요.
 
