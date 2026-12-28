@@ -1043,6 +1043,7 @@ export function startSoftdiveServer(
       );
       const sel = providerManager.getSelection();
       cliRunner.prewarm(sel.actionProvider, sel.actionModel, sel.actionEffort);
+      void cliRunner.pruneSessionLogs();
     } catch (err) {
       console.log(
         `[Softdive Core] 격리 CLI 홈 초기화 건너뜀: ${err instanceof Error ? err.message : String(err)}`,

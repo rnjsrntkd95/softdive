@@ -1,13 +1,16 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BudgetTracker } from "../src/budget.ts";
 import {
   clampEffortForModel,
   CliTaskRunner,
+  DEFAULT_MAX_SESSION_LOG_BYTES,
   PROVIDER_MODEL_CATALOG,
   ProviderManager,
+  pruneAgySessionLogs,
+  pruneClaudeSessionLogs,
   resolveCliModelInvocation,
   resolveProviderLabel,
   type ProviderSelection,
@@ -841,10 +844,29 @@ describe("CLI steering, recent task context, and serialized queue", () => {
 function writeMockAgyScript(dir: string, logPath: string): string {
   const scriptPath = join(dir, "mock-agy.py");
   const source = `#!/usr/bin/env python3
-import json, sys, time
+import json, os, shutil, sys, time
 log_path = ${JSON.stringify(logPath)}
+args = sys.argv[1:]
 with open(log_path, "a", encoding="utf-8") as f:
-    f.write(json.dumps({"kind": "spawn", "args": sys.argv[1:]}) + "\\n")
+    f.write(json.dumps({"kind": "spawn", "args": args}) + "\\n")
+if len(args) >= 3 and args[0] == "conversations" and args[1] == "clean":
+    home = os.environ.get("HOME", "")
+    conv_dir = os.path.join(home, ".gemini", "antigravity-cli", "conversations")
+    brain_dir = os.path.join(home, ".gemini", "antigravity-cli", "brain")
+    for conv_id in args[2:]:
+        if conv_id == "--yes":
+            continue
+        db_file = os.path.join(conv_dir, conv_id + ".db")
+        if os.path.exists(db_file):
+            os.remove(db_file)
+        for suffix in ("-wal", "-shm"):
+            comp = db_file + suffix
+            if os.path.exists(comp):
+                os.remove(comp)
+        bdir = os.path.join(brain_dir, conv_id)
+        if os.path.isdir(bdir):
+            shutil.rmtree(bdir)
+    sys.exit(0)
 print(json.dumps({"event": "init"}), flush=True)
 for line in sys.stdin:
     line = line.strip()
@@ -982,7 +1004,7 @@ describe("CliTaskRunner warm standby pool", () => {
     expect(runner.getWarmStatus()).toEqual({ provider: null, ready: false, model: null });
   });
 
-  test("prewarms claude with stream-json & --no-session-persistence, replenishes immediately, propagates errors, and aborts cleanly", async () => {
+  test("prewarms claude with stream-json & session persistence enabled, replenishes immediately, propagates errors, and aborts cleanly", async () => {
     const dir = makeTmpDir();
     const logPath = join(dir, "claude-log.jsonl");
     const mockClaude = writeMockClaudeScript(dir, logPath);
@@ -1005,7 +1027,7 @@ describe("CliTaskRunner warm standby pool", () => {
       expect(initial.length).toBe(1);
       expect(initial[0]!.args).toContain("--input-format");
       expect(initial[0]!.args).toContain("stream-json");
-      expect(initial[0]!.args).toContain("--no-session-persistence");
+      expect(initial[0]!.args).not.toContain("--no-session-persistence");
       expect(runner.getWarmStatus()).toEqual({
         provider: "claude",
         ready: true,
@@ -1083,6 +1105,149 @@ describe("CliTaskRunner warm standby pool", () => {
 
       runner.clearWarmPool("claude");
       expect(runner.getWarmStatus()).toEqual({ provider: null, ready: false, model: null });
+    } finally {
+      runner.dispose();
+    }
+  });
+});
+
+function writeAgedFile(filePath: string, sizeBytes: number, mtimeSec: number): void {
+  writeFileSync(filePath, Buffer.alloc(sizeBytes, 0x61));
+  const dt = new Date(mtimeSec * 1000);
+  utimesSync(filePath, dt, dt);
+}
+
+describe("Unified 10MB per-provider session log pruning", () => {
+  test("DEFAULT_MAX_SESSION_LOG_BYTES is 10 MiB", () => {
+    expect(DEFAULT_MAX_SESSION_LOG_BYTES).toBe(10 * 1024 * 1024);
+  });
+
+  test("pruneClaudeSessionLogs keeps all files under cap and deletes oldest jsonl + sibling dir over cap", () => {
+    const dir = makeTmpDir();
+    const projectDir = join(dir, "projects", "-Users-test-workspace");
+    mkdirSync(projectDir, { recursive: true });
+
+    const s1 = join(projectDir, "s1.jsonl");
+    const s2 = join(projectDir, "s2.jsonl");
+    const s3 = join(projectDir, "s3.jsonl");
+    const s2Dir = join(projectDir, "s2");
+    mkdirSync(s2Dir, { recursive: true });
+    writeAgedFile(s1, 1000, 1000);
+    writeAgedFile(s2, 600, 2000);
+    writeAgedFile(join(s2Dir, "extra.bin"), 400, 2000);
+    writeAgedFile(s3, 1000, 3000);
+
+    // Unrelated directory must never be touched
+    const unrelatedDir = join(projectDir, "keep-me");
+    mkdirSync(unrelatedDir, { recursive: true });
+    writeFileSync(join(unrelatedDir, "note.txt"), "ok", "utf8");
+
+    // Under cap: nothing deleted
+    const under = pruneClaudeSessionLogs({ claudeConfigDir: dir, maxBytes: 5000 });
+    expect(under).toEqual({ deletedCount: 0, freedBytes: 0, remainingBytes: 3000 });
+    expect(existsSync(s1)).toBe(true);
+    expect(existsSync(s2)).toBe(true);
+    expect(existsSync(s2Dir)).toBe(true);
+    expect(existsSync(s3)).toBe(true);
+
+    // Over cap (1500B): keep newest s3 (1000B), delete s2 (600+400=1000B) and s1 (1000B)
+    const over = pruneClaudeSessionLogs({ claudeConfigDir: dir, maxBytes: 1500 });
+    expect(over).toEqual({ deletedCount: 2, freedBytes: 2000, remainingBytes: 1000 });
+    expect(existsSync(s1)).toBe(false);
+    expect(existsSync(s2)).toBe(false);
+    expect(existsSync(s2Dir)).toBe(false);
+    expect(existsSync(s3)).toBe(true);
+    expect(existsSync(unrelatedDir)).toBe(true);
+  });
+
+  test("pruneAgySessionLogs skips CLI under cap and invokes agy conversations clean --yes on oldest over cap", async () => {
+    const dir = makeTmpDir();
+    const logPath = join(dir, "agy-prune.jsonl");
+    const mockAgy = writeMockAgyScript(dir, logPath);
+    const convDir = join(dir, ".gemini", "antigravity-cli", "conversations");
+    const brainDir = join(dir, ".gemini", "antigravity-cli", "brain");
+    mkdirSync(convDir, { recursive: true });
+    mkdirSync(brainDir, { recursive: true });
+
+    writeAgedFile(join(convDir, "old-1.db"), 800, 1000);
+    writeAgedFile(join(convDir, "old-1.db-wal"), 200, 1000);
+    mkdirSync(join(brainDir, "mid-2"), { recursive: true });
+    writeAgedFile(join(convDir, "mid-2.db"), 700, 2000);
+    writeAgedFile(join(brainDir, "mid-2", "img.bin"), 300, 2000);
+    writeAgedFile(join(convDir, "new-3.db"), 1000, 3000);
+
+    // Under cap: mock agy must NOT be spawned at all
+    const under = await pruneAgySessionLogs({
+      agyHome: dir,
+      agyBinary: mockAgy,
+      maxBytes: 3500,
+    });
+    expect(under).toEqual({ deletedCount: 0, freedBytes: 0, remainingBytes: 3000 });
+    expect(readSpawnLog(logPath).length).toBe(0);
+
+    // Over cap (2000B): keep new-3 (1000B) and mid-2 (1000B), clean old-1 (1000B)
+    const over = await pruneAgySessionLogs({
+      agyHome: dir,
+      agyBinary: mockAgy,
+      maxBytes: 2000,
+    });
+    expect(over).toEqual({ deletedCount: 1, freedBytes: 1000, remainingBytes: 2000 });
+    const spawns = readSpawnLog(logPath);
+    expect(spawns.length).toBe(1);
+    expect(spawns[0]!.args).toEqual(["conversations", "clean", "--yes", "old-1"]);
+    expect(existsSync(join(convDir, "old-1.db"))).toBe(false);
+    expect(existsSync(join(convDir, "old-1.db-wal"))).toBe(false);
+    expect(existsSync(join(convDir, "mid-2.db"))).toBe(true);
+    expect(existsSync(join(brainDir, "mid-2", "img.bin"))).toBe(true);
+    expect(existsSync(join(convDir, "new-3.db"))).toBe(true);
+  });
+
+  test("CliTaskRunner automatically prunes session logs after task completion for both agy and claude", async () => {
+    const dir = makeTmpDir();
+    const agyLog = join(dir, "agy-post.jsonl");
+    const claudeLog = join(dir, "claude-post.jsonl");
+    const mockAgy = writeMockAgyScript(dir, agyLog);
+    const mockClaude = writeMockClaudeScript(dir, claudeLog);
+
+    const agyConvDir = join(dir, ".gemini", "antigravity-cli", "conversations");
+    mkdirSync(agyConvDir, { recursive: true });
+    writeAgedFile(join(agyConvDir, "stale-a.db"), 1200, 1000);
+    writeAgedFile(join(agyConvDir, "fresh-a.db"), 800, 2000);
+
+    const claudeProjDir = join(dir, ".claude", "projects", "-ws");
+    mkdirSync(claudeProjDir, { recursive: true });
+    writeAgedFile(join(claudeProjDir, "stale-c.jsonl"), 1200, 1000);
+    writeAgedFile(join(claudeProjDir, "fresh-c.jsonl"), 800, 2000);
+
+    const mgr = new ProviderManager({
+      baseDir: dir,
+      agyBinary: mockAgy,
+      claudeBinary: mockClaude,
+      mockMode: true,
+    });
+    const runner = new CliTaskRunner(mgr, { maxSessionLogBytes: 1000 });
+    try {
+      const agyRes = await runner.runTask({
+        provider: "antigravity",
+        model: "gemini-helium",
+        effort: "low",
+        prompt: "PRUNE-AGY",
+        signal: new AbortController().signal,
+      });
+      expect(agyRes.summary).toBe("AGY:PRUNE-AGY");
+      await waitFor(() => !existsSync(join(agyConvDir, "stale-a.db")));
+      expect(existsSync(join(agyConvDir, "fresh-a.db"))).toBe(true);
+
+      const claudeRes = await runner.runTask({
+        provider: "claude",
+        model: "sonnet",
+        effort: "low",
+        prompt: "PRUNE-CLAUDE",
+        signal: new AbortController().signal,
+      });
+      expect(claudeRes.summary).toBe("CLAUDE:PRUNE-CLAUDE");
+      await waitFor(() => !existsSync(join(claudeProjDir, "stale-c.jsonl")));
+      expect(existsSync(join(claudeProjDir, "fresh-c.jsonl"))).toBe(true);
     } finally {
       runner.dispose();
     }

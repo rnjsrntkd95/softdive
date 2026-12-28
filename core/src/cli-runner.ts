@@ -6,6 +6,8 @@ import {
   readFileSync,
   readlinkSync,
   renameSync,
+  rmSync,
+  statSync,
   unlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -1209,16 +1211,294 @@ export interface WarmPoolStatus {
   model: string | null;
 }
 
+export const DEFAULT_MAX_SESSION_LOG_BYTES = 10 * 1024 * 1024;
+
+export interface SessionLogPruneResult {
+  deletedCount: number;
+  freedBytes: number;
+  remainingBytes: number;
+}
+
+export interface CliTaskRunnerOptions {
+  maxSessionLogBytes?: number;
+}
+
+function measureDirBytes(dirPath: string): number {
+  let total = 0;
+  try {
+    const entries = readdirSync(dirPath, { withFileTypes: true });
+    for (const entry of entries) {
+      const fullPath = join(dirPath, entry.name);
+      try {
+        const st = lstatSync(fullPath);
+        if (st.isSymbolicLink()) continue;
+        if (st.isDirectory()) {
+          total += measureDirBytes(fullPath);
+        } else if (st.isFile()) {
+          total += st.size;
+        }
+      } catch {
+        // Ignore unreadable entries
+      }
+    }
+  } catch {
+    // Ignore missing or unreadable directory
+  }
+  return total;
+}
+
+export async function pruneAgySessionLogs(opts: {
+  agyHome: string;
+  agyBinary: string | null;
+  maxBytes?: number;
+}): Promise<SessionLogPruneResult> {
+  const maxBytes = opts.maxBytes ?? DEFAULT_MAX_SESSION_LOG_BYTES;
+  const conversationsDir = join(opts.agyHome, ".gemini", "antigravity-cli", "conversations");
+  const brainDir = join(opts.agyHome, ".gemini", "antigravity-cli", "brain");
+  if (!existsSync(conversationsDir)) {
+    return { deletedCount: 0, freedBytes: 0, remainingBytes: 0 };
+  }
+
+  interface AgyEntry {
+    id: string;
+    dbPath: string;
+    bytes: number;
+    mtimeMs: number;
+  }
+
+  const entries: AgyEntry[] = [];
+  let totalBytes = 0;
+
+  try {
+    for (const name of readdirSync(conversationsDir)) {
+      if (!name.endsWith(".db")) continue;
+      const dbPath = join(conversationsDir, name);
+      try {
+        const st = lstatSync(dbPath);
+        if (st.isSymbolicLink() || !st.isFile()) continue;
+        const id = name.slice(0, -3);
+        let bytes = st.size;
+        for (const suffix of ["-wal", "-shm"]) {
+          const companion = `${dbPath}${suffix}`;
+          try {
+            if (existsSync(companion)) {
+              const cst = statSync(companion);
+              if (cst.isFile()) bytes += cst.size;
+            }
+          } catch {
+            // Ignore missing companion files
+          }
+        }
+        bytes += measureDirBytes(join(brainDir, id));
+        entries.push({ id, dbPath, bytes, mtimeMs: st.mtimeMs });
+        totalBytes += bytes;
+      } catch {
+        // Ignore unreadable entry
+      }
+    }
+  } catch {
+    return { deletedCount: 0, freedBytes: 0, remainingBytes: 0 };
+  }
+
+  if (totalBytes <= maxBytes) {
+    return { deletedCount: 0, freedBytes: 0, remainingBytes: totalBytes };
+  }
+
+  entries.sort((a, b) => b.mtimeMs - a.mtimeMs);
+  let keptBytes = 0;
+  const toDelete: AgyEntry[] = [];
+  for (const entry of entries) {
+    if (keptBytes + entry.bytes <= maxBytes) {
+      keptBytes += entry.bytes;
+    } else {
+      toDelete.push(entry);
+    }
+  }
+
+  if (toDelete.length === 0 || !opts.agyBinary) {
+    return { deletedCount: 0, freedBytes: 0, remainingBytes: totalBytes };
+  }
+
+  try {
+    for (let i = 0; i < toDelete.length; i += 40) {
+      const chunkIds = toDelete.slice(i, i + 40).map((e) => e.id);
+      const proc = Bun.spawn([opts.agyBinary, "conversations", "clean", "--yes", ...chunkIds], {
+        env: { ...process.env, HOME: opts.agyHome },
+        stdout: "ignore",
+        stderr: "ignore",
+      });
+      await proc.exited;
+    }
+  } catch {
+    // Never throw into task execution
+  }
+
+  let deletedCount = 0;
+  let freedBytes = 0;
+  for (const entry of toDelete) {
+    if (!existsSync(entry.dbPath)) {
+      deletedCount += 1;
+      freedBytes += entry.bytes;
+    }
+  }
+  return {
+    deletedCount,
+    freedBytes,
+    remainingBytes: Math.max(0, totalBytes - freedBytes),
+  };
+}
+
+export function pruneClaudeSessionLogs(opts: {
+  claudeConfigDir: string;
+  maxBytes?: number;
+}): SessionLogPruneResult {
+  const maxBytes = opts.maxBytes ?? DEFAULT_MAX_SESSION_LOG_BYTES;
+  const projectsDir = join(opts.claudeConfigDir, "projects");
+  if (!existsSync(projectsDir)) {
+    return { deletedCount: 0, freedBytes: 0, remainingBytes: 0 };
+  }
+
+  interface ClaudeEntry {
+    filePath: string;
+    siblingDir: string | null;
+    bytes: number;
+    mtimeMs: number;
+  }
+
+  const entries: ClaudeEntry[] = [];
+  let totalBytes = 0;
+
+  const walk = (dirPath: string): void => {
+    let dirEntries;
+    try {
+      dirEntries = readdirSync(dirPath, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of dirEntries) {
+      const fullPath = join(dirPath, entry.name);
+      try {
+        const st = lstatSync(fullPath);
+        if (st.isSymbolicLink()) continue;
+        if (st.isDirectory()) {
+          walk(fullPath);
+        } else if (st.isFile() && entry.name.endsWith(".jsonl")) {
+          const stem = entry.name.slice(0, -6);
+          const candidateDir = join(dirPath, stem);
+          let siblingDir: string | null = null;
+          let bytes = st.size;
+          try {
+            if (existsSync(candidateDir)) {
+              const dst = lstatSync(candidateDir);
+              if (!dst.isSymbolicLink() && dst.isDirectory()) {
+                siblingDir = candidateDir;
+                bytes += measureDirBytes(candidateDir);
+              }
+            }
+          } catch {
+            // Ignore unreadable sibling dir
+          }
+          entries.push({ filePath: fullPath, siblingDir, bytes, mtimeMs: st.mtimeMs });
+          totalBytes += bytes;
+        }
+      } catch {
+        // Ignore unreadable entry
+      }
+    }
+  };
+
+  walk(projectsDir);
+
+  if (totalBytes <= maxBytes) {
+    return { deletedCount: 0, freedBytes: 0, remainingBytes: totalBytes };
+  }
+
+  entries.sort((a, b) => b.mtimeMs - a.mtimeMs);
+  let keptBytes = 0;
+  const toDelete: ClaudeEntry[] = [];
+  for (const entry of entries) {
+    if (keptBytes + entry.bytes <= maxBytes) {
+      keptBytes += entry.bytes;
+    } else {
+      toDelete.push(entry);
+    }
+  }
+
+  let deletedCount = 0;
+  let freedBytes = 0;
+  for (const entry of toDelete) {
+    let removed = false;
+    try {
+      unlinkSync(entry.filePath);
+      removed = true;
+    } catch {
+      // Ignore deletion failure
+    }
+    if (removed) {
+      if (entry.siblingDir) {
+        try {
+          rmSync(entry.siblingDir, { recursive: true, force: true });
+        } catch {
+          // Ignore sibling deletion failure
+        }
+      }
+      deletedCount += 1;
+      freedBytes += entry.bytes;
+    }
+  }
+
+  return {
+    deletedCount,
+    freedBytes,
+    remainingBytes: Math.max(0, totalBytes - freedBytes),
+  };
+}
+
 export class CliTaskRunner {
   private readonly manager: ProviderManager;
+  private readonly maxSessionLogBytes: number;
+  private readonly pruning = new Set<ActionProviderId>();
   private warmAgy: WarmAgyProcess | null = null;
   private warmClaude: WarmClaudeProcess | null = null;
   private activeProc: { kill: (sig?: number | NodeJS.Signals) => void } | null = null;
   private readonly maxWarmAgeMs = 10 * 60_000;
   private disposed = false;
 
-  constructor(manager: ProviderManager) {
+  constructor(manager: ProviderManager, options?: CliTaskRunnerOptions) {
     this.manager = manager;
+    this.maxSessionLogBytes = options?.maxSessionLogBytes ?? DEFAULT_MAX_SESSION_LOG_BYTES;
+  }
+
+  public async pruneSessionLogs(provider?: ActionProviderId): Promise<void> {
+    const targets: ActionProviderId[] = provider ? [provider] : ["antigravity", "claude"];
+    await Promise.all(
+      targets.map(async (p) => {
+        if (this.pruning.has(p)) return;
+        this.pruning.add(p);
+        try {
+          const res =
+            p === "antigravity"
+              ? await pruneAgySessionLogs({
+                  agyHome: this.manager.agyHome,
+                  agyBinary: this.manager.getAgyBinary(),
+                  maxBytes: this.maxSessionLogBytes,
+                })
+              : pruneClaudeSessionLogs({
+                  claudeConfigDir: this.manager.claudeConfigDir,
+                  maxBytes: this.maxSessionLogBytes,
+                });
+          if (res.deletedCount > 0) {
+            console.log(
+              `[Softdive] pruned ${p} session logs: deleted=${res.deletedCount} freed=${res.freedBytes}B remaining=${res.remainingBytes}B`,
+            );
+          }
+        } catch {
+          // Never throw into startup or task execution
+        } finally {
+          this.pruning.delete(p);
+        }
+      }),
+    );
   }
 
   public prewarm(
@@ -1428,7 +1708,6 @@ export class CliTaskRunner {
         "--output-format",
         "stream-json",
         "--verbose",
-        "--no-session-persistence",
         "--tools",
         "",
         "--strict-mcp-config",
@@ -1646,6 +1925,7 @@ export class CliTaskRunner {
       } catch {
         // Ignore
       }
+      void this.pruneSessionLogs("antigravity");
       if (!this.disposed && !this.isStandbyMatchingPrimary()) {
         this.replenishActivePrimary();
       }
@@ -1770,6 +2050,7 @@ export class CliTaskRunner {
       } catch {
         // Ignore
       }
+      void this.pruneSessionLogs("claude");
       if (!this.disposed && !this.isStandbyMatchingPrimary()) {
         this.replenishActivePrimary();
       }
