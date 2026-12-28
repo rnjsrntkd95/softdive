@@ -206,6 +206,9 @@ struct CoreHealthSnapshot: Decodable {
     let ok: Bool
     let connectedShell: Bool?
     let defaultModel: String?
+    let actionProvider: String?
+    let actionModel: String?
+    let actionEffort: String?
     let liveFreeTier: Bool?
     let hasApiKey: Bool?
     let hasSeparateLiveKey: Bool?

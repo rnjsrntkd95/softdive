@@ -10,7 +10,7 @@ private final class FloatingGlassPanel: NSPanel {
 
 final class PresencePanel: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
     private let panelWidth: CGFloat = 420
-    private let panelHeight: CGFloat = 128
+    private let panelHeight: CGFloat = 152
 
     private var panel: FloatingGlassPanel!
     private var webView: WKWebView!
@@ -20,6 +20,7 @@ final class PresencePanel: NSObject, WKScriptMessageHandler, WKNavigationDelegat
     private var currentMode: String = "idle"
 
     var onApprovalResponse: ((Bool) -> Void)?
+    var onOpenSettings: (() -> Void)?
 
     override init() {
         super.init()
@@ -105,14 +106,20 @@ final class PresencePanel: NSObject, WKScriptMessageHandler, WKNavigationDelegat
         level: Float,
         handsFree: Bool,
         approvalTitle: String = "",
-        approvalReason: String = ""
+        approvalReason: String = "",
+        outcome: String = "none",
+        noticeText: String = "",
+        noticeActionLabel: String = ""
     ) {
         let payload: [String: Any] = [
             "mode": mode,
             "level": Double(max(0.0, min(1.0, level))),
             "handsFree": handsFree,
             "approvalTitle": approvalTitle,
-            "approvalReason": approvalReason
+            "approvalReason": approvalReason,
+            "outcome": outcome,
+            "noticeText": noticeText,
+            "noticeActionLabel": noticeActionLabel
         ]
         guard let data = try? JSONSerialization.data(withJSONObject: payload, options: []),
               let json = String(data: data, encoding: .utf8) else {
@@ -134,15 +141,20 @@ final class PresencePanel: NSObject, WKScriptMessageHandler, WKNavigationDelegat
                 self.panel.allowKeyFocus = true
                 self.panel.orderFrontRegardless()
                 self.panel.makeKey()
+            } else if mode == "notice" {
+                self.panel.ignoresMouseEvents = false
+                self.panel.allowKeyFocus = false
+                self.panel.orderFrontRegardless()
             } else if mode == "idle" {
                 self.panel.ignoresMouseEvents = true
                 self.panel.allowKeyFocus = false
+                let hideDelay = (outcome == "completed") ? 0.28 : 0.12
                 let work = DispatchWorkItem { [weak self] in
                     guard let self = self, self.currentMode == "idle" else { return }
                     self.panel.orderOut(nil)
                 }
                 self.hideWorkItem = work
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.28, execute: work)
+                DispatchQueue.main.asyncAfter(deadline: .now() + hideDelay, execute: work)
             } else {
                 self.panel.ignoresMouseEvents = true
                 self.panel.allowKeyFocus = false
@@ -183,6 +195,10 @@ final class PresencePanel: NSObject, WKScriptMessageHandler, WKNavigationDelegat
         if type == "approval", let approved = body["approved"] as? Bool {
             DispatchQueue.main.async { [weak self] in
                 self?.onApprovalResponse?(approved)
+            }
+        } else if type == "open_settings" {
+            DispatchQueue.main.async { [weak self] in
+                self?.onOpenSettings?()
             }
         }
     }

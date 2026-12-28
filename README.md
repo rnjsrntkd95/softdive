@@ -6,7 +6,7 @@
 
 <p align="center">
   <strong>조금 느려도, 훨씬 오래 씁니다.</strong><br/>
-  추가 과금 없이, 무료 API 크레딧 안에서 매일 쓰는 macOS 음성 에이전트
+  별도 API 과금 없이, 기존 구독으로 매일 쓰는 macOS 음성 에이전트
 </p>
 
 ---
@@ -25,10 +25,10 @@
 
 ### 왜 Softdive인가요?
 
-- **부담 없이 매일 오래** — 추가 요금 없이 매달 주어지는 무료 API 크레딧 안에서 넉넉하게 쓸 수 있습니다.
+- **부담 없이 매일 오래** — 기존 Antigravity · Claude 구독을 그대로 연결해 추가 API 과금 없이 쓸 수 있습니다. 실시간 음성이 필요하면 무료 티어 Gemini Live 키만 선택 등록하세요.
 - **시선을 방해하지 않는 디자인** — 복잡한 채팅창이나 긴 글 없이, 작은 유리 물방울 오브와 리퀴드 바만으로 상태를 보여줍니다.
-- **긴 작업도 안심하고** — 중간 확인과 예산 한도, 언제든 `"승인"` / `"중단"` 한마디 또는 `Esc` 두 번으로 바로 제어할 수 있습니다.
-- **가볍고 안전한 설정** — API 키는 macOS 키체인에 안전하게 저장되고, 깔끔한 설정창 하나로 한도와 권한을 한눈에 관리합니다.
+- **긴 작업도 안심하고** — 결제·삭제 같은 중요한 순간에만 멈춰 먼저 묻고, `"승인"` / `"중단"` 한마디 또는 `Esc` 두 번으로 바로 제어할 수 있습니다.
+- **깔끔하게 분리된 로그인 환경** — 개인 AI 설정·스킬을 건드리지 않도록 Softdive 전용 홈에 분리 로그인하며, 음성 키는 macOS 키체인에 안전하게 저장됩니다.
 
 <p align="center">
   <img src="docs/images/settings.png" width="380" alt="Softdive 설정창" />
@@ -55,4 +55,13 @@ bun run build:mac
 open macos/build/Softdive.app
 ```
 
-실행 후 <kbd>⌘</kbd>+<kbd>,</kbd> 설정창에서 API 키를 입력하면 바로 사용할 수 있습니다.
+실행 후 <kbd>⌘</kbd>+<kbd>,</kbd> 설정창의 **프로바이더 → `+ 추가`**에서 Antigravity 또는 Claude에 로그인하면 바로 사용할 수 있습니다.
+
+`bun install` 실행 시 Softdive 전용 격리 홈(`~/.softdive/agy-home`, `~/.softdive/claude-home`)이 자동 초기화됩니다. 다시 초기화하려면 `bun run setup`을 실행하세요.
+
+터미널에서 직접 로그인할 때는 개인 설정과 섞이지 않도록 기본 `agy login` / `claude auth login` 대신 아래 명령을 사용해 주세요.
+
+```bash
+bun run login:agy
+bun run login:claude
+```

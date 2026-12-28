@@ -1,8 +1,13 @@
 import { resolve } from "node:path";
 import { KeepAwakeGuard } from "./awake.ts";
 import { BudgetTracker } from "./budget.ts";
+import {
+  CliTaskRunner,
+  ProviderManager,
+  type ProviderSelectionPatch,
+} from "./cli-runner.ts";
 import { loadConfig, type SoftdiveConfig } from "./config.ts";
-import { EgoBrowserDomBridge } from "./dom.ts";
+import { EgoBrowserDomBridge, type DomAction } from "./dom.ts";
 import {
   GeminiComputerUseProvider,
   MockComputerUseProvider,
@@ -33,8 +38,13 @@ export interface RunningSoftdiveServer {
   budget: BudgetTracker;
 }
 
+export interface SoftdiveServerOptions {
+  providerBaseDir?: string;
+}
+
 export function startSoftdiveServer(
   overrides?: Partial<SoftdiveConfig>,
+  options?: SoftdiveServerOptions,
 ): RunningSoftdiveServer {
   const cliMock = process.argv.includes("--mock");
   const cliNoAx = process.argv.includes("--no-ax");
@@ -45,10 +55,28 @@ export function startSoftdiveServer(
   });
   const benchPath = resolve(import.meta.dir, "../../tools/precision-bench.html");
   const voicePath = resolve(import.meta.dir, "../../tools/voice-console.html");
+  const mcpBridgePath = resolve(import.meta.dir, "./mcp-bridge.ts");
 
-  if (!config.mockMode && !config.apiKey) {
+  const providerManager = new ProviderManager({
+    mockMode: config.mockMode,
+    baseDir: options?.providerBaseDir,
+  });
+  const cliRunner = new CliTaskRunner(providerManager);
+
+  const corsHeaders = {
+    "Access-Control-Allow-Origin": "*",
+    "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+    "Access-Control-Allow-Headers": "Content-Type",
+  };
+  const jsonCors = (data: unknown, init?: ResponseInit) =>
+    Response.json(data, {
+      ...init,
+      headers: { ...corsHeaders, ...(init?.headers ?? {}) },
+    });
+
+  if (!config.mockMode && !config.liveApiKey) {
     console.log(
-      "[Softdive Core] GEMINI_API_KEY가 비어 있습니다. Softdive 설정(⌘,) 또는 POST /settings에서 API 키를 입력해 주세요.",
+      "[Softdive Core] GEMINI_LIVE_API_KEY가 비어 있습니다. 실시간 음성 사용 시 설정(⌘,)에서 무료 티어 키를 등록해 주세요.",
     );
   }
 
@@ -92,17 +120,27 @@ export function startSoftdiveServer(
     port: config.port,
     async fetch(req, srv) {
       const url = new URL(req.url);
+      if (req.method === "OPTIONS") {
+        return new Response(null, { status: 204, headers: corsHeaders });
+      }
       if (url.pathname === "/health") {
-        return Response.json({
+        const selection = providerManager.getSelection();
+        return jsonCors({
           ok: true,
           service: "softdive-core",
           mockMode: config.mockMode,
           disableAX: config.disableAX,
           connectedShell: latestSession !== null,
+          actionProvider: selection.actionProvider,
+          actionModel: selection.actionModel,
+          actionEffort: selection.actionEffort,
+          escalationEnabled: selection.escalationEnabled,
+          escalationProvider: selection.escalationProvider,
+          escalationModel: selection.escalationModel,
+          escalationEffort: selection.escalationEffort,
           hasApiKey: config.mockMode || Boolean(config.apiKey),
           hasSeparateLiveKey: Boolean(separateLiveKey),
           defaultModel: config.defaultModel,
-          escalationModel: config.escalationModel,
           liveModel: config.liveModel,
           liveFreeTier: config.liveFreeTier,
           liveIdleTimeoutMs: config.liveIdleTimeoutMs,
@@ -157,7 +195,7 @@ export function startSoftdiveServer(
             limitUsd?: number;
           };
         } catch {
-          return Response.json(
+          return jsonCors(
             { ok: false, error: "invalid_json" },
             { status: 400 },
           );
@@ -215,7 +253,7 @@ export function startSoftdiveServer(
             lc.syncSettings();
           }
         }
-        return Response.json({
+        return jsonCors({
           ok: true,
           keepAwakeEnabled: keepAwake.isEnabled(),
           keepAwakeActive: keepAwake.isActive(),
@@ -227,6 +265,175 @@ export function startSoftdiveServer(
           warnUsd: budget.getWarnUsd(),
           limitUsd: budget.getLimitUsd(),
         });
+      }
+
+      if (url.pathname === "/providers" && req.method === "GET") {
+        const refresh = url.searchParams.get("refresh") === "1";
+        const snapshot = await providerManager.getProvidersSnapshot(config, refresh);
+        return jsonCors({ ok: true, ...snapshot });
+      }
+
+      if (url.pathname === "/providers/select" && req.method === "POST") {
+        let body: ProviderSelectionPatch = {};
+        try {
+          body = (await req.json()) as ProviderSelectionPatch;
+        } catch {
+          return jsonCors({ ok: false, error: "invalid_json" }, { status: 400 });
+        }
+        if (
+          body.actionProvider !== undefined &&
+          body.actionProvider !== "antigravity" &&
+          body.actionProvider !== "claude"
+        ) {
+          return jsonCors({ ok: false, error: "invalid_provider" }, { status: 400 });
+        }
+        if (
+          body.escalationProvider !== undefined &&
+          body.escalationProvider !== "antigravity" &&
+          body.escalationProvider !== "claude"
+        ) {
+          return jsonCors({ ok: false, error: "invalid_escalation_provider" }, { status: 400 });
+        }
+        const selection = providerManager.select(body);
+        if (!config.mockMode && selection.actionProvider === "antigravity") {
+          cliRunner.prewarmAgy(selection.actionModel, selection.actionEffort);
+        }
+        const snapshot = await providerManager.getProvidersSnapshot(config, false);
+        return jsonCors({ ok: true, ...snapshot });
+      }
+
+      if (url.pathname === "/providers/add" && req.method === "POST") {
+        let body: { provider?: string; startLogin?: boolean } = {};
+        try {
+          body = (await req.json()) as { provider?: string; startLogin?: boolean };
+        } catch {
+          return jsonCors({ ok: false, error: "invalid_json" }, { status: 400 });
+        }
+        if (body.provider !== "antigravity" && body.provider !== "claude") {
+          return jsonCors({ ok: false, error: "invalid_provider" }, { status: 400 });
+        }
+        const before = await providerManager.getProvidersSnapshot(config, false);
+        const loggedInMap = {
+          antigravity: before.providers.find((p) => p.id === "antigravity")?.loggedIn ?? false,
+          claude: before.providers.find((p) => p.id === "claude")?.loggedIn ?? false,
+        };
+        providerManager.addProvider(body.provider, loggedInMap);
+        let loginStarted = false;
+        let loginMessage = "";
+        if (body.startLogin && !config.mockMode) {
+          const target = before.providers.find((p) => p.id === body.provider);
+          if (target && target.installed && !target.loggedIn) {
+            const res = providerManager.startOfficialLogin(body.provider);
+            loginStarted = res.started;
+            loginMessage = res.message;
+          }
+        }
+        const after = await providerManager.getProvidersSnapshot(config, false);
+        return jsonCors({ ok: true, ...after, loginStarted, loginMessage });
+      }
+
+      if (url.pathname === "/providers/remove" && req.method === "POST") {
+        let body: { provider?: string; logout?: boolean } = {};
+        try {
+          body = (await req.json()) as { provider?: string; logout?: boolean };
+        } catch {
+          return jsonCors({ ok: false, error: "invalid_json" }, { status: 400 });
+        }
+        if (body.provider !== "antigravity" && body.provider !== "claude") {
+          return jsonCors({ ok: false, error: "invalid_provider" }, { status: 400 });
+        }
+        const before = await providerManager.getProvidersSnapshot(config, false);
+        const loggedInMap = {
+          antigravity: before.providers.find((p) => p.id === "antigravity")?.loggedIn ?? false,
+          claude: before.providers.find((p) => p.id === "claude")?.loggedIn ?? false,
+        };
+        if (body.logout && !config.mockMode) {
+          await providerManager.logout(body.provider);
+        }
+        providerManager.removeProvider(body.provider, loggedInMap);
+        const after = await providerManager.getProvidersSnapshot(config, false);
+        return jsonCors({ ok: true, ...after });
+      }
+
+      if (url.pathname === "/providers/login" && req.method === "POST") {
+        let body: { provider?: string } = {};
+        try {
+          body = (await req.json()) as { provider?: string };
+        } catch {
+          return jsonCors({ ok: false, error: "invalid_json" }, { status: 400 });
+        }
+        if (body.provider !== "antigravity" && body.provider !== "claude") {
+          return jsonCors({ ok: false, error: "invalid_provider" }, { status: 400 });
+        }
+        const before = await providerManager.getProvidersSnapshot(config, false);
+        const loggedInMap = {
+          antigravity: before.providers.find((p) => p.id === "antigravity")?.loggedIn ?? false,
+          claude: before.providers.find((p) => p.id === "claude")?.loggedIn ?? false,
+        };
+        providerManager.addProvider(body.provider, loggedInMap);
+        if (config.mockMode) {
+          return jsonCors({ ok: true, started: false, message: "Mock 모드에서는 로그인을 건너뜁니다." });
+        }
+        const result = providerManager.startOfficialLogin(body.provider);
+        return jsonCors({ ok: result.started, ...result });
+      }
+
+      if (url.pathname === "/providers/logout" && req.method === "POST") {
+        let body: { provider?: string } = {};
+        try {
+          body = (await req.json()) as { provider?: string };
+        } catch {
+          return jsonCors({ ok: false, error: "invalid_json" }, { status: 400 });
+        }
+        if (body.provider !== "antigravity" && body.provider !== "claude") {
+          return jsonCors({ ok: false, error: "invalid_provider" }, { status: 400 });
+        }
+        const result = await providerManager.logout(body.provider);
+        return jsonCors(result);
+      }
+
+      if (url.pathname === "/mcp/observe" && req.method === "POST") {
+        if (!latestSession) {
+          return jsonCors({ ok: false, error: "no_shell_connected" }, { status: 409 });
+        }
+        let body: { preferDom?: boolean } = {};
+        try {
+          body = (await req.json()) as { preferDom?: boolean };
+        } catch {
+          body = {};
+        }
+        return jsonCors(await latestSession.mcpObserveScreen(Boolean(body.preferDom)));
+      }
+
+      if (url.pathname === "/mcp/act" && req.method === "POST") {
+        if (!latestSession) {
+          return jsonCors({ ok: false, error: "no_shell_connected" }, { status: 409 });
+        }
+        let body: { actions?: Array<Record<string, unknown>> } = {};
+        try {
+          body = (await req.json()) as { actions?: Array<Record<string, unknown>> };
+        } catch {
+          return jsonCors({ ok: false, error: "invalid_json" }, { status: 400 });
+        }
+        return jsonCors(await latestSession.mcpExecuteActionBatch(body.actions ?? []));
+      }
+
+      if (url.pathname === "/mcp/dom_act" && req.method === "POST") {
+        if (!latestSession) {
+          return jsonCors({ ok: false, error: "no_shell_connected" }, { status: 409 });
+        }
+        let body: {
+          mode?: "snapshot" | "act";
+          actions?: DomAction[];
+          risk?: string;
+          riskReason?: string;
+        } = {};
+        try {
+          body = (await req.json()) as typeof body;
+        } catch {
+          return jsonCors({ ok: false, error: "invalid_json" }, { status: 400 });
+        }
+        return jsonCors(await latestSession.mcpDomAct(body));
       }
 
       if (url.pathname === "/trigger" && req.method === "POST") {
@@ -368,6 +575,16 @@ export function startSoftdiveServer(
           keepAwake,
           domBridge,
           isHybridDomEnabled: () => hybridDomEnabled,
+          getActiveActionSelection: () => providerManager.getSelection(),
+          runExternalTask: async ({ provider: cliProvider, model, effort, prompt, signal }) => {
+            return await cliRunner.runTask({
+              provider: cliProvider,
+              model,
+              effort,
+              prompt,
+              signal,
+            });
+          },
           onTaskEvent: (evt) => {
             for (const lc of activeLiveControllers) {
               lc.notifyTaskEvent(evt);
@@ -451,6 +668,22 @@ export function startSoftdiveServer(
   });
 
   const actualPort = server.port ?? config.port;
+  if (!config.mockMode) {
+    try {
+      providerManager.ensureIsolatedHomes(
+        `http://${config.host}:${actualPort}`,
+        mcpBridgePath,
+      );
+      const sel = providerManager.getSelection();
+      if (sel.actionProvider === "antigravity") {
+        cliRunner.prewarmAgy(sel.actionModel, sel.actionEffort);
+      }
+    } catch (err) {
+      console.log(
+        `[Softdive Core] 격리 CLI 홈 초기화 건너뜀: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+  }
   return {
     port: actualPort,
     host: config.host,
@@ -459,6 +692,8 @@ export function startSoftdiveServer(
         lc.dispose();
       }
       activeLiveControllers.clear();
+      cliRunner.dispose();
+      providerManager.dispose();
       keepAwake.releaseAll();
       process.off("exit", onExitCleanup);
       server.stop(true);

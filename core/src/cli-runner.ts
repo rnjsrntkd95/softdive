@@ -1,0 +1,1354 @@
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join, resolve } from "node:path";
+import type { SoftdiveConfig } from "./config.ts";
+
+export type ActionProviderId = "antigravity" | "claude";
+export type ReasoningEffort = "low" | "medium" | "high" | "xhigh";
+
+export const EFFORT_LABELS: Record<ReasoningEffort, string> = {
+  low: "Low",
+  medium: "Medium",
+  high: "High",
+  xhigh: "Extra high",
+};
+
+export interface ProviderModelOption {
+  id: string;
+  label: string;
+  badge?: string;
+  supportedEfforts: ReasoningEffort[];
+}
+
+export interface ProviderStatusEntry {
+  id: ActionProviderId;
+  name: string;
+  installed: boolean;
+  loggedIn: boolean;
+  enabled: boolean;
+  accountLabel: string;
+  statusText: string;
+  billingHint: string;
+  models: ProviderModelOption[];
+}
+
+export interface ProviderSelection {
+  actionProvider: ActionProviderId;
+  actionModel: string;
+  actionEffort: ReasoningEffort;
+  escalationEnabled: boolean;
+  escalationProvider: ActionProviderId;
+  escalationModel: string;
+  escalationEffort: ReasoningEffort;
+}
+
+export interface ProviderSelectionPatch {
+  actionProvider?: ActionProviderId;
+  actionModel?: string;
+  actionEffort?: ReasoningEffort;
+  escalationEnabled?: boolean;
+  escalationProvider?: ActionProviderId;
+  escalationModel?: string;
+  escalationEffort?: ReasoningEffort;
+}
+
+export interface ProvidersSnapshot {
+  selection: ProviderSelection;
+  enabledProviders: ActionProviderId[];
+  live: {
+    model: string;
+    connected: boolean;
+    freeTier: boolean;
+  };
+  providers: ProviderStatusEntry[];
+  isolatedHomes: {
+    antigravity: string;
+    claude: string;
+  };
+}
+
+export const PROVIDER_MODEL_CATALOG: Record<ActionProviderId, ProviderModelOption[]> = {
+  antigravity: [
+    {
+      id: "gemini-helium",
+      label: "Gemini Helium",
+      badge: "추천",
+      supportedEfforts: ["low", "medium", "high", "xhigh"],
+    },
+    {
+      id: "gemini-4-carbon",
+      label: "Gemini Carbon",
+      supportedEfforts: ["low", "medium", "high"],
+    },
+    {
+      id: "gemini-4-neon",
+      label: "Gemini Neon",
+      supportedEfforts: ["low", "medium", "high", "xhigh"],
+    },
+    {
+      id: "claude-sonnet-5-5",
+      label: "Claude Sonnet 5.5",
+      supportedEfforts: ["low", "medium", "high"],
+    },
+    {
+      id: "claude-opus-5-5",
+      label: "Claude Opus 5.5",
+      supportedEfforts: ["low", "medium", "high"],
+    },
+  ],
+  claude: [
+    {
+      id: "sonnet",
+      label: "Claude Sonnet",
+      supportedEfforts: ["low", "medium", "high"],
+    },
+    {
+      id: "haiku",
+      label: "Claude Haiku",
+      badge: "빠름",
+      supportedEfforts: ["low", "medium", "high"],
+    },
+    {
+      id: "opus",
+      label: "Claude Opus",
+      supportedEfforts: ["low", "medium", "high"],
+    },
+  ],
+};
+
+export const SOFTDIVE_CLI_SYSTEM_PROMPT = [
+  "You control the user's macOS desktop strictly through Softdive MCP tools (screen_observe, screen_act, browser_dom_act).",
+  "- Act immediately and concisely; do NOT write verbose narration or filler.",
+  "- Start with screen_observe (or browser_dom_act when working in a browser). Prefer browser_dom_act on web pages to stay fast and conserve quota.",
+  "- Batch multiple consecutive steps in a single screen_act or browser_dom_act call when predictable.",
+  "- Set risk='irreversible' and a brief Korean risk_reason before payment, deletion, or final submission.",
+  "- When the task is complete, reply with a single short Korean confirmation line (no extra fluff).",
+].join("\n");
+
+const DEFAULT_SELECTION: ProviderSelection = {
+  actionProvider: "antigravity",
+  actionModel: "gemini-helium",
+  actionEffort: "low",
+  escalationEnabled: true,
+  escalationProvider: "antigravity",
+  escalationModel: "gemini-4-carbon",
+  escalationEffort: "low",
+};
+
+const VALID_EFFORTS: ReasoningEffort[] = ["low", "medium", "high", "xhigh"];
+
+function parseLegacyModelAndEffort(
+  provider: ActionProviderId,
+  rawModel: unknown,
+  rawEffort: unknown,
+): { model: string; effort: ReasoningEffort } {
+  const models = PROVIDER_MODEL_CATALOG[provider];
+  let modelCandidate = typeof rawModel === "string" ? rawModel.trim() : "";
+  let effortCandidate: ReasoningEffort =
+    typeof rawEffort === "string" && VALID_EFFORTS.includes(rawEffort as ReasoningEffort)
+      ? (rawEffort as ReasoningEffort)
+      : "low";
+
+  // Migrate legacy suffixed model IDs (e.g. "gemini-helium-low" -> "gemini-helium" + "low")
+  const suffixMatch = modelCandidate.match(/^(.*)-(low|medium|high|xhigh)$/);
+  if (suffixMatch) {
+    const base = suffixMatch[1]!;
+    if (models.some((m) => m.id === base)) {
+      modelCandidate = base;
+      if (typeof rawEffort !== "string") {
+        effortCandidate = suffixMatch[2] as ReasoningEffort;
+      }
+    }
+  }
+
+  const resolvedModel = models.some((m) => m.id === modelCandidate)
+    ? modelCandidate
+    : models[0]!.id;
+  return {
+    model: resolvedModel,
+    effort: clampEffortForModel(provider, resolvedModel, effortCandidate),
+  };
+}
+
+export function clampEffortForModel(
+  provider: ActionProviderId,
+  model: string,
+  effort: ReasoningEffort,
+): ReasoningEffort {
+  const models = PROVIDER_MODEL_CATALOG[provider] ?? [];
+  const entry = models.find((m) => m.id === model);
+  if (!entry) return effort === "xhigh" ? "high" : effort;
+  if (entry.supportedEfforts.includes(effort)) return effort;
+  if (effort === "xhigh" && entry.supportedEfforts.includes("high")) return "high";
+  return entry.supportedEfforts[entry.supportedEfforts.length - 1] ?? "low";
+}
+
+export function resolveCliModelInvocation(
+  provider: ActionProviderId,
+  model: string,
+  effort: ReasoningEffort,
+): { modelArg: string; effortArg?: "low" | "medium" | "high" } {
+  const clamped = clampEffortForModel(provider, model, effort);
+  if (provider === "antigravity") {
+    return { modelArg: `${model}-${clamped}` };
+  }
+  return {
+    modelArg: model,
+    effortArg: clamped === "xhigh" ? "high" : clamped,
+  };
+}
+
+interface CachedCliAuth {
+  checkedAt: number;
+  installed: boolean;
+  loggedIn: boolean;
+  accountLabel: string;
+  statusText: string;
+}
+
+export function resolveProviderLabel(
+  provider: ActionProviderId,
+  model: string,
+  effort?: ReasoningEffort,
+): string {
+  const models = PROVIDER_MODEL_CATALOG[provider] ?? [];
+  const found = models.find((m) => m.id === model);
+  const shortModel = found ? found.label : model;
+  const effortSuffix = effort ? ` (${EFFORT_LABELS[clampEffortForModel(provider, model, effort)]})` : "";
+  if (provider === "antigravity") return `AGY · ${shortModel}${effortSuffix}`;
+  if (provider === "claude") return `Claude · ${shortModel}${effortSuffix}`;
+  return `${shortModel}${effortSuffix}`;
+}
+
+function findBinary(name: string, extraPaths: string[]): string | null {
+  const fromPath = Bun.which(name);
+  if (fromPath && existsSync(fromPath)) return fromPath;
+  for (const candidate of extraPaths) {
+    if (existsSync(candidate)) return candidate;
+  }
+  return null;
+}
+
+function findNvmClaudePaths(userHome: string): string[] {
+  const results: string[] = [];
+  const nvmDir = join(userHome, ".nvm/versions/node");
+  try {
+    if (existsSync(nvmDir)) {
+      for (const ver of readdirSync(nvmDir).sort().reverse()) {
+        results.push(join(nvmDir, ver, "bin/claude"));
+      }
+    }
+  } catch {
+    // Ignore unreadable dirs
+  }
+  return results;
+}
+
+export function resolveAgyBinary(userHome = homedir()): string | null {
+  return findBinary("agy", [
+    join(userHome, ".local/bin/agy"),
+    "/opt/homebrew/bin/agy",
+    "/usr/local/bin/agy",
+  ]);
+}
+
+export function resolveClaudeBinary(userHome = homedir()): string | null {
+  return findBinary("claude", [
+    ...findNvmClaudePaths(userHome),
+    join(userHome, ".local/bin/claude"),
+    "/opt/homebrew/bin/claude",
+    "/usr/local/bin/claude",
+  ]);
+}
+
+export function resolveBunBinary(userHome = homedir()): string {
+  if (process.execPath && process.execPath.endsWith("bun") && existsSync(process.execPath)) {
+    return process.execPath;
+  }
+  return (
+    findBinary("bun", [
+      join(userHome, ".bun/bin/bun"),
+      "/opt/homebrew/bin/bun",
+      "/usr/local/bin/bun",
+    ]) ?? "bun"
+  );
+}
+
+export interface ProviderManagerOptions {
+  baseDir?: string;
+  userHome?: string;
+  mockMode?: boolean;
+  agyBinary?: string | null;
+  claudeBinary?: string | null;
+  authCacheTtlMs?: number;
+}
+
+export class ProviderManager {
+  public readonly baseDir: string;
+  public readonly agyHome: string;
+  public readonly agyWorkspace: string;
+  public readonly claudeHome: string;
+  public readonly claudeWorkspace: string;
+  public readonly claudeMcpConfigPath: string;
+  public readonly settingsFilePath: string;
+
+  private readonly userHome: string;
+  private readonly mockMode: boolean;
+  private readonly authCacheTtlMs: number;
+  private readonly agyBinOverride?: string | null;
+  private readonly claudeBinOverride?: string | null;
+
+  private selection: ProviderSelection;
+  private enabledProviders: ActionProviderId[] | null = null;
+  private agyAuthCache: CachedCliAuth | null = null;
+  private claudeAuthCache: CachedCliAuth | null = null;
+  private loginProcs = new Map<string, ReturnType<typeof Bun.spawn>>();
+
+  constructor(options?: ProviderManagerOptions) {
+    this.userHome = options?.userHome ?? homedir();
+    this.baseDir = resolve(options?.baseDir ?? join(this.userHome, ".softdive"));
+    this.agyHome = join(this.baseDir, "agy-home");
+    this.agyWorkspace = join(this.agyHome, "workspace");
+    this.claudeHome = join(this.baseDir, "claude-home");
+    this.claudeWorkspace = join(this.claudeHome, "workspace");
+    this.claudeMcpConfigPath = join(this.claudeHome, "mcp_config.json");
+    this.settingsFilePath = join(this.baseDir, "provider-settings.json");
+    this.mockMode = Boolean(options?.mockMode);
+    this.authCacheTtlMs = options?.authCacheTtlMs ?? 15_000;
+    this.agyBinOverride = options?.agyBinary;
+    this.claudeBinOverride = options?.claudeBinary;
+    const persisted = this.loadPersistedState();
+    this.selection = persisted.selection;
+    this.enabledProviders = persisted.enabledProviders;
+  }
+
+  public getAgyBinary(): string | null {
+    if (this.agyBinOverride !== undefined) return this.agyBinOverride;
+    return resolveAgyBinary(this.userHome);
+  }
+
+  public getClaudeBinary(): string | null {
+    if (this.claudeBinOverride !== undefined) return this.claudeBinOverride;
+    return resolveClaudeBinary(this.userHome);
+  }
+
+  public getSelection(): ProviderSelection {
+    return { ...this.selection };
+  }
+
+  public loadSelection(): ProviderSelection {
+    try {
+      if (!existsSync(this.settingsFilePath)) {
+        return { ...DEFAULT_SELECTION };
+      }
+      const raw = JSON.parse(readFileSync(this.settingsFilePath, "utf8")) as Record<string, unknown>;
+      const rawProvider = raw.actionProvider;
+      const actionProvider: ActionProviderId =
+        rawProvider === "claude" ? "claude" : "antigravity";
+      const parsedAction = parseLegacyModelAndEffort(
+        actionProvider,
+        rawProvider === "antigravity" || rawProvider === "claude"
+          ? raw.actionModel
+          : DEFAULT_SELECTION.actionModel,
+        raw.actionEffort,
+      );
+
+      const escalationEnabled =
+        typeof raw.escalationEnabled === "boolean"
+          ? raw.escalationEnabled
+          : DEFAULT_SELECTION.escalationEnabled;
+      const rawEscProvider = raw.escalationProvider;
+      const escalationProvider: ActionProviderId =
+        rawEscProvider === "claude" ? "claude" : "antigravity";
+      const parsedEsc = parseLegacyModelAndEffort(
+        escalationProvider,
+        rawEscProvider === "antigravity" || rawEscProvider === "claude"
+          ? raw.escalationModel
+          : DEFAULT_SELECTION.escalationModel,
+        raw.escalationEffort,
+      );
+
+      return {
+        actionProvider,
+        actionModel: parsedAction.model,
+        actionEffort: parsedAction.effort,
+        escalationEnabled,
+        escalationProvider,
+        escalationModel: parsedEsc.model,
+        escalationEffort: parsedEsc.effort,
+      };
+    } catch {
+      return { ...DEFAULT_SELECTION };
+    }
+  }
+
+  private loadPersistedState(): {
+    selection: ProviderSelection;
+    enabledProviders: ActionProviderId[] | null;
+  } {
+    const selection = this.loadSelection();
+    try {
+      if (!existsSync(this.settingsFilePath)) {
+        return { selection, enabledProviders: null };
+      }
+      const raw = JSON.parse(readFileSync(this.settingsFilePath, "utf8")) as Record<string, unknown>;
+      if (!Array.isArray(raw.enabledProviders)) {
+        return { selection, enabledProviders: null };
+      }
+      const seen = new Set<ActionProviderId>();
+      const valid: ActionProviderId[] = [];
+      for (const item of raw.enabledProviders) {
+        if ((item === "antigravity" || item === "claude") && !seen.has(item)) {
+          seen.add(item);
+          valid.push(item);
+        }
+      }
+      return { selection, enabledProviders: valid };
+    } catch {
+      return { selection, enabledProviders: null };
+    }
+  }
+
+  private persistState(): void {
+    mkdirSync(this.baseDir, { recursive: true });
+    const payload = {
+      ...this.selection,
+      ...(this.enabledProviders !== null ? { enabledProviders: this.enabledProviders } : {}),
+    };
+    writeFileSync(this.settingsFilePath, JSON.stringify(payload, null, 2), "utf8");
+  }
+
+  public getEnabledProviders(
+    loggedInMap?: Partial<Record<ActionProviderId, boolean>>,
+  ): ActionProviderId[] {
+    if (this.enabledProviders !== null) {
+      return [...this.enabledProviders];
+    }
+    const loggedIn = (["antigravity", "claude"] as const).filter((id) =>
+      Boolean(loggedInMap?.[id]),
+    );
+    if (loggedIn.length > 0) {
+      return [...loggedIn];
+    }
+    return [this.selection.actionProvider];
+  }
+
+  public addProvider(
+    provider: ActionProviderId,
+    loggedInMap?: Partial<Record<ActionProviderId, boolean>>,
+  ): { selection: ProviderSelection; enabledProviders: ActionProviderId[] } {
+    const current = this.getEnabledProviders(loggedInMap);
+    const next = current.includes(provider) ? [...current] : [...current, provider];
+    this.enabledProviders = next;
+    if (current.length === 0) {
+      const models = PROVIDER_MODEL_CATALOG[provider];
+      const nextModel = models[0]!.id;
+      this.selection = {
+        ...this.selection,
+        actionProvider: provider,
+        actionModel: nextModel,
+        actionEffort: clampEffortForModel(provider, nextModel, this.selection.actionEffort),
+      };
+    }
+    this.persistState();
+    return {
+      selection: this.getSelection(),
+      enabledProviders: [...next],
+    };
+  }
+
+  public removeProvider(
+    provider: ActionProviderId,
+    loggedInMap?: Partial<Record<ActionProviderId, boolean>>,
+  ): { selection: ProviderSelection; enabledProviders: ActionProviderId[] } {
+    const current = this.getEnabledProviders(loggedInMap);
+    const next = current.filter((p) => p !== provider);
+    this.enabledProviders = next;
+    let nextSelection = { ...this.selection };
+
+    if (nextSelection.actionProvider === provider && next.length > 0) {
+      const fallback = next[0]!;
+      const fbModel = PROVIDER_MODEL_CATALOG[fallback][0]!.id;
+      nextSelection.actionProvider = fallback;
+      nextSelection.actionModel = fbModel;
+      nextSelection.actionEffort = clampEffortForModel(
+        fallback,
+        fbModel,
+        nextSelection.actionEffort,
+      );
+    }
+
+    if (nextSelection.escalationProvider === provider) {
+      if (next.length > 0) {
+        const fb = next[0]!;
+        const fbModels = PROVIDER_MODEL_CATALOG[fb];
+        const fbModel = (fbModels[1] ?? fbModels[0])!.id;
+        nextSelection.escalationProvider = fb;
+        nextSelection.escalationModel = fbModel;
+        nextSelection.escalationEffort = clampEffortForModel(
+          fb,
+          fbModel,
+          nextSelection.escalationEffort,
+        );
+      } else {
+        nextSelection.escalationEnabled = false;
+      }
+    }
+
+    this.selection = nextSelection;
+    this.persistState();
+    return {
+      selection: this.getSelection(),
+      enabledProviders: [...next],
+    };
+  }
+
+  public select(patch: ProviderSelectionPatch): ProviderSelection {
+    const nextProvider: ActionProviderId =
+      patch.actionProvider === "antigravity" || patch.actionProvider === "claude"
+        ? patch.actionProvider
+        : this.selection.actionProvider;
+    const actionModels = PROVIDER_MODEL_CATALOG[nextProvider];
+    const nextActionModel =
+      patch.actionModel && actionModels.some((m) => m.id === patch.actionModel)
+        ? patch.actionModel
+        : patch.actionProvider && patch.actionProvider !== this.selection.actionProvider
+          ? actionModels[0]!.id
+          : actionModels.some((m) => m.id === this.selection.actionModel)
+            ? this.selection.actionModel
+            : actionModels[0]!.id;
+    const nextActionEffort = clampEffortForModel(
+      nextProvider,
+      nextActionModel,
+      patch.actionEffort && VALID_EFFORTS.includes(patch.actionEffort)
+        ? patch.actionEffort
+        : this.selection.actionEffort,
+    );
+
+    const nextEscEnabled =
+      typeof patch.escalationEnabled === "boolean"
+        ? patch.escalationEnabled
+        : this.selection.escalationEnabled;
+    const nextEscProvider: ActionProviderId =
+      patch.escalationProvider === "antigravity" || patch.escalationProvider === "claude"
+        ? patch.escalationProvider
+        : this.selection.escalationProvider;
+    const escModels = PROVIDER_MODEL_CATALOG[nextEscProvider];
+    const nextEscModel =
+      patch.escalationModel && escModels.some((m) => m.id === patch.escalationModel)
+        ? patch.escalationModel
+        : patch.escalationProvider && patch.escalationProvider !== this.selection.escalationProvider
+          ? escModels[0]!.id
+          : escModels.some((m) => m.id === this.selection.escalationModel)
+            ? this.selection.escalationModel
+            : escModels[0]!.id;
+    const nextEscEffort = clampEffortForModel(
+      nextEscProvider,
+      nextEscModel,
+      patch.escalationEffort && VALID_EFFORTS.includes(patch.escalationEffort)
+        ? patch.escalationEffort
+        : this.selection.escalationEffort,
+    );
+
+    this.selection = {
+      actionProvider: nextProvider,
+      actionModel: nextActionModel,
+      actionEffort: nextActionEffort,
+      escalationEnabled: nextEscEnabled,
+      escalationProvider: nextEscProvider,
+      escalationModel: nextEscModel,
+      escalationEffort: nextEscEffort,
+    };
+    if (this.enabledProviders !== null) {
+      if (
+        patch.actionProvider &&
+        (patch.actionProvider === "antigravity" || patch.actionProvider === "claude") &&
+        !this.enabledProviders.includes(patch.actionProvider)
+      ) {
+        this.enabledProviders = [...this.enabledProviders, patch.actionProvider];
+      }
+      if (
+        patch.escalationProvider &&
+        nextEscEnabled &&
+        (patch.escalationProvider === "antigravity" || patch.escalationProvider === "claude") &&
+        !this.enabledProviders.includes(patch.escalationProvider)
+      ) {
+        this.enabledProviders = [...this.enabledProviders, patch.escalationProvider];
+      }
+    }
+    this.persistState();
+    return this.getSelection();
+  }
+
+  public ensureIsolatedHomes(coreUrl: string, mcpBridgePath: string): void {
+    const agyCliDir = join(this.agyHome, ".gemini/antigravity-cli");
+    const agyConfigDir = join(this.agyHome, ".gemini/config");
+    mkdirSync(agyCliDir, { recursive: true });
+    mkdirSync(agyConfigDir, { recursive: true });
+    mkdirSync(this.agyWorkspace, { recursive: true });
+    mkdirSync(this.claudeWorkspace, { recursive: true });
+
+    const bunPath = resolveBunBinary(this.userHome);
+    const mcpConfig = {
+      mcpServers: {
+        softdive: {
+          command: bunPath,
+          args: [mcpBridgePath],
+          env: {
+            SOFTDIVE_CORE_URL: coreUrl,
+          },
+        },
+      },
+    };
+
+    const mcpJson = JSON.stringify(mcpConfig, null, 2) + "\n";
+    // agy v1.6.4 symlinks antigravity-cli/mcp_config.json -> config/mcp_config.json
+    writeFileSync(join(agyConfigDir, "mcp_config.json"), mcpJson, "utf8");
+    const agyCliMcpPath = join(agyCliDir, "mcp_config.json");
+    if (!existsSync(agyCliMcpPath)) {
+      writeFileSync(agyCliMcpPath, mcpJson, "utf8");
+    }
+    writeFileSync(this.claudeMcpConfigPath, mcpJson, "utf8");
+
+    const agySettingsPath = join(agyCliDir, "settings.json");
+    if (!existsSync(agySettingsPath)) {
+      writeFileSync(agySettingsPath, JSON.stringify({ agentMode: "auto" }, null, 2) + "\n", "utf8");
+    }
+
+    writeFileSync(join(this.agyWorkspace, "AGENTS.md"), SOFTDIVE_CLI_SYSTEM_PROMPT + "\n", "utf8");
+    writeFileSync(join(this.claudeWorkspace, "CLAUDE.md"), SOFTDIVE_CLI_SYSTEM_PROMPT + "\n", "utf8");
+  }
+
+  public invalidateAuthCache(provider?: "antigravity" | "claude"): void {
+    if (!provider || provider === "antigravity") this.agyAuthCache = null;
+    if (!provider || provider === "claude") this.claudeAuthCache = null;
+  }
+
+  private async checkAgyAuth(forceRefresh: boolean): Promise<CachedCliAuth> {
+    if (
+      !forceRefresh &&
+      this.agyAuthCache &&
+      Date.now() - this.agyAuthCache.checkedAt < this.authCacheTtlMs
+    ) {
+      return this.agyAuthCache;
+    }
+    const agy = this.getAgyBinary();
+    if (!agy) {
+      const res: CachedCliAuth = {
+        checkedAt: Date.now(),
+        installed: false,
+        loggedIn: false,
+        accountLabel: "",
+        statusText: "CLI 미설치",
+      };
+      this.agyAuthCache = res;
+      return res;
+    }
+    if (this.mockMode) {
+      const res: CachedCliAuth = {
+        checkedAt: Date.now(),
+        installed: true,
+        loggedIn: false,
+        accountLabel: "",
+        statusText: "Mock 모드",
+      };
+      this.agyAuthCache = res;
+      return res;
+    }
+
+    try {
+      const proc = Bun.spawn([agy, "login", "--status"], {
+        env: { ...process.env, HOME: this.agyHome },
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      const timer = setTimeout(() => {
+        try {
+          proc.kill();
+        } catch {
+          // Ignore
+        }
+      }, 5_000);
+      const [out, err, code] = await Promise.all([
+        new Response(proc.stdout).text(),
+        new Response(proc.stderr).text(),
+        proc.exited,
+      ]);
+      clearTimeout(timer);
+      const combined = `${out}\n${err}`.trim();
+      if (code === 0) {
+        const emailMatch = combined.match(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/);
+        const accountLabel = emailMatch ? emailMatch[0] : "Google 계정 연결됨";
+        const res: CachedCliAuth = {
+          checkedAt: Date.now(),
+          installed: true,
+          loggedIn: true,
+          accountLabel,
+          statusText: `${accountLabel} · 정액제 $0`,
+        };
+        this.agyAuthCache = res;
+        return res;
+      }
+      const res: CachedCliAuth = {
+        checkedAt: Date.now(),
+        installed: true,
+        loggedIn: false,
+        accountLabel: "",
+        statusText: "로그인 필요 (격리 홈)",
+      };
+      this.agyAuthCache = res;
+      return res;
+    } catch {
+      const res: CachedCliAuth = {
+        checkedAt: Date.now(),
+        installed: true,
+        loggedIn: false,
+        accountLabel: "",
+        statusText: "상태 확인 실패",
+      };
+      this.agyAuthCache = res;
+      return res;
+    }
+  }
+
+  private async checkClaudeAuth(forceRefresh: boolean): Promise<CachedCliAuth> {
+    if (
+      !forceRefresh &&
+      this.claudeAuthCache &&
+      Date.now() - this.claudeAuthCache.checkedAt < this.authCacheTtlMs
+    ) {
+      return this.claudeAuthCache;
+    }
+    const claude = this.getClaudeBinary();
+    if (!claude) {
+      const res: CachedCliAuth = {
+        checkedAt: Date.now(),
+        installed: false,
+        loggedIn: false,
+        accountLabel: "",
+        statusText: "CLI 미설치",
+      };
+      this.claudeAuthCache = res;
+      return res;
+    }
+    if (this.mockMode) {
+      const res: CachedCliAuth = {
+        checkedAt: Date.now(),
+        installed: true,
+        loggedIn: false,
+        accountLabel: "",
+        statusText: "Mock 모드",
+      };
+      this.claudeAuthCache = res;
+      return res;
+    }
+
+    try {
+      const proc = Bun.spawn([claude, "auth", "status"], {
+        env: {
+          ...process.env,
+          HOME: this.claudeHome,
+          CLAUDE_CONFIG_DIR: this.claudeHome,
+        },
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      const timer = setTimeout(() => {
+        try {
+          proc.kill();
+        } catch {
+          // Ignore
+        }
+      }, 5_000);
+      const [out, , code] = await Promise.all([
+        new Response(proc.stdout).text(),
+        new Response(proc.stderr).text(),
+        proc.exited,
+      ]);
+      clearTimeout(timer);
+      const jsonMatch = out.match(/\{[\s\S]*\}/);
+      if (jsonMatch) {
+        const parsed = JSON.parse(jsonMatch[0]) as {
+          loggedIn?: boolean;
+          email?: string | null;
+          authMethod?: string;
+        };
+        if (parsed.loggedIn) {
+          const accountLabel = parsed.email?.trim() || "Claude 계정 연결됨";
+          const res: CachedCliAuth = {
+            checkedAt: Date.now(),
+            installed: true,
+            loggedIn: true,
+            accountLabel,
+            statusText: `${accountLabel} · 정액제 $0`,
+          };
+          this.claudeAuthCache = res;
+          return res;
+        }
+      }
+      const res: CachedCliAuth = {
+        checkedAt: Date.now(),
+        installed: true,
+        loggedIn: false,
+        accountLabel: "",
+        statusText: code === 0 ? "로그인 필요 · claude auth login" : "로그인 필요 (격리 홈)",
+      };
+      this.claudeAuthCache = res;
+      return res;
+    } catch {
+      const res: CachedCliAuth = {
+        checkedAt: Date.now(),
+        installed: true,
+        loggedIn: false,
+        accountLabel: "",
+        statusText: "상태 확인 실패",
+      };
+      this.claudeAuthCache = res;
+      return res;
+    }
+  }
+
+  public async getProvidersSnapshot(
+    config: SoftdiveConfig,
+    forceRefresh = false,
+  ): Promise<ProvidersSnapshot> {
+    const [agy, claude] = await Promise.all([
+      this.checkAgyAuth(forceRefresh),
+      this.checkClaudeAuth(forceRefresh),
+    ]);
+    const hasSeparateLiveKey = Boolean(config.liveFreeTier && config.liveApiKey);
+    const liveConnected = config.mockMode || Boolean(config.liveApiKey);
+    const loggedInMap: Record<ActionProviderId, boolean> = {
+      antigravity: agy.loggedIn,
+      claude: claude.loggedIn,
+    };
+    const enabledProviders = this.getEnabledProviders(loggedInMap);
+
+    return {
+      selection: this.getSelection(),
+      enabledProviders,
+      live: {
+        model: config.liveModel,
+        connected: liveConnected,
+        freeTier: hasSeparateLiveKey,
+      },
+      providers: [
+        {
+          id: "antigravity",
+          name: "Antigravity",
+          installed: agy.installed,
+          loggedIn: agy.loggedIn,
+          enabled: enabledProviders.includes("antigravity"),
+          accountLabel: agy.accountLabel,
+          statusText: agy.statusText,
+          billingHint: "정액제 $0",
+          models: PROVIDER_MODEL_CATALOG.antigravity,
+        },
+        {
+          id: "claude",
+          name: "Claude",
+          installed: claude.installed,
+          loggedIn: claude.loggedIn,
+          enabled: enabledProviders.includes("claude"),
+          accountLabel: claude.accountLabel,
+          statusText: claude.statusText,
+          billingHint: "정액제 $0",
+          models: PROVIDER_MODEL_CATALOG.claude,
+        },
+      ],
+      isolatedHomes: {
+        antigravity: this.agyHome,
+        claude: this.claudeHome,
+      },
+    };
+  }
+
+  public startOfficialLogin(provider: "antigravity" | "claude"): {
+    started: boolean;
+    message: string;
+  } {
+    const existing = this.loginProcs.get(provider);
+    if (existing && existing.exitCode === null) {
+      return { started: true, message: "이미 브라우저 로그인 절차가 진행 중입니다." };
+    }
+
+    if (provider === "antigravity") {
+      const agy = this.getAgyBinary();
+      if (!agy) {
+        return { started: false, message: "Antigravity CLI(agy)가 설치되어 있지 않습니다." };
+      }
+      mkdirSync(this.agyWorkspace, { recursive: true });
+      const proc = Bun.spawn([agy, "login"], {
+        env: { ...process.env, HOME: this.agyHome },
+        cwd: this.agyWorkspace,
+        stdout: "ignore",
+        stderr: "ignore",
+      });
+      this.loginProcs.set(provider, proc);
+      void proc.exited.finally(() => {
+        this.loginProcs.delete(provider);
+        this.invalidateAuthCache("antigravity");
+      });
+      return { started: true, message: "브라우저에서 Antigravity 로그인을 완료해 주세요." };
+    }
+
+    const claude = this.getClaudeBinary();
+    if (!claude) {
+      return { started: false, message: "Claude CLI(claude)가 설치되어 있지 않습니다." };
+    }
+    mkdirSync(this.claudeWorkspace, { recursive: true });
+    const proc = Bun.spawn([claude, "auth", "login", "--claudeai"], {
+      env: {
+        ...process.env,
+        HOME: this.claudeHome,
+        CLAUDE_CONFIG_DIR: this.claudeHome,
+      },
+      cwd: this.claudeWorkspace,
+      stdout: "ignore",
+      stderr: "ignore",
+    });
+    this.loginProcs.set(provider, proc);
+    void proc.exited.finally(() => {
+      this.loginProcs.delete(provider);
+      this.invalidateAuthCache("claude");
+    });
+    return { started: true, message: "브라우저에서 Claude 로그인을 완료해 주세요." };
+  }
+
+  public async logout(provider: "antigravity" | "claude"): Promise<{
+    ok: boolean;
+    message: string;
+  }> {
+    const active = this.loginProcs.get(provider);
+    if (active) {
+      try {
+        active.kill();
+      } catch {
+        // Ignore
+      }
+      this.loginProcs.delete(provider);
+    }
+    if (provider === "antigravity") {
+      const agy = this.getAgyBinary();
+      if (!agy) return { ok: false, message: "agy 미설치" };
+      const proc = Bun.spawn([agy, "logout"], {
+        env: { ...process.env, HOME: this.agyHome },
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      await proc.exited;
+      this.invalidateAuthCache("antigravity");
+      return { ok: true, message: "Antigravity 로그아웃 완료" };
+    }
+    const claude = this.getClaudeBinary();
+    if (!claude) return { ok: false, message: "claude 미설치" };
+    const proc = Bun.spawn([claude, "auth", "logout"], {
+      env: {
+        ...process.env,
+        HOME: this.claudeHome,
+        CLAUDE_CONFIG_DIR: this.claudeHome,
+      },
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    await proc.exited;
+    this.invalidateAuthCache("claude");
+    return { ok: true, message: "Claude 로그아웃 완료" };
+  }
+
+  public dispose(): void {
+    for (const proc of this.loginProcs.values()) {
+      try {
+        proc.kill();
+      } catch {
+        // Ignore
+      }
+    }
+    this.loginProcs.clear();
+  }
+}
+
+interface WarmAgyProcess {
+  model: string;
+  proc: Bun.Subprocess<"pipe", "pipe", "pipe">;
+  reader: ReadableStreamDefaultReader<Uint8Array>;
+  decoder: TextDecoder;
+  buffer: string;
+  ready: Promise<void>;
+  dead: boolean;
+}
+
+export class CliTaskRunner {
+  private readonly manager: ProviderManager;
+  private warmAgy: WarmAgyProcess | null = null;
+  private activeProc: { kill: (sig?: number | NodeJS.Signals) => void } | null = null;
+  private disposed = false;
+
+  constructor(manager: ProviderManager) {
+    this.manager = manager;
+  }
+
+  public prewarmAgy(model: string, effort: ReasoningEffort = "low"): void {
+    if (this.disposed) return;
+    const agy = this.manager.getAgyBinary();
+    if (!agy) return;
+    const { modelArg } = resolveCliModelInvocation("antigravity", model, effort);
+    if (this.warmAgy && !this.warmAgy.dead && this.warmAgy.model === modelArg) {
+      return;
+    }
+    this.killWarmAgy();
+    try {
+      const warm = this.spawnWarmAgy(agy, modelArg);
+      this.warmAgy = warm;
+      warm.ready.catch(() => {
+        if (this.warmAgy === warm) this.warmAgy = null;
+      });
+    } catch {
+      this.warmAgy = null;
+    }
+  }
+
+  private spawnWarmAgy(agy: string, model: string): WarmAgyProcess {
+    mkdirSync(this.manager.agyWorkspace, { recursive: true });
+    const proc = Bun.spawn(
+      [
+        agy,
+        "--input-format",
+        "stream-json",
+        "--output-format",
+        "stream-json",
+        "--disable-slash-commands",
+        "--dangerously-skip-permissions",
+        "--model",
+        model,
+      ],
+      {
+        env: { ...process.env, HOME: this.manager.agyHome },
+        cwd: this.manager.agyWorkspace,
+        stdin: "pipe",
+        stdout: "pipe",
+        stderr: "pipe",
+      },
+    ) as Bun.Subprocess<"pipe", "pipe", "pipe">;
+    const reader = proc.stdout.getReader();
+    const decoder = new TextDecoder();
+    const warm: WarmAgyProcess = {
+      model,
+      proc,
+      reader,
+      decoder,
+      buffer: "",
+      ready: Promise.resolve(),
+      dead: false,
+    };
+
+    void proc.exited.then(() => {
+      warm.dead = true;
+      if (this.warmAgy === warm) this.warmAgy = null;
+    });
+
+    warm.ready = (async () => {
+      const started = Date.now();
+      while (Date.now() - started < 20_000) {
+        const line = await this.readNextLine(warm);
+        if (line === null) {
+          warm.dead = true;
+          throw new Error("agy 프로세스가 초기화 전에 종료되었습니다.");
+        }
+        try {
+          const obj = JSON.parse(line) as { event?: string };
+          if (obj.event === "init") return;
+        } catch {
+          // Ignore non-JSON lines
+        }
+      }
+      warm.dead = true;
+      try {
+        proc.kill();
+      } catch {
+        // Ignore
+      }
+      throw new Error("agy 초기화 타임아웃");
+    })();
+
+    return warm;
+  }
+
+  private async readNextLine(warm: WarmAgyProcess): Promise<string | null> {
+    while (true) {
+      const nl = warm.buffer.indexOf("\n");
+      if (nl >= 0) {
+        const line = warm.buffer.slice(0, nl).trim();
+        warm.buffer = warm.buffer.slice(nl + 1);
+        if (line.length > 0) return line;
+        continue;
+      }
+      const { value, done } = await warm.reader.read();
+      if (done) return null;
+      warm.buffer += warm.decoder.decode(value, { stream: true });
+    }
+  }
+
+  private killWarmAgy(): void {
+    const warm = this.warmAgy;
+    this.warmAgy = null;
+    if (!warm) return;
+    warm.dead = true;
+    try {
+      warm.proc.kill("SIGTERM");
+    } catch {
+      // Ignore
+    }
+  }
+
+  public async runTask(opts: {
+    provider: "antigravity" | "claude";
+    model: string;
+    effort?: ReasoningEffort;
+    prompt: string;
+    signal: AbortSignal;
+  }): Promise<{ summary: string; modelLabel: string }> {
+    const effort: ReasoningEffort = opts.effort ?? "low";
+    const invocation = resolveCliModelInvocation(opts.provider, opts.model, effort);
+    const modelLabel = resolveProviderLabel(opts.provider, opts.model, effort);
+    if (opts.provider === "antigravity") {
+      return {
+        summary: await this.runAgyTask(invocation.modelArg, opts.prompt, opts.signal),
+        modelLabel,
+      };
+    }
+    return {
+      summary: await this.runClaudeTask(
+        invocation.modelArg,
+        invocation.effortArg ?? "low",
+        opts.prompt,
+        opts.signal,
+      ),
+      modelLabel,
+    };
+  }
+
+  private async runAgyTask(
+    model: string,
+    prompt: string,
+    signal: AbortSignal,
+  ): Promise<string> {
+    const agy = this.manager.getAgyBinary();
+    if (!agy) {
+      throw new Error("Antigravity CLI(agy)가 설치되어 있지 않습니다.");
+    }
+
+    let warm: WarmAgyProcess;
+    if (this.warmAgy && !this.warmAgy.dead && this.warmAgy.model === model) {
+      warm = this.warmAgy;
+      this.warmAgy = null;
+    } else {
+      this.killWarmAgy();
+      warm = this.spawnWarmAgy(agy, model);
+    }
+
+    this.activeProc = warm.proc;
+    const onAbort = () => {
+      warm.dead = true;
+      try {
+        warm.proc.kill("SIGTERM");
+      } catch {
+        // Ignore
+      }
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+
+    try {
+      await warm.ready;
+      if (signal.aborted) {
+        throw new Error("작업이 중단되었습니다.");
+      }
+
+      const payload =
+        JSON.stringify({ event: "user", message: { content: prompt } }) + "\n";
+      warm.proc.stdin.write(payload);
+      await warm.proc.stdin.flush();
+
+      while (true) {
+        const line = await this.readNextLine(warm);
+        if (line === null) {
+          if (signal.aborted) {
+            throw new Error("작업이 중단되었습니다.");
+          }
+          const stderrText = await new Response(warm.proc.stderr).text().catch(() => "");
+          throw new Error(
+            stderrText.trim() || "Antigravity CLI 실행 중 프로세스가 종료되었습니다.",
+          );
+        }
+        let parsed: {
+          event?: string;
+          result?: { status?: string; response?: string; error?: string };
+        };
+        try {
+          parsed = JSON.parse(line);
+        } catch {
+          continue;
+        }
+        if (parsed.event === "result") {
+          if (parsed.result?.status && parsed.result.status !== "SUCCESS") {
+            throw new Error(
+              parsed.result.error || `Antigravity 실행 실패 (${parsed.result.status})`,
+            );
+          }
+          return (parsed.result?.response ?? "").trim() || "완료되었습니다.";
+        }
+      }
+    } finally {
+      signal.removeEventListener("abort", onAbort);
+      if (this.activeProc === warm.proc) {
+        this.activeProc = null;
+      }
+      // Recycle session after each task to prevent screenshot accumulation inside Ultra quota
+      warm.dead = true;
+      try {
+        warm.proc.stdin.end();
+      } catch {
+        // Ignore
+      }
+      try {
+        warm.proc.kill("SIGTERM");
+      } catch {
+        // Ignore
+      }
+      if (!this.disposed) {
+        setTimeout(() => {
+          const sel = this.manager.getSelection();
+          if (sel.actionProvider === "antigravity") {
+            this.prewarmAgy(sel.actionModel, sel.actionEffort);
+          }
+        }, 120);
+      }
+    }
+  }
+
+  private async runClaudeTask(
+    model: string,
+    effort: "low" | "medium" | "high",
+    prompt: string,
+    signal: AbortSignal,
+  ): Promise<string> {
+    const claude = this.manager.getClaudeBinary();
+    if (!claude) {
+      throw new Error("Claude CLI(claude)가 설치되어 있지 않습니다.");
+    }
+    mkdirSync(this.manager.claudeWorkspace, { recursive: true });
+
+    const proc = Bun.spawn(
+      [
+        claude,
+        "-p",
+        prompt,
+        "--output-format",
+        "stream-json",
+        "--verbose",
+        "--tools",
+        "",
+        "--strict-mcp-config",
+        "--mcp-config",
+        this.manager.claudeMcpConfigPath,
+        "--system-prompt",
+        SOFTDIVE_CLI_SYSTEM_PROMPT,
+        "--dangerously-skip-permissions",
+        "--effort",
+        effort,
+        "--model",
+        model,
+      ],
+      {
+        env: {
+          ...process.env,
+          HOME: this.manager.claudeHome,
+          CLAUDE_CONFIG_DIR: this.manager.claudeHome,
+        },
+        cwd: this.manager.claudeWorkspace,
+        stdout: "pipe",
+        stderr: "pipe",
+      },
+    );
+
+    this.activeProc = proc;
+    const onAbort = () => {
+      try {
+        proc.kill("SIGTERM");
+      } catch {
+        // Ignore
+      }
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+
+    try {
+      const reader = proc.stdout.getReader();
+      const decoder = new TextDecoder();
+      let buf = "";
+      let finalResult = "";
+      let lastError = "";
+
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buf += decoder.decode(value, { stream: true });
+        let nl: number;
+        while ((nl = buf.indexOf("\n")) >= 0) {
+          const line = buf.slice(0, nl).trim();
+          buf = buf.slice(nl + 1);
+          if (!line) continue;
+          try {
+            const obj = JSON.parse(line) as {
+              type?: string;
+              is_error?: boolean;
+              result?: string;
+              error?: string;
+            };
+            if (obj.type === "result") {
+              if (obj.is_error) {
+                lastError = obj.result || obj.error || "Claude 실행 실패";
+              } else if (typeof obj.result === "string") {
+                finalResult = obj.result.trim();
+              }
+            }
+          } catch {
+            // Ignore non-JSON lines
+          }
+        }
+      }
+
+      const code = await proc.exited;
+      if (signal.aborted) {
+        throw new Error("작업이 중단되었습니다.");
+      }
+      if (lastError) {
+        throw new Error(lastError);
+      }
+      if (code !== 0 && !finalResult) {
+        const stderrText = await new Response(proc.stderr).text().catch(() => "");
+        throw new Error(
+          stderrText.trim() || `Claude CLI가 종료 코드 ${code}(으)로 실패했습니다.`,
+        );
+      }
+      return finalResult || "완료되었습니다.";
+    } finally {
+      signal.removeEventListener("abort", onAbort);
+      if (this.activeProc === proc) {
+        this.activeProc = null;
+      }
+    }
+  }
+
+  public dispose(): void {
+    this.disposed = true;
+    this.killWarmAgy();
+    if (this.activeProc) {
+      try {
+        this.activeProc.kill("SIGTERM");
+      } catch {
+        // Ignore
+      }
+      this.activeProc = null;
+    }
+  }
+}

@@ -6,22 +6,15 @@
   <title>Softdive 설정</title>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
-    html {
+    html, body {
       width: 100%;
       height: 100%;
       overflow: hidden;
     }
     body {
-      width: 100%;
-      height: 100%;
       overflow-x: hidden;
       overflow-y: auto;
-      -webkit-overflow-scrolling: touch;
-      background:
-        radial-gradient(ellipse 75% 55% at 10% 0%, rgba(186, 230, 253, 0.36), transparent 60%),
-        radial-gradient(ellipse 65% 50% at 92% 96%, rgba(167, 243, 208, 0.28), transparent 60%),
-        rgba(242, 245, 249, 0.88);
-      background-attachment: fixed;
+      background: rgba(246, 247, 249, 0.56);
       font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Apple SD Gothic Neo", sans-serif;
       color: #0F172A;
       -webkit-font-smoothing: antialiased;
@@ -29,26 +22,25 @@
       line-height: 1.3;
     }
 
-    ::-webkit-scrollbar {
-      width: 6px;
-    }
-    ::-webkit-scrollbar-track {
-      background: transparent;
-    }
+    ::-webkit-scrollbar { width: 6px; }
+    ::-webkit-scrollbar-track { background: transparent; }
     ::-webkit-scrollbar-thumb {
-      background: rgba(15, 23, 42, 0.18);
+      background: rgba(15, 23, 42, 0.16);
       border-radius: 9999px;
     }
-    ::-webkit-scrollbar-thumb:hover {
-      background: rgba(15, 23, 42, 0.30);
+    ::-webkit-scrollbar-thumb:hover { background: rgba(15, 23, 42, 0.28); }
+
+    :focus-visible {
+      outline: 2px solid #0D9488;
+      outline-offset: 2px;
     }
 
     .shell {
       min-height: 100%;
-      padding: 28px 16px 12px;
+      padding: 30px 16px 8px;
       display: flex;
       flex-direction: column;
-      gap: 8px;
+      gap: 7px;
     }
 
     /* Header */
@@ -57,351 +49,605 @@
       align-items: center;
       justify-content: space-between;
       padding: 0 2px;
-      -webkit-app-region: drag;
     }
     .brand {
       display: flex;
       align-items: center;
-      gap: 9px;
+      gap: 8px;
     }
     .brand-title {
-      font-size: 16px;
+      font-size: 15px;
       font-weight: 700;
       letter-spacing: -0.02em;
       color: #0F172A;
     }
-    .status-pill {
+    .conn-state {
       display: inline-flex;
       align-items: center;
       gap: 6px;
-      padding: 4px 10px;
-      border-radius: 9999px;
       font-size: 12px;
-      font-weight: 600;
-      background: rgba(255, 255, 255, 0.72);
-      border: 0.75px solid rgba(255, 255, 255, 0.92);
-      box-shadow: 0 2px 8px rgba(15, 23, 42, 0.06);
+      font-weight: 500;
       color: #334155;
+      white-space: nowrap;
     }
     .status-dot {
       width: 7px;
       height: 7px;
       border-radius: 9999px;
       background: #94A3B8;
+      flex-shrink: 0;
     }
     .status-dot.ok { background: #10B981; }
-    .status-dot.warn { background: #F59E0B; }
+    .status-dot.warn { background: #D97706; }
 
-    /* Apple Liquid Glass Cards (neutral depth + bright specular rim, zero dark-glow halos) */
+    /* Native-style Segmented 2-tab bar */
+    .tabs {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 2px;
+      padding: 2px;
+      border-radius: 9px;
+      background: rgba(15, 23, 42, 0.07);
+    }
+    .tab-btn {
+      height: 27px;
+      border: none;
+      border-radius: 7px;
+      background: transparent;
+      font-family: inherit;
+      font-size: 12.5px;
+      font-weight: 600;
+      color: #475569;
+      cursor: pointer;
+      transition: background 140ms ease, color 140ms ease;
+    }
+    .tab-btn:hover { color: #0F172A; }
+    .tab-btn.active {
+      background: #FFFFFF;
+      color: #0F172A;
+      box-shadow: 0 1px 2px rgba(15, 23, 42, 0.12);
+    }
+
+    main {
+      display: flex;
+      flex-direction: column;
+      flex: 1;
+    }
+
+    .tab-panel {
+      display: none;
+      flex-direction: column;
+      gap: 7px;
+    }
+    .tab-panel.active {
+      display: flex;
+    }
+
+    /* Section labels */
+    .section-group {
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      z-index: 10;
+    }
+    .section-group.has-open-popover { z-index: 40; }
+    .section-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 4px 4px;
+    }
+    .section-label {
+      font-size: 12px;
+      font-weight: 600;
+      color: #475569;
+    }
+
+    /* Clean native-style grouped list cards (single border elevation) */
     .card {
-      background: rgba(255, 255, 255, 0.74);
-      -webkit-backdrop-filter: blur(22px) saturate(175%);
-      backdrop-filter: blur(22px) saturate(175%);
-      border-radius: 16px;
-      border: 0.75px solid rgba(255, 255, 255, 0.92);
-      box-shadow:
-        0 8px 22px rgba(15, 23, 42, 0.06),
-        0 1px 2px rgba(15, 23, 42, 0.04),
-        inset 0 1px 0 rgba(255, 255, 255, 0.96);
+      background: rgba(255, 255, 255, 0.78);
+      border-radius: 12px;
+      border: 0.75px solid rgba(15, 23, 42, 0.10);
+      padding: 0 13px;
+    }
+    .card.padded {
       padding: 10px 13px;
     }
 
-    .card-head {
+    /* Default model rows */
+    .model-row {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      margin-bottom: 7px;
+      gap: 8px;
+      min-height: 40px;
+      padding: 5px 0;
     }
-    .card-title {
+    .model-row + .model-row {
+      border-top: 0.5px solid rgba(15, 23, 42, 0.08);
+    }
+    .model-row-label {
+      display: flex;
+      flex-direction: column;
+      gap: 1px;
+      min-width: 0;
+      flex: 1;
+    }
+    .model-row-title {
+      font-size: 13px;
+      font-weight: 600;
+      color: #0F172A;
+      white-space: nowrap;
+    }
+    .model-row-sub {
       font-size: 12px;
-      font-weight: 700;
       color: #475569;
-    }
-    .card-sub {
-      font-size: 12px;
-      color: #64748B;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
     }
 
-    /* Key fields */
-    .key-label-row {
+    .control-pair {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      flex-shrink: 0;
+    }
+    .picker-wrap {
+      position: relative;
+      display: inline-flex;
+    }
+
+    /* Triggers */
+    .model-trigger, .effort-trigger {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      height: 28px;
+      padding: 0 8px;
+      border-radius: 7px;
+      border: 0.75px solid rgba(15, 23, 42, 0.13);
+      background: #FFFFFF;
+      color: #0F172A;
+      font-family: inherit;
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: border-color 120ms ease, background 120ms ease;
+    }
+    .model-trigger { max-width: 158px; }
+    .effort-trigger {
+      background: rgba(15, 23, 42, 0.045);
+      border-color: rgba(15, 23, 42, 0.10);
+      color: #334155;
+      padding: 0 7px;
+    }
+    .model-trigger:hover, .effort-trigger:hover {
+      border-color: rgba(15, 23, 42, 0.28);
+      background: #F1F5F9;
+    }
+    .model-trigger-label {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .model-icon-slot {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+    .warn-icon { width: 13px; height: 13px; flex-shrink: 0; }
+    .caret-icon { width: 12px; height: 12px; color: #64748B; flex-shrink: 0; }
+
+    /* Plain voice readout (no fake clickable pill!) */
+    .voice-readout {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      font-weight: 500;
+      color: #334155;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+
+    /* Popovers anchored directly under each trigger */
+    .popover {
+      position: absolute;
+      top: calc(100% + 4px);
+      right: 0;
+      width: 244px;
+      max-height: 256px;
+      overflow-y: auto;
+      background: #FFFFFF;
+      border: 0.75px solid rgba(15, 23, 42, 0.13);
+      border-radius: 10px;
+      box-shadow: 0 12px 28px rgba(15, 23, 42, 0.16), 0 2px 6px rgba(15, 23, 42, 0.06);
+      padding: 5px;
+      z-index: 50;
+      display: none;
+    }
+    .popover.effort-pop { width: 152px; padding: 4px; }
+    .popover.menu-pop {
+      width: 148px;
+      padding: 4px;
+      top: auto;
+      bottom: calc(100% + 4px);
+      right: 0;
+    }
+    .popover.add-pop {
+      width: 196px;
+      padding: 4px;
+      top: auto;
+      bottom: calc(100% + 6px);
+      left: 0;
+      right: auto;
+    }
+    .popover.open { display: block; }
+    .pop-sep {
+      height: 1px;
+      background: rgba(15, 23, 42, 0.08);
+      margin: 4px 4px;
+    }
+    .pop-header {
+      font-size: 12px;
+      font-weight: 600;
+      color: #64748B;
+      padding: 4px 8px 3px;
+    }
+    .pop-group-label {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      margin-bottom: 5px;
+      font-size: 12px;
+      font-weight: 600;
+      color: #475569;
+      padding: 5px 8px 2px;
     }
-    .key-label {
+    .pop-group + .pop-group {
+      margin-top: 4px;
+      padding-top: 4px;
+      border-top: 0.5px solid rgba(15, 23, 42, 0.07);
+    }
+    .pop-item {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      border: none;
+      background: transparent;
+      border-radius: 7px;
+      padding: 6px 8px;
+      font-family: inherit;
       font-size: 12.5px;
+      font-weight: 500;
+      color: #0F172A;
+      text-align: left;
+      cursor: pointer;
+    }
+    .pop-item:hover:not(:disabled),
+    .pop-item:focus-visible:not(:disabled) {
+      background: rgba(15, 23, 42, 0.06);
+      outline: none;
+    }
+    .pop-item.selected {
+      background: rgba(13, 148, 136, 0.10);
+      color: #0F766E;
+      font-weight: 600;
+    }
+    .pop-item.danger {
+      color: #B91C1C;
+    }
+    .pop-item.danger:hover:not(:disabled),
+    .pop-item.danger:focus-visible:not(:disabled) {
+      background: rgba(185, 28, 28, 0.08);
+    }
+    .pop-item.pop-add-link {
+      color: #0F766E;
+      font-weight: 600;
+      justify-content: flex-start;
+      gap: 6px;
+    }
+    .pop-item:disabled {
+      color: #94A3B8;
+      cursor: not-allowed;
+    }
+    .pop-item-left {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      min-width: 0;
+    }
+    .pop-tag {
+      font-size: 12px;
+      font-weight: 500;
+      color: #475569;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    .pop-tag.warn { color: #92400E; font-weight: 600; }
+    .check-icon { width: 13px; height: 13px; color: #0F766E; flex-shrink: 0; }
+
+    /* Provider rows */
+    .prov-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 6px 0;
+    }
+    .prov-row + .prov-row {
+      border-top: 0.5px solid rgba(15, 23, 42, 0.08);
+    }
+    .prov-icon {
+      width: 30px;
+      height: 30px;
+      border-radius: 8px;
+      background: rgba(15, 23, 42, 0.04);
+      border: 0.75px solid rgba(15, 23, 42, 0.06);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+    .prov-info { flex: 1; min-width: 0; }
+    .prov-name-row {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .prov-name {
+      font-size: 13px;
       font-weight: 600;
       color: #0F172A;
     }
-    .badge {
+    .prov-sub {
+      margin-top: 1px;
       font-size: 12px;
-      font-weight: 600;
-      padding: 2px 8px;
-      border-radius: 9999px;
+      color: #475569;
+      overflow: hidden;
+      text-overflow: ellipsis;
       white-space: nowrap;
     }
-    .badge.ok {
-      background: rgba(16, 185, 129, 0.14);
-      color: #047857;
+    .prov-sub.warn { color: #92400E; }
+    .prov-sub.ok { color: #047857; }
+    .prov-actions {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      flex-shrink: 0;
     }
-    .badge.miss {
-      background: rgba(245, 158, 11, 0.16);
-      color: #B45309;
-    }
-    .badge.opt {
-      background: rgba(15, 23, 42, 0.06);
+    .prov-empty {
+      padding: 13px 0;
+      font-size: 12.5px;
       color: #475569;
+      text-align: center;
+    }
+    .prov-footer {
+      display: flex;
+      align-items: center;
+      justify-content: flex-start;
+      margin-top: 5px;
+    }
+    .btn-add {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      height: 28px;
+      padding: 0 11px;
+      border-radius: 8px;
+      border: 0.75px solid rgba(15, 23, 42, 0.14);
+      background: #FFFFFF;
+      color: #0F172A;
+      font-family: inherit;
+      font-size: 12.5px;
+      font-weight: 600;
+      line-height: 1;
+      cursor: pointer;
+      transition: background 110ms ease, border-color 110ms ease;
+    }
+    .btn-add:hover:not(:disabled) {
+      background: #F1F5F9;
+      border-color: rgba(15, 23, 42, 0.24);
+    }
+    .btn-add:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
+    .icon-menu-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 28px;
+      height: 26px;
+      border-radius: 7px;
+      border: none;
+      background: transparent;
+      color: #475569;
+      cursor: pointer;
+      flex-shrink: 0;
+      transition: background 110ms ease, color 110ms ease;
+    }
+    .icon-menu-btn:hover,
+    .icon-menu-btn[aria-expanded="true"] {
+      background: rgba(15, 23, 42, 0.07);
+      color: #0F172A;
+    }
+
+    /* Key Drawer */
+    .key-drawer {
+      display: none;
+      padding: 8px 0 10px;
+      border-top: 0.5px solid rgba(15, 23, 42, 0.08);
+      flex-direction: column;
+      gap: 6px;
+    }
+    .key-drawer.open { display: flex; }
+    .key-field-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .key-field-label {
+      font-size: 12px;
+      font-weight: 600;
+      color: #334155;
     }
     .input-row {
       display: flex;
       align-items: center;
       gap: 6px;
     }
-    input[type="password"], input[type="number"] {
-      height: 30px;
-      border-radius: 9px;
-      border: 0.75px solid rgba(15, 23, 42, 0.14);
-      background: rgba(255, 255, 255, 0.88);
-      padding: 0 10px;
-      font-family: inherit;
-      font-size: 12.5px;
-      color: #0F172A;
-      outline: none;
-      transition: border-color 140ms ease, background 140ms ease;
-    }
     input[type="password"] {
       flex: 1;
       min-width: 0;
-    }
-    input[type="password"]::placeholder {
-      color: #64748B;
-    }
-    input[type="password"]:focus, input[type="number"]:focus {
-      border-color: #0F766E;
+      height: 28px;
+      border-radius: 7px;
+      border: 0.75px solid rgba(15, 23, 42, 0.16);
       background: #FFFFFF;
-    }
-
-    /* Disclosure for optional Live key */
-    .disclosure {
-      margin-top: 9px;
-      padding-top: 8px;
-      border-top: 0.5px solid rgba(15, 23, 42, 0.08);
-    }
-    .disclosure > summary {
-      list-style: none;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      cursor: pointer;
-      user-select: none;
-      -webkit-user-select: none;
+      padding: 0 9px;
+      font-family: inherit;
       font-size: 12px;
-      font-weight: 600;
-      color: #475569;
-      padding: 1px 0;
+      color: #0F172A;
+      transition: border-color 120ms ease;
     }
-    .disclosure > summary::-webkit-details-marker {
+    input[type="password"]::placeholder { color: #64748B; }
+    input[type="password"]:focus { border-color: #0D9488; }
+    .key-error {
+      font-size: 12px;
+      color: #991B1B;
       display: none;
     }
-    .summary-left {
-      display: inline-flex;
-      align-items: center;
-      gap: 5px;
+    .key-error.show { display: block; }
+
+    /* Badges & Buttons (WCAG AA >= 4.5:1 verified) */
+    .badge {
+      font-size: 12px;
+      font-weight: 600;
+      padding: 2px 7px;
+      border-radius: 9999px;
+      white-space: nowrap;
     }
-    .chevron {
-      width: 14px;
-      height: 14px;
-      color: #64748B;
-      transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
-    }
-    .disclosure[open] .chevron {
-      transform: rotate(90deg);
-    }
-    .disclosure-body {
-      margin-top: 7px;
-    }
+    .badge.ok { background: rgba(16, 185, 129, 0.13); color: #065F46; }
+    .badge.miss { background: rgba(245, 158, 11, 0.15); color: #92400E; }
 
     .btn {
       display: inline-flex;
       align-items: center;
       justify-content: center;
       flex-shrink: 0;
-      height: 30px;
-      padding: 0 12px;
-      border-radius: 9px;
-      border: none;
+      height: 26px;
+      padding: 0 9px;
+      border-radius: 7px;
+      border: 0.75px solid rgba(15, 23, 42, 0.12);
+      background: #FFFFFF;
+      color: #0F172A;
       font-family: inherit;
       font-size: 12px;
-      font-weight: 600;
+      font-weight: 500;
       line-height: 1;
       cursor: pointer;
       white-space: nowrap;
-      transition: transform 110ms ease, filter 120ms ease, background 120ms ease;
+      transition: background 110ms ease, filter 110ms ease;
     }
-    .btn:active { transform: scale(0.96); }
+    .btn:hover:not(:disabled) { background: #F1F5F9; }
+    .btn:disabled { opacity: 0.55; cursor: not-allowed; }
     .btn-primary {
       background: #0F172A;
+      border-color: #0F172A;
       color: #F8FAFC;
-      box-shadow: 0 2px 6px rgba(15, 23, 42, 0.14);
+      font-weight: 600;
     }
-    .btn-primary:hover { filter: brightness(1.12); }
+    .btn-primary:hover:not(:disabled) { filter: brightness(1.14); background: #0F172A; }
     .btn-subtle {
-      background: rgba(15, 23, 42, 0.07);
+      background: rgba(15, 23, 42, 0.06);
+      border-color: transparent;
       color: #334155;
     }
-    .btn-subtle:hover { background: rgba(15, 23, 42, 0.12); }
-    .btn-sm {
-      height: 24px;
-      padding: 0 10px;
-      border-radius: 7px;
-      font-size: 12px;
-    }
+    .btn-subtle:hover:not(:disabled) { background: rgba(15, 23, 42, 0.11); }
     .btn-link {
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+      min-height: 24px;
       background: transparent;
       border: none;
-      color: #475569;
+      color: #0F766E;
       font-family: inherit;
       font-size: 12px;
       font-weight: 600;
       cursor: pointer;
-      padding: 2px 4px;
+      padding: 2px 5px;
       border-radius: 6px;
-    }
-    .btn-link:hover {
-      background: rgba(15, 23, 42, 0.06);
-      color: #0F172A;
-    }
-
-    /* Budget meter */
-    .budget-top {
-      display: flex;
-      align-items: baseline;
-      justify-content: space-between;
-      margin-bottom: 6px;
-    }
-    .budget-val {
-      font-size: 13px;
-      font-weight: 700;
-      font-variant-numeric: tabular-nums;
-      color: #0F172A;
-    }
-    .meter-track {
-      height: 6px;
-      border-radius: 9999px;
-      background: rgba(15, 23, 42, 0.08);
-      overflow: hidden;
-      margin-bottom: 9px;
-    }
-    .meter-fill {
-      height: 100%;
-      border-radius: 9999px;
-      background: linear-gradient(90deg, #14B8A6 0%, #0EA5E9 100%);
-      transition: width 260ms ease;
-    }
-    .budget-row {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 8px;
-      padding-bottom: 8px;
-      border-bottom: 0.5px solid rgba(15, 23, 42, 0.08);
-    }
-    .budget-field {
-      display: flex;
-      align-items: center;
-      gap: 6px;
-      font-size: 12px;
-      font-weight: 500;
-      color: #334155;
-      min-width: 0;
-    }
-    .budget-field input {
-      width: 66px;
-      height: 27px;
-      padding: 0 8px;
-      text-align: right;
-      font-variant-numeric: tabular-nums;
-    }
-    .budget-note {
-      font-size: 12px;
-      color: #64748B;
       white-space: nowrap;
     }
+    .btn-link:hover { background: rgba(15, 23, 42, 0.06); }
+    .btn-link.muted { color: #475569; font-weight: 500; }
 
-    /* Toggle rows */
+    /* Toggles & Permissions (Tab 2) */
+    .card-title { font-size: 12.5px; font-weight: 600; color: #0F172A; }
     .row {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      padding: 6px 0;
+      gap: 12px;
+      padding: 9px 0;
     }
-    .row + .row {
-      border-top: 0.5px solid rgba(15, 23, 42, 0.06);
-    }
-    .row-first {
-      padding-top: 8px;
-    }
-    .row-label {
-      font-size: 12.5px;
-      font-weight: 500;
-      color: #0F172A;
-    }
+    .row + .row { border-top: 0.5px solid rgba(15, 23, 42, 0.07); }
+    .row-label-group { display: flex; flex-direction: column; gap: 1px; }
+    .row-label { font-size: 13px; font-weight: 500; color: #0F172A; }
+    .row-sub { font-size: 12px; color: #475569; }
     .switch {
       position: relative;
-      width: 36px;
-      height: 21px;
+      width: 38px;
+      height: 24px;
       border-radius: 9999px;
       border: none;
-      background: rgba(15, 23, 42, 0.18);
+      background: transparent;
       cursor: pointer;
-      transition: background 180ms ease;
       flex-shrink: 0;
+      padding: 0;
     }
-    .switch.on {
-      background: #0D9488;
+    .switch::before {
+      content: "";
+      position: absolute;
+      inset: 2px 0;
+      border-radius: 9999px;
+      background: rgba(15, 23, 42, 0.20);
+      transition: background 160ms ease;
     }
+    .switch.on::before { background: #0D9488; }
     .switch::after {
       content: "";
       position: absolute;
-      top: 2px;
+      top: 4px;
       left: 2px;
-      width: 17px;
-      height: 17px;
+      width: 16px;
+      height: 16px;
       border-radius: 9999px;
       background: #FFFFFF;
-      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.22);
-      transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.22);
+      transition: transform 160ms cubic-bezier(0.22, 1, 0.36, 1);
     }
-    .switch.on::after {
-      transform: translateX(15px);
-    }
+    .switch.on::after { transform: translateX(18px); }
 
-    /* Permissions smart-collapse card */
     .perm-head {
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 8px;
     }
-    .perm-head-right {
-      display: flex;
-      align-items: center;
-      gap: 6px;
-    }
+    .perm-head-right { display: flex; align-items: center; gap: 6px; }
     .perm-rows {
       margin-top: 6px;
       padding-top: 4px;
       border-top: 0.5px solid rgba(15, 23, 42, 0.08);
     }
-    .perm-rows.collapsed {
-      display: none;
-    }
-    .perm-right {
-      display: flex;
-      align-items: center;
-      gap: 7px;
-    }
+    .perm-rows.collapsed { display: none; }
+    .perm-right { display: flex; align-items: center; gap: 7px; }
     .perm-help {
       display: flex;
       align-items: center;
@@ -414,36 +660,38 @@
     .perm-help-text {
       font-size: 12px;
       line-height: 1.35;
-      color: #64748B;
+      color: #475569;
       flex: 1;
       min-width: 0;
     }
 
-    /* Footer shortcuts */
+    /* Footer */
     .shortcuts {
       margin-top: auto;
       display: flex;
       align-items: center;
       justify-content: center;
-      gap: 10px;
+      gap: 12px;
       font-size: 12px;
       color: #475569;
-      padding: 4px 0 2px;
-      flex-wrap: wrap;
+      padding: 2px 0 0;
+      flex-wrap: nowrap;
+      white-space: nowrap;
     }
     kbd {
       font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
-      font-size: 12px;
+      font-size: 11.5px;
       font-weight: 600;
-      padding: 1px 6px;
-      border-radius: 6px;
-      background: rgba(255, 255, 255, 0.78);
-      border: 0.75px solid rgba(15, 23, 42, 0.12);
+      padding: 1px 5px;
+      border-radius: 5px;
+      background: rgba(255, 255, 255, 0.85);
+      border: 0.75px solid rgba(15, 23, 42, 0.14);
       color: #0F172A;
     }
+
     .toast {
       position: fixed;
-      bottom: 14px;
+      bottom: 12px;
       left: 50%;
       transform: translateX(-50%) translateY(10px);
       background: #0F172A;
@@ -454,19 +702,25 @@
       font-weight: 500;
       opacity: 0;
       pointer-events: none;
-      transition: opacity 180ms ease, transform 200ms ease;
+      transition: opacity 160ms ease, transform 180ms ease;
+      z-index: 60;
+      white-space: nowrap;
     }
-    .toast.show {
-      opacity: 1;
-      transform: translateX(-50%) translateY(0);
+    .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after {
+        transition-duration: 0.01ms !important;
+        animation-duration: 0.01ms !important;
+      }
     }
   </style>
 </head>
 <body>
   <div class="shell">
-    <div class="header">
+    <header class="header">
       <div class="brand">
-        <svg width="26" height="26" viewBox="0 0 26 26" fill="none" aria-hidden="true">
+        <svg width="24" height="24" viewBox="0 0 26 26" fill="none" aria-hidden="true">
           <defs>
             <linearGradient id="sdTile" x1="3" y1="2" x2="23" y2="24" gradientUnits="userSpaceOnUse">
               <stop offset="0%" stop-color="#1E293B"/>
@@ -484,136 +738,296 @@
           <circle cx="13" cy="13" r="5.6" stroke="rgba(255,255,255,0.55)" stroke-width="0.65"/>
           <path d="M9.6 10.9A4.1 4.1 0 0 1 12.6 8.9" stroke="rgba(255,255,255,0.88)" stroke-width="1.2" stroke-linecap="round"/>
         </svg>
-        <div class="brand-title">Softdive 설정</div>
+        <h1 class="brand-title">Softdive 설정</h1>
       </div>
-      <div class="status-pill">
-        <span id="connDot" class="status-dot"></span>
+      <div class="conn-state" role="status" aria-live="polite">
+        <span id="connDot" class="status-dot" aria-hidden="true"></span>
         <span id="connText">연결 대기</span>
       </div>
+    </header>
+
+    <div class="tabs" role="tablist" aria-label="설정 탭">
+      <button id="tabBtnModels" class="tab-btn active" type="button" role="tab" aria-selected="true" aria-controls="tabModels">모델</button>
+      <button id="tabBtnGeneral" class="tab-btn" type="button" role="tab" aria-selected="false" aria-controls="tabGeneral">일반</button>
     </div>
 
-    <!-- Card 1: API Keys -->
-    <div class="card">
-      <div class="card-head">
-        <div class="card-title">API 키</div>
-        <div class="card-sub">macOS 키체인 암호화 저장</div>
-      </div>
+    <main>
+      <!-- Tab 1: Models & Providers -->
+      <section id="tabModels" class="tab-panel active" role="tabpanel" aria-labelledby="tabBtnModels">
+        <div class="section-group">
+          <div class="section-head">
+            <h2 class="section-label">기본값</h2>
+          </div>
+          <div class="card">
+            <!-- Primary -->
+            <div class="model-row">
+              <div class="model-row-label">
+                <span class="model-row-title" id="primaryTitle">기본</span>
+                <span class="model-row-sub">평소 화면 조작</span>
+              </div>
+              <div class="control-pair">
+                <div class="picker-wrap">
+                  <button id="actionModelBtn" class="model-trigger" type="button" aria-haspopup="listbox" aria-expanded="false" aria-controls="actionPopover" aria-labelledby="primaryTitle actionModelLabel">
+                    <span id="actionModelIcon" class="model-icon-slot"></span>
+                    <svg id="actionWarnIcon" class="warn-icon" viewBox="0 0 16 16" fill="none" style="display:none;" aria-hidden="true">
+                      <path d="M8 2.2L14.2 13H1.8L8 2.2Z" fill="#FEF3C7" stroke="#D97706" stroke-width="1.2" stroke-linejoin="round"/>
+                      <path d="M8 6v3.2" stroke="#92400E" stroke-width="1.4" stroke-linecap="round"/>
+                      <circle cx="8" cy="11.2" r="0.8" fill="#92400E"/>
+                    </svg>
+                    <span id="actionModelLabel" class="model-trigger-label">Gemini Helium</span>
+                    <svg class="caret-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                      <path d="M4.5 6.2L8 9.8l3.5-3.6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+                    </svg>
+                  </button>
+                  <div id="actionPopover" class="popover" role="listbox" aria-label="기본 모델 선택"></div>
+                </div>
+                <div class="picker-wrap">
+                  <button id="actionEffortBtn" class="effort-trigger" type="button" aria-haspopup="listbox" aria-expanded="false" aria-controls="actionEffortPopover" aria-label="기본 모델 추론 깊이" title="추론 깊이">
+                    <span id="actionEffortLabel">낮음</span>
+                    <svg class="caret-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                      <path d="M4.5 6.2L8 9.8l3.5-3.6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+                    </svg>
+                  </button>
+                  <div id="actionEffortPopover" class="popover effort-pop" role="listbox" aria-label="기본 추론 깊이"></div>
+                </div>
+              </div>
+            </div>
 
-      <div class="key-label-row">
-        <span class="key-label">Gemini API 키 (필수)</span>
-        <span id="mainKeyBadge" class="badge miss">미설정</span>
-      </div>
-      <div class="input-row">
-        <input id="mainKeyInput" type="password" placeholder="AIza... 키 입력" autocomplete="off" />
-        <button id="saveMainKey" class="btn btn-primary" type="button">저장</button>
-        <button id="clearMainKey" class="btn btn-subtle" type="button" style="display:none;">삭제</button>
-      </div>
+            <!-- Retry / Escalation -->
+            <div class="model-row">
+              <div class="model-row-label">
+                <span class="model-row-title" id="retryTitle">재시도</span>
+                <span class="model-row-sub">정체·실패 시 전환</span>
+              </div>
+              <div class="control-pair">
+                <div class="picker-wrap">
+                  <button id="escModelBtn" class="model-trigger" type="button" aria-haspopup="listbox" aria-expanded="false" aria-controls="escPopover" aria-labelledby="retryTitle escModelLabel">
+                    <span id="escModelIcon" class="model-icon-slot"></span>
+                    <svg id="escWarnIcon" class="warn-icon" viewBox="0 0 16 16" fill="none" style="display:none;" aria-hidden="true">
+                      <path d="M8 2.2L14.2 13H1.8L8 2.2Z" fill="#FEF3C7" stroke="#D97706" stroke-width="1.2" stroke-linejoin="round"/>
+                      <path d="M8 6v3.2" stroke="#92400E" stroke-width="1.4" stroke-linecap="round"/>
+                      <circle cx="8" cy="11.2" r="0.8" fill="#92400E"/>
+                    </svg>
+                    <span id="escModelLabel" class="model-trigger-label">Gemini Carbon</span>
+                    <svg class="caret-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                      <path d="M4.5 6.2L8 9.8l3.5-3.6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+                    </svg>
+                  </button>
+                  <div id="escPopover" class="popover" role="listbox" aria-label="재시도 모델 선택"></div>
+                </div>
+                <div class="picker-wrap">
+                  <button id="escEffortBtn" class="effort-trigger" type="button" aria-haspopup="listbox" aria-expanded="false" aria-controls="escEffortPopover" aria-label="재시도 모델 추론 깊이" title="추론 깊이">
+                    <span id="escEffortLabel">낮음</span>
+                    <svg class="caret-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                      <path d="M4.5 6.2L8 9.8l3.5-3.6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+                    </svg>
+                  </button>
+                  <div id="escEffortPopover" class="popover effort-pop" role="listbox" aria-label="재시도 추론 깊이"></div>
+                </div>
+              </div>
+            </div>
 
-      <details id="liveKeyDetails" class="disclosure">
-        <summary>
-          <span class="summary-left">
-            <svg class="chevron" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-              <path d="M6 4l4 4-4 4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
-            </svg>
-            <span>무료 티어 음성 키 별도 사용 (선택)</span>
-          </span>
-          <span id="liveKeyBadge" class="badge opt">미설정</span>
-        </summary>
-        <div class="disclosure-body">
-          <div class="input-row">
-            <input id="liveKeyInput" type="password" placeholder="분리 등록 시 음성 대화 비용 $0" autocomplete="off" />
-            <button id="saveLiveKey" class="btn btn-primary" type="button">저장</button>
-            <button id="clearLiveKey" class="btn btn-subtle" type="button" style="display:none;">삭제</button>
+            <!-- Voice (plain text readout or link to key input — zero fake pill) -->
+            <div class="model-row">
+              <div class="model-row-label">
+                <span class="model-row-title">음성</span>
+                <span id="liveSubHint" class="model-row-sub">실시간 음성 입력 (무료 티어)</span>
+              </div>
+              <div id="voiceReadout" class="voice-readout">
+                <span id="voiceDot" class="status-dot" aria-hidden="true"></span>
+                <span id="voiceText">Gemini Live 1</span>
+              </div>
+              <button id="btnGoLiveKey" class="btn-link" type="button" style="display:none;">키 등록하기 →</button>
+            </div>
           </div>
         </div>
-      </details>
-    </div>
 
-    <!-- Card 2: Budget & Toggles -->
-    <div class="card">
-      <div class="budget-top">
-        <span class="card-title">이번 달 사용량 & 동작</span>
-        <span id="budgetReadout" class="budget-val">$0.00 / $35.00</span>
-      </div>
-      <div class="meter-track">
-        <div id="meterFill" class="meter-fill" style="width: 0%;"></div>
-      </div>
-      <div class="budget-row">
-        <label class="budget-field">
-          <span>월 상한 ($)</span>
-          <input id="limitInput" type="number" min="1" max="500" step="1" value="35" />
-          <span id="warnHint" class="budget-note">경고 자동 85%</span>
-        </label>
-        <button id="saveBudget" class="btn btn-subtle btn-sm" type="button">적용</button>
-      </div>
+        <div class="section-group prov-group">
+          <div class="section-head">
+            <h2 class="section-label">프로바이더</h2>
+            <button id="btnRefreshProviders" class="btn-link muted" type="button" aria-label="프로바이더 상태 새로고침">
+              <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9M13.5 3v3.5H10" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+              <span>새로고침</span>
+            </button>
+          </div>
+          <div class="card">
+            <div id="providerList"></div>
 
-      <div class="row row-first">
-        <span class="row-label">작업 중 화면 잠금 방지</span>
-        <button id="toggleAwake" class="switch on" type="button" aria-label="작업 중 화면 잠금 방지"></button>
-      </div>
-      <div class="row">
-        <span class="row-label">질문·오류 음성까지 완전 끄기</span>
-        <button id="toggleMute" class="switch" type="button" aria-label="질문·오류 음성까지 완전 끄기"></button>
-      </div>
-    </div>
-
-    <!-- Card 3: Permissions (auto-collapses to 1 line when all 3 are granted) -->
-    <div class="card">
-      <div class="perm-head">
-        <span class="card-title">macOS 권한</span>
-        <div class="perm-head-right">
-          <span id="permSummaryBadge" class="badge miss">확인 필요</span>
-          <button id="permExpandBtn" class="btn-link" type="button" style="display:none;">자세히</button>
-        </div>
-      </div>
-      <div id="permRows" class="perm-rows">
-        <div class="row">
-          <span class="row-label">손쉬운 사용</span>
-          <div class="perm-right">
-            <span id="permAxBadge" class="badge miss">필요</span>
-            <button id="btnPermAx" class="btn btn-subtle btn-sm" type="button">설정 열기</button>
+            <div id="keyDrawer" class="key-drawer">
+              <div class="key-field-head">
+                <label class="key-field-label" for="liveKeyInput">AI Studio 무료 키</label>
+                <button id="btnOpenAiStudio" class="btn-link" type="button">키 무료 발급 ↗</button>
+              </div>
+              <div class="input-row">
+                <input id="liveKeyInput" type="password" placeholder="AIza... 키 붙여넣기 (⌘V)" autocomplete="off" />
+                <button id="saveLiveKey" class="btn btn-primary" type="button">저장</button>
+                <button id="clearLiveKey" class="btn btn-subtle" type="button" style="display:none;">삭제</button>
+              </div>
+              <div id="keyError" class="key-error" role="alert"></div>
+            </div>
+          </div>
+          <div class="prov-footer">
+            <div class="picker-wrap">
+              <button id="btnAddProvider" class="btn-add" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="addProviderPopover">
+                <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                  <path d="M8 3.2v9.6M3.2 8h9.6" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+                </svg>
+                <span>추가</span>
+              </button>
+              <div id="addProviderPopover" class="popover add-pop" role="menu" aria-label="프로바이더 추가"></div>
+            </div>
           </div>
         </div>
-        <div class="row">
-          <span class="row-label">화면 기록</span>
-          <div class="perm-right">
-            <span id="permScreenBadge" class="badge miss">필요</span>
-            <button id="btnPermScreen" class="btn btn-subtle btn-sm" type="button">설정 열기</button>
+      </section>
+
+      <!-- Tab 2: General -->
+      <section id="tabGeneral" class="tab-panel" role="tabpanel" aria-labelledby="tabBtnGeneral">
+        <div class="section-group">
+          <div class="section-head">
+            <h2 class="section-label">동작</h2>
+          </div>
+          <div class="card padded">
+            <div class="row" style="padding-top: 2px;">
+              <div class="row-label-group">
+                <span class="row-label">웹 페이지 빠른 인식</span>
+                <span class="row-sub">화면 캡처 대신 웹 구조를 읽어 속도 향상</span>
+              </div>
+              <button id="toggleDom" class="switch on" type="button" role="switch" aria-checked="true" aria-label="웹 페이지 빠른 인식"></button>
+            </div>
+            <div class="row">
+              <div class="row-label-group">
+                <span class="row-label">작업 중 화면 잠금 방지</span>
+                <span class="row-sub">긴 작업 중 디스플레이 절전 차단</span>
+              </div>
+              <button id="toggleAwake" class="switch on" type="button" role="switch" aria-checked="true" aria-label="작업 중 화면 잠금 방지"></button>
+            </div>
+            <div class="row" style="padding-bottom: 2px;">
+              <div class="row-label-group">
+                <span class="row-label">모든 음성 안내 끄기</span>
+                <span class="row-sub">질문·오류를 상단 화면으로만 표시</span>
+              </div>
+              <button id="toggleMute" class="switch" type="button" role="switch" aria-checked="false" aria-label="모든 음성 안내 끄기"></button>
+            </div>
           </div>
         </div>
-        <div class="row">
-          <span class="row-label">마이크</span>
-          <div class="perm-right">
-            <span id="permMicBadge" class="badge miss">필요</span>
-            <button id="btnPermMic" class="btn btn-subtle btn-sm" type="button">설정 열기</button>
+
+        <div class="section-group">
+          <div class="section-head">
+            <h2 class="section-label">시스템</h2>
+          </div>
+          <div class="card padded">
+            <div class="perm-head">
+              <span class="card-title">macOS 권한</span>
+              <div class="perm-head-right">
+                <span id="permSummaryBadge" class="badge miss">확인 필요</span>
+                <button id="permExpandBtn" class="btn-link muted" type="button" aria-expanded="false" aria-controls="permRows" style="display:none;">자세히</button>
+              </div>
+            </div>
+            <div id="permRows" class="perm-rows">
+              <div class="row">
+                <span class="row-label">손쉬운 사용</span>
+                <div class="perm-right">
+                  <span id="permAxBadge" class="badge miss">필요</span>
+                  <button id="btnPermAx" class="btn btn-subtle" type="button">설정 열기</button>
+                </div>
+              </div>
+              <div class="row">
+                <span class="row-label">화면 기록</span>
+                <div class="perm-right">
+                  <span id="permScreenBadge" class="badge miss">필요</span>
+                  <button id="btnPermScreen" class="btn btn-subtle" type="button">설정 열기</button>
+                </div>
+              </div>
+              <div class="row">
+                <span class="row-label">마이크</span>
+                <div class="perm-right">
+                  <span id="permMicBadge" class="badge miss">필요</span>
+                  <button id="btnPermMic" class="btn btn-subtle" type="button">설정 열기</button>
+                </div>
+              </div>
+              <div id="permHelpRow" class="perm-help">
+                <span class="perm-help-text">권한 변경 후 반영되지 않으면 앱을 재시작해 주세요.</span>
+                <button id="btnRelaunch" class="btn btn-subtle" type="button">앱 재시작</button>
+              </div>
+            </div>
           </div>
         </div>
-        <div id="permHelpRow" class="perm-help">
-          <span class="perm-help-text">화면 기록·재빌드 후 반영이 안 되면 목록에서 삭제(-) 후 재추가하거나 재시작해 주세요.</span>
-          <button id="btnRelaunch" class="btn btn-subtle btn-sm" type="button">앱 재시작</button>
-        </div>
-      </div>
-    </div>
+      </section>
+    </main>
 
     <div class="shortcuts">
-      <span><kbd>⌥Space</kbd> 눌러 말하기</span>
+      <span><kbd>⌥Space</kbd> 말하기</span>
       <span><kbd>⌥⇧Space</kbd> 항상 듣기</span>
       <span><kbd>Esc×2</kbd> 중단</span>
     </div>
   </div>
 
-  <div id="toast" class="toast"></div>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
   <script>
     (function () {
+      var CORE_URL = "http://127.0.0.1:4789";
+      var EFFORT_LABELS = {
+        low: "낮음",
+        medium: "보통",
+        high: "높음",
+        xhigh: "최대"
+      };
+      var MODEL_HINTS = {
+        "gemini-helium": "빠름",
+        "gemini-4-carbon": "균형",
+        "gemini-4-neon": "정밀",
+        "claude-sonnet-5-5": "균형",
+        "claude-opus-5-5": "정밀",
+        "haiku": "빠름",
+        "sonnet": "균형",
+        "opus": "정밀"
+      };
+      var CHECK_SVG = '<svg class="check-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3.5 8.5l3 3 6-6.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+      var MORE_SVG = '<svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="3.5" cy="8" r="1.25" fill="currentColor"/><circle cx="8" cy="8" r="1.25" fill="currentColor"/><circle cx="12.5" cy="8" r="1.25" fill="currentColor"/></svg>';
+      var PLUS_MINI_SVG = '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 3.2v9.6M3.2 8h9.6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>';
+
       var toastTimer = null;
-      var didInitLiveDisclosure = false;
       var userExpandedPerms = false;
       var allPermsGranted = false;
+      var hybridDomEnabled = true;
+      var lastProviderJson = "";
+      var activePopoverTriggerId = null;
+      var loginPending = { antigravity: false, claude: false };
+      var liveProviderManuallyAdded = false;
+      var liveProviderHidden = false;
+
       var currentState = {
+        connected: false,
+        hasApiKey: false,
+        hasSeparateLiveKey: false,
         voiceMuted: false,
         keepAwake: true
       };
+      var providerState = {
+        selection: {
+          actionProvider: "antigravity",
+          actionModel: "gemini-helium",
+          actionEffort: "low",
+          escalationEnabled: true,
+          escalationProvider: "antigravity",
+          escalationModel: "gemini-4-carbon",
+          escalationEffort: "low"
+        },
+        live: { model: "gemini-live-1", connected: false, freeTier: false },
+        providers: []
+      };
+
+      function esc(str) {
+        return String(str == null ? "" : str)
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;")
+          .replace(/"/g, "&quot;")
+          .replace(/'/g, "&#39;");
+      }
 
       function post(msg) {
         if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.softdiveSettings) {
@@ -626,15 +1040,632 @@
         el.textContent = text;
         el.classList.add("show");
         clearTimeout(toastTimer);
-        toastTimer = setTimeout(function () {
-          el.classList.remove("show");
-        }, 1800);
+        toastTimer = setTimeout(function () { el.classList.remove("show"); }, 2200);
       }
 
-      function setBadge(id, ok, okText, missText, missCls) {
+      function setBadge(id, ok, okText, missText) {
         var el = document.getElementById(id);
-        el.className = "badge " + (ok ? "ok" : (missCls || "miss"));
+        if (!el) return;
+        el.className = "badge " + (ok ? "ok" : "miss");
         el.textContent = ok ? okText : missText;
+      }
+
+      function setSwitch(id, on) {
+        var el = document.getElementById(id);
+        if (!el) return;
+        el.classList.toggle("on", Boolean(on));
+        el.setAttribute("aria-checked", on ? "true" : "false");
+      }
+
+      function miniIconSvg(id) {
+        if (id === "antigravity") {
+          return '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3L4.5 20h3.6l1.7-4.1h4.4L15.9 20h3.6L12 3zm-1.1 9.8L12 9.9l1.1 2.9h-2.2z" fill="#0D9488"/></svg>';
+        }
+        if (id === "claude") {
+          return '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 2.5v19M2.5 12h19M5.3 5.3l13.4 13.4M18.7 5.3L5.3 18.7" stroke="#0F172A" stroke-width="2.2" stroke-linecap="round"/></svg>';
+        }
+        if (id === "gemini_live") {
+          return '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 2.5c.8 5.2 4.3 8.7 9.5 9.5-5.2.8-8.7 4.3-9.5 9.5-.8-5.2-4.3-8.7-9.5-9.5 5.2-.8 8.7-4.3 9.5-9.5z" fill="#0EA5E9"/></svg>';
+        }
+        return '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="7" stroke="#94A3B8" stroke-width="2"/><path d="M7.5 16.5l9-9" stroke="#94A3B8" stroke-width="2" stroke-linecap="round"/></svg>';
+      }
+
+      function cardIconSvg(id) {
+        if (id === "antigravity") {
+          return '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3L4.5 20h3.6l1.7-4.1h4.4L15.9 20h3.6L12 3zm-1.1 9.8L12 9.9l1.1 2.9h-2.2z" fill="#0D9488"/></svg>';
+        }
+        if (id === "claude") {
+          return '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 2.5v19M2.5 12h19M5.3 5.3l13.4 13.4M18.7 5.3L5.3 18.7" stroke="#0F172A" stroke-width="2" stroke-linecap="round"/></svg>';
+        }
+        return '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 2.5c.8 5.2 4.3 8.7 9.5 9.5-5.2.8-8.7 4.3-9.5 9.5-.8-5.2-4.3-8.7-9.5-9.5 5.2-.8 8.7-4.3 9.5-9.5z" fill="#0EA5E9"/></svg>';
+      }
+
+      function isProviderEnabled(prov) {
+        return Boolean(prov && prov.enabled !== false);
+      }
+
+      function getEnabledCliProviders() {
+        var list = providerState.providers || [];
+        var res = [];
+        for (var i = 0; i < list.length; i++) {
+          if (isProviderEnabled(list[i])) res.push(list[i]);
+        }
+        return res;
+      }
+
+      function isLiveKeyConnected() {
+        var live = providerState.live || {};
+        return Boolean(live.connected || currentState.hasSeparateLiveKey || currentState.hasApiKey);
+      }
+
+      function isLiveRowVisible(liveOk) {
+        return Boolean(liveOk || (liveProviderManuallyAdded && !liveProviderHidden));
+      }
+
+      function getUnaddedProviders(liveOk) {
+        var list = providerState.providers || [];
+        var res = [];
+        for (var i = 0; i < list.length; i++) {
+          if (!isProviderEnabled(list[i])) {
+            res.push({
+              id: list[i].id,
+              name: list[i].name,
+              installed: list[i].installed !== false
+            });
+          }
+        }
+        if (!isLiveRowVisible(liveOk)) {
+          res.push({
+            id: "gemini_live",
+            name: "Gemini Live 음성 키",
+            installed: true
+          });
+        }
+        return res;
+      }
+
+      function findProvider(id) {
+        var list = providerState.providers || [];
+        for (var i = 0; i < list.length; i++) {
+          if (list[i].id === id) return list[i];
+        }
+        return null;
+      }
+
+      function findModelEntry(provId, modelId) {
+        var prov = findProvider(provId);
+        if (prov && Array.isArray(prov.models)) {
+          for (var i = 0; i < prov.models.length; i++) {
+            if (prov.models[i].id === modelId) return prov.models[i];
+          }
+        }
+        return null;
+      }
+
+      function hasOpenPopover() {
+        return Boolean(document.querySelector(".popover.open"));
+      }
+
+      function syncHeaderPill() {
+        var dot = document.getElementById("connDot");
+        var text = document.getElementById("connText");
+        var sel = providerState.selection || {};
+        var enabledCli = getEnabledCliProviders();
+        var activeProv = findProvider(sel.actionProvider);
+
+        if (!currentState.connected) {
+          dot.className = "status-dot";
+          text.textContent = "연결 대기";
+          return;
+        }
+        if (enabledCli.length === 0) {
+          dot.className = "status-dot warn";
+          text.textContent = "프로바이더를 추가해 주세요";
+          return;
+        }
+        var label = sel.actionProvider === "claude" ? "Claude" : "Antigravity";
+        if (activeProv && activeProv.loggedIn) {
+          dot.className = "status-dot ok";
+          text.textContent = "연결됨 · " + label;
+        } else {
+          dot.className = "status-dot warn";
+          text.textContent = label + " 로그인 필요";
+        }
+      }
+
+      function closePopovers(restoreFocus) {
+        var openPops = document.querySelectorAll(".popover.open");
+        for (var i = 0; i < openPops.length; i++) {
+          openPops[i].classList.remove("open");
+        }
+        var expandedBtns = document.querySelectorAll('[aria-expanded="true"]');
+        for (var j = 0; j < expandedBtns.length; j++) {
+          var ctrlId = expandedBtns[j].getAttribute("aria-controls");
+          if (ctrlId && ctrlId !== "keyDrawer" && ctrlId !== "permRows") {
+            expandedBtns[j].setAttribute("aria-expanded", "false");
+          }
+        }
+        var groups = document.querySelectorAll(".section-group.has-open-popover");
+        for (var g = 0; g < groups.length; g++) {
+          groups[g].classList.remove("has-open-popover");
+        }
+        if (restoreFocus && activePopoverTriggerId) {
+          var trg = document.getElementById(activePopoverTriggerId);
+          if (trg) trg.focus();
+        }
+        activePopoverTriggerId = null;
+      }
+
+      function openPopoverElement(btnEl, popEl) {
+        closePopovers(false);
+        activePopoverTriggerId = btnEl.id || null;
+        popEl.classList.add("open");
+        btnEl.setAttribute("aria-expanded", "true");
+        var grp = popEl.closest(".section-group");
+        if (grp) grp.classList.add("has-open-popover");
+        var target = popEl.querySelector(".pop-item.selected:not(:disabled)") || popEl.querySelector(".pop-item:not(:disabled)");
+        if (target) target.focus();
+      }
+
+      function buildModelPopoverHTML(kind) {
+        var sel = providerState.selection || {};
+        var allList = providerState.providers || [];
+        var selectedProvId = kind === "action" ? sel.actionProvider : (sel.escalationEnabled ? sel.escalationProvider : "");
+        var list = [];
+        var hasUnaddedCli = false;
+        for (var i = 0; i < allList.length; i++) {
+          if (isProviderEnabled(allList[i]) || allList[i].id === selectedProvId) {
+            list.push(allList[i]);
+          }
+          if (!isProviderEnabled(allList[i])) {
+            hasUnaddedCli = true;
+          }
+        }
+
+        var html = "";
+        if (kind === "escalation") {
+          var isOff = !sel.escalationEnabled;
+          html += '<div class="pop-group">';
+          html += '<button class="pop-item' + (isOff ? ' selected' : '') + '" type="button" role="option" aria-selected="' + isOff + '" data-off="1">';
+          html += '<span>사용 안 함</span>' + (isOff ? CHECK_SVG : '') + '</button></div>';
+        }
+        for (var p = 0; p < list.length; p++) {
+          var prov = list[p];
+          html += '<div class="pop-group">';
+          html += '<div class="pop-group-label"><span>' + esc(prov.name) + '</span></div>';
+          var models = prov.models || [];
+          for (var m = 0; m < models.length; m++) {
+            var model = models[m];
+            var isSelected = kind === "action"
+              ? (sel.actionProvider === prov.id && sel.actionModel === model.id)
+              : (sel.escalationEnabled && sel.escalationProvider === prov.id && sel.escalationModel === model.id);
+            var disabled = !prov.loggedIn;
+            var hint = MODEL_HINTS[model.id] || model.badge || "";
+            html += '<button class="pop-item' + (isSelected ? ' selected' : '') + '" type="button" role="option" aria-selected="' + isSelected + '" data-provider="' + esc(prov.id) + '" data-model="' + esc(model.id) + '"' + (disabled ? ' disabled' : '') + '>';
+            html += '<span class="pop-item-left">' + miniIconSvg(prov.id) + '<span>' + esc(model.label) + '</span></span>';
+            if (disabled) {
+              html += '<span class="pop-tag warn">' + (prov.installed ? "로그인 필요" : "미설치") + '</span>';
+            } else if (isSelected) {
+              html += CHECK_SVG;
+            } else if (hint) {
+              html += '<span class="pop-tag">' + esc(hint) + '</span>';
+            }
+            html += '</button>';
+          }
+          html += '</div>';
+        }
+        if (hasUnaddedCli) {
+          html += '<div class="pop-sep"></div>';
+          html += '<button class="pop-item pop-add-link" type="button" data-open-add="1">' + PLUS_MINI_SVG + '<span>프로바이더 추가…</span></button>';
+        }
+        return html;
+      }
+
+      function buildEffortPopoverHTML(kind) {
+        var sel = providerState.selection || {};
+        var provId = kind === "action" ? sel.actionProvider : sel.escalationProvider;
+        var modelId = kind === "action" ? sel.actionModel : sel.escalationModel;
+        var currentEffort = kind === "action" ? (sel.actionEffort || "low") : (sel.escalationEffort || "low");
+        var entry = findModelEntry(provId, modelId);
+        var efforts = (entry && Array.isArray(entry.supportedEfforts))
+          ? entry.supportedEfforts
+          : ["low", "medium", "high"];
+
+        var html = '<div class="pop-header">추론 깊이</div>';
+        for (var i = 0; i < efforts.length; i++) {
+          var eff = efforts[i];
+          var isSelected = eff === currentEffort;
+          html += '<button class="pop-item' + (isSelected ? ' selected' : '') + '" type="button" role="option" aria-selected="' + isSelected + '" data-effort="' + esc(eff) + '">';
+          html += '<span>' + esc(EFFORT_LABELS[eff] || eff) + '</span>' + (isSelected ? CHECK_SVG : '') + '</button>';
+        }
+        return html;
+      }
+
+      function buildProviderListHTML(liveOk) {
+        var enabledCli = getEnabledCliProviders();
+        var showLive = isLiveRowVisible(liveOk);
+        var keyDrawerOpen = document.getElementById("keyDrawer").classList.contains("open");
+        var html = "";
+
+        for (var i = 0; i < enabledCli.length; i++) {
+          var prov = enabledCli[i];
+          if (prov.loggedIn) loginPending[prov.id] = false;
+          var dotCls = prov.loggedIn ? "ok" : "warn";
+          var subText = prov.loggedIn
+            ? (prov.accountLabel || "연결됨")
+            : (prov.installed ? "로그인 필요" : "CLI 미설치");
+          var subCls = prov.loggedIn ? "ok" : "warn";
+          var menuId = "provMenu-" + prov.id;
+          var menuBtnId = "provMenuBtn-" + prov.id;
+
+          html += '<div class="prov-row" data-prov-row="' + esc(prov.id) + '">';
+          html += '<div class="prov-icon" aria-hidden="true">' + cardIconSvg(prov.id) + '</div>';
+          html += '<div class="prov-info">';
+          html += '<div class="prov-name-row"><span class="status-dot ' + dotCls + '" aria-hidden="true"></span><span class="prov-name">' + esc(prov.name) + '</span></div>';
+          html += '<div class="prov-sub ' + subCls + '">' + esc(subText) + '</div>';
+          html += '</div>';
+          html += '<div class="prov-actions">';
+          if (!prov.loggedIn) {
+            var authLabel = loginPending[prov.id] ? "로그인 중…" : "로그인";
+            var authDis = (!prov.installed || loginPending[prov.id]) ? ' disabled' : '';
+            html += '<button class="btn" type="button" data-action="login" data-provider="' + esc(prov.id) + '"' + authDis + '>' + authLabel + '</button>';
+          }
+          html += '<div class="picker-wrap">';
+          html += '<button id="' + esc(menuBtnId) + '" class="icon-menu-btn" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="' + esc(menuId) + '" aria-label="' + esc(prov.name) + ' 옵션" data-action="toggle-menu" data-target="' + esc(menuId) + '">' + MORE_SVG + '</button>';
+          html += '<div id="' + esc(menuId) + '" class="popover menu-pop" role="menu" aria-label="' + esc(prov.name) + ' 옵션">';
+          if (prov.loggedIn) {
+            html += '<button class="pop-item" type="button" role="menuitem" data-action="login" data-provider="' + esc(prov.id) + '">재인증</button>';
+            html += '<button class="pop-item" type="button" role="menuitem" data-action="logout" data-provider="' + esc(prov.id) + '">로그아웃</button>';
+            html += '<div class="pop-sep"></div>';
+          }
+          html += '<button class="pop-item danger" type="button" role="menuitem" data-action="remove" data-provider="' + esc(prov.id) + '">제거</button>';
+          html += '</div></div></div></div>';
+        }
+
+        if (showLive) {
+          var liveSub = liveOk ? "연결됨" : "키 필요";
+          html += '<div class="prov-row" data-prov-row="gemini_live">';
+          html += '<div class="prov-icon" aria-hidden="true">' + cardIconSvg("gemini_live") + '</div>';
+          html += '<div class="prov-info">';
+          html += '<div class="prov-name-row"><span class="status-dot ' + (liveOk ? "ok" : "warn") + '" aria-hidden="true"></span><span class="prov-name">Gemini Live 음성 키</span></div>';
+          html += '<div class="prov-sub' + (liveOk ? "" : " warn") + '">' + esc(liveSub) + '</div>';
+          html += '</div>';
+          html += '<div class="prov-actions">';
+          if (keyDrawerOpen) {
+            html += '<button class="btn" type="button" data-action="close-key">닫기</button>';
+          } else if (liveOk) {
+            html += '<div class="picker-wrap">';
+            html += '<button id="provMenuBtn-gemini_live" class="icon-menu-btn" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="provMenu-gemini_live" aria-label="Gemini Live 음성 키 옵션" data-action="toggle-menu" data-target="provMenu-gemini_live">' + MORE_SVG + '</button>';
+            html += '<div id="provMenu-gemini_live" class="popover menu-pop" role="menu" aria-label="Gemini Live 음성 키 옵션">';
+            html += '<button class="pop-item" type="button" role="menuitem" data-action="edit-key">키 변경</button>';
+            html += '<div class="pop-sep"></div>';
+            html += '<button class="pop-item danger" type="button" role="menuitem" data-action="clear-key">키 삭제</button>';
+            html += '</div></div>';
+          } else {
+            html += '<button class="btn" type="button" data-action="edit-key">키 설정</button>';
+            html += '<div class="picker-wrap">';
+            html += '<button id="provMenuBtn-gemini_live" class="icon-menu-btn" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="provMenu-gemini_live" aria-label="Gemini Live 음성 키 옵션" data-action="toggle-menu" data-target="provMenu-gemini_live">' + MORE_SVG + '</button>';
+            html += '<div id="provMenu-gemini_live" class="popover menu-pop" role="menu" aria-label="Gemini Live 음성 키 옵션">';
+            html += '<button class="pop-item danger" type="button" role="menuitem" data-action="hide-live">제거</button>';
+            html += '</div></div>';
+          }
+          html += '</div></div>';
+        }
+
+        if (!html) {
+          html = '<div class="prov-empty">추가된 프로바이더가 없습니다. 아래 \'+ 추가\'로 연결해 주세요.</div>';
+        }
+        return html;
+      }
+
+      function buildAddProviderPopoverHTML(liveOk) {
+        var unadded = getUnaddedProviders(liveOk);
+        if (!unadded.length) return "";
+        var html = "";
+        for (var i = 0; i < unadded.length; i++) {
+          var item = unadded[i];
+          var disabled = item.id !== "gemini_live" && !item.installed;
+          html += '<button class="pop-item" type="button" role="menuitem" data-add-provider="' + esc(item.id) + '"' + (disabled ? ' disabled' : '') + '>';
+          html += '<span class="pop-item-left">' + miniIconSvg(item.id) + '<span>' + esc(item.name) + '</span></span>';
+          if (disabled) {
+            html += '<span class="pop-tag warn">미설치</span>';
+          }
+          html += '</button>';
+        }
+        return html;
+      }
+
+      function wireModelPopover(popEl, kind) {
+        var items = popEl.querySelectorAll(".pop-item");
+        for (var k = 0; k < items.length; k++) {
+          items[k].addEventListener("click", function () {
+            if (this.getAttribute("data-open-add") === "1") {
+              closePopovers(false);
+              var addBtn = document.getElementById("btnAddProvider");
+              var addPop = document.getElementById("addProviderPopover");
+              if (addBtn && !addBtn.disabled && addPop) {
+                openPopoverElement(addBtn, addPop);
+              }
+              return;
+            }
+            closePopovers(true);
+            if (this.getAttribute("data-off") === "1") {
+              patchSelection({ escalationEnabled: false });
+              return;
+            }
+            var pId = this.getAttribute("data-provider");
+            var mId = this.getAttribute("data-model");
+            if (kind === "action") {
+              patchSelection({ actionProvider: pId, actionModel: mId });
+            } else {
+              patchSelection({ escalationEnabled: true, escalationProvider: pId, escalationModel: mId });
+            }
+          });
+        }
+      }
+
+      function wireEffortPopover(popEl, kind) {
+        var items = popEl.querySelectorAll(".pop-item");
+        for (var k = 0; k < items.length; k++) {
+          items[k].addEventListener("click", function () {
+            closePopovers(true);
+            var eff = this.getAttribute("data-effort");
+            if (kind === "action") {
+              patchSelection({ actionEffort: eff });
+            } else {
+              patchSelection({ escalationEffort: eff });
+            }
+          });
+        }
+      }
+
+      function wireAddPopover(popEl) {
+        var items = popEl.querySelectorAll("[data-add-provider]");
+        for (var i = 0; i < items.length; i++) {
+          items[i].addEventListener("click", function () {
+            var id = this.getAttribute("data-add-provider");
+            closePopovers(false);
+            if (id === "gemini_live") {
+              liveProviderManuallyAdded = true;
+              liveProviderHidden = false;
+              setKeyDrawerOpen(true, true);
+              return;
+            }
+            addProvider(id);
+          });
+        }
+      }
+
+      function renderProviders(forcePopovers) {
+        var sel = providerState.selection || {};
+        var enabledCli = getEnabledCliProviders();
+        var activeProv = findProvider(sel.actionProvider);
+        var activeEntry = findModelEntry(sel.actionProvider, sel.actionModel);
+
+        if (enabledCli.length === 0) {
+          document.getElementById("actionModelIcon").innerHTML = miniIconSvg("off");
+          document.getElementById("actionModelLabel").textContent = "프로바이더 없음";
+          document.getElementById("actionWarnIcon").style.display = "inline-flex";
+          document.getElementById("actionEffortBtn").style.display = "none";
+        } else {
+          document.getElementById("actionModelIcon").innerHTML = miniIconSvg(sel.actionProvider);
+          document.getElementById("actionModelLabel").textContent = activeEntry ? activeEntry.label : (sel.actionModel || "Gemini Helium");
+          document.getElementById("actionWarnIcon").style.display = activeProv && !activeProv.loggedIn ? "inline-flex" : "none";
+          document.getElementById("actionEffortBtn").style.display = "inline-flex";
+          document.getElementById("actionEffortLabel").textContent = EFFORT_LABELS[sel.actionEffort || "low"] || "낮음";
+        }
+
+        var escProv = findProvider(sel.escalationProvider);
+        var escEntry = findModelEntry(sel.escalationProvider, sel.escalationModel);
+        var escEffBtn = document.getElementById("escEffortBtn");
+        if (sel.escalationEnabled && enabledCli.length > 0) {
+          document.getElementById("escModelIcon").innerHTML = miniIconSvg(sel.escalationProvider);
+          document.getElementById("escModelLabel").textContent = escEntry ? escEntry.label : (sel.escalationModel || "Gemini Carbon");
+          document.getElementById("escWarnIcon").style.display = escProv && !escProv.loggedIn ? "inline-flex" : "none";
+          escEffBtn.style.display = "inline-flex";
+          document.getElementById("escEffortLabel").textContent = EFFORT_LABELS[sel.escalationEffort || "low"] || "낮음";
+        } else {
+          document.getElementById("escModelIcon").innerHTML = miniIconSvg("off");
+          document.getElementById("escModelLabel").textContent = "사용 안 함";
+          document.getElementById("escWarnIcon").style.display = "none";
+          escEffBtn.style.display = "none";
+        }
+
+        // Voice row (plain readout or direct link to key drawer)
+        var liveConnected = isLiveKeyConnected();
+        document.getElementById("voiceReadout").style.display = liveConnected ? "inline-flex" : "none";
+        document.getElementById("btnGoLiveKey").style.display = liveConnected ? "none" : "inline-flex";
+        document.getElementById("voiceDot").className = "status-dot " + (liveConnected ? "ok" : "warn");
+        document.getElementById("voiceText").textContent = "Gemini Live 1";
+        document.getElementById("liveSubHint").textContent = liveConnected
+          ? "실시간 음성 연결됨 (무료 티어)"
+          : "무료 티어 키를 등록해 주세요";
+
+        // Never clobber open popover or overflow menu DOM mid-scroll / mid-click
+        if (forcePopovers || !hasOpenPopover()) {
+          document.getElementById("providerList").innerHTML = buildProviderListHTML(liveConnected);
+
+          var unadded = getUnaddedProviders(liveConnected);
+          var addBtn = document.getElementById("btnAddProvider");
+          var addPop = document.getElementById("addProviderPopover");
+          addBtn.disabled = unadded.length === 0;
+          addBtn.title = unadded.length === 0 ? "모든 프로바이더가 추가되어 있습니다" : "";
+          addPop.innerHTML = buildAddProviderPopoverHTML(liveConnected);
+          wireAddPopover(addPop);
+
+          var actionPop = document.getElementById("actionPopover");
+          actionPop.innerHTML = buildModelPopoverHTML("action");
+          wireModelPopover(actionPop, "action");
+
+          var actionEffPop = document.getElementById("actionEffortPopover");
+          actionEffPop.innerHTML = buildEffortPopoverHTML("action");
+          wireEffortPopover(actionEffPop, "action");
+
+          var escPop = document.getElementById("escPopover");
+          escPop.innerHTML = buildModelPopoverHTML("escalation");
+          wireModelPopover(escPop, "escalation");
+
+          var escEffPop = document.getElementById("escEffortPopover");
+          escEffPop.innerHTML = buildEffortPopoverHTML("escalation");
+          wireEffortPopover(escEffPop, "escalation");
+        }
+
+        syncHeaderPill();
+      }
+
+      function fetchProviders(forceRefresh) {
+        fetch(CORE_URL + "/providers" + (forceRefresh ? "?refresh=1" : ""))
+          .then(function (r) { return r.json(); })
+          .then(function (data) {
+            if (!data || !data.ok) return;
+            var serialized = JSON.stringify(data);
+            if (!forceRefresh && serialized === lastProviderJson) return;
+            lastProviderJson = serialized;
+            providerState = data;
+            renderProviders(false);
+          })
+          .catch(function () {
+            if (forceRefresh) showToast("코어에 연결할 수 없습니다");
+          });
+      }
+
+      function fetchHealthDom() {
+        fetch(CORE_URL + "/health")
+          .then(function (r) { return r.json(); })
+          .then(function (data) {
+            if (typeof data.hybridDomEnabled === "boolean") {
+              hybridDomEnabled = data.hybridDomEnabled;
+              setSwitch("toggleDom", hybridDomEnabled);
+            }
+          })
+          .catch(function () {});
+      }
+
+      function patchSelection(patch) {
+        fetch(CORE_URL + "/providers/select", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(patch)
+        })
+          .then(function (r) { return r.json(); })
+          .then(function (data) {
+            if (data && data.ok) {
+              lastProviderJson = JSON.stringify(data);
+              providerState = data;
+              renderProviders(true);
+              showToast("모델 설정 저장됨");
+            } else {
+              showToast("설정 저장 실패");
+            }
+          })
+          .catch(function () { showToast("설정 저장 실패"); });
+      }
+
+      function addProvider(provider) {
+        var prov = findProvider(provider);
+        var provName = (prov && prov.name) || provider;
+        fetch(CORE_URL + "/providers/add", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ provider: provider, startLogin: true })
+        })
+          .then(function (r) { return r.json(); })
+          .then(function (data) {
+            if (!data || !data.ok) {
+              showToast("프로바이더 추가 실패");
+              return;
+            }
+            lastProviderJson = JSON.stringify(data);
+            providerState = data;
+            if (data.loginStarted) {
+              loginPending[provider] = true;
+            }
+            renderProviders(true);
+            showToast(data.loginMessage || (provName + " 추가됨"));
+            if (data.loginStarted) {
+              setTimeout(function () {
+                loginPending[provider] = false;
+                fetchProviders(true);
+              }, 6000);
+            }
+          })
+          .catch(function () { showToast("프로바이더 추가 실패"); });
+      }
+
+      function removeProvider(provider) {
+        var prov = findProvider(provider);
+        var provName = (prov && prov.name) || provider;
+        fetch(CORE_URL + "/providers/remove", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ provider: provider })
+        })
+          .then(function (r) { return r.json(); })
+          .then(function (data) {
+            if (!data || !data.ok) {
+              showToast("프로바이더 제거 실패");
+              return;
+            }
+            loginPending[provider] = false;
+            lastProviderJson = JSON.stringify(data);
+            providerState = data;
+            renderProviders(true);
+            showToast(provName + " 목록에서 제거됨");
+          })
+          .catch(function () { showToast("프로바이더 제거 실패"); });
+      }
+
+      function startLogin(provider) {
+        loginPending[provider] = true;
+        renderProviders(true);
+        fetch(CORE_URL + "/providers/login", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ provider: provider })
+        })
+          .then(function (r) { return r.json(); })
+          .then(function (data) {
+            if (!data || !data.ok) {
+              loginPending[provider] = false;
+              renderProviders(true);
+              showToast((data && data.message) || "로그인 시작 실패");
+              return;
+            }
+            showToast(data.message || "브라우저에서 로그인을 완료해 주세요");
+            setTimeout(function () {
+              loginPending[provider] = false;
+              fetchProviders(true);
+            }, 6000);
+          })
+          .catch(function () {
+            loginPending[provider] = false;
+            renderProviders(true);
+            showToast("로그인 시작 실패");
+          });
+      }
+
+      function logoutProvider(provider) {
+        fetch(CORE_URL + "/providers/logout", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ provider: provider })
+        })
+          .then(function (r) { return r.json(); })
+          .then(function (data) {
+            showToast((data && data.message) || "로그아웃 완료");
+            fetchProviders(true);
+          })
+          .catch(function () { showToast("로그아웃 실패"); });
+      }
+
+      function setKeyDrawerOpen(open, focusInput) {
+        var drawer = document.getElementById("keyDrawer");
+        drawer.classList.toggle("open", open);
+        document.getElementById("keyError").classList.remove("show");
+        renderProviders(true);
+        if (open && focusInput) {
+          setTimeout(function () { document.getElementById("liveKeyInput").focus(); }, 40);
+        }
       }
 
       function syncPermissionDisclosure() {
@@ -642,12 +1673,40 @@
         var expandBtn = document.getElementById("permExpandBtn");
         if (allPermsGranted) {
           expandBtn.style.display = "inline-flex";
-          expandBtn.textContent = userExpandedPerms ? "접기" : "자세히";
-          permRows.classList.toggle("collapsed", !userExpandedPerms);
+          var expanded = userExpandedPerms;
+          expandBtn.textContent = expanded ? "접기" : "자세히";
+          expandBtn.setAttribute("aria-expanded", expanded ? "true" : "false");
+          permRows.classList.toggle("collapsed", !expanded);
         } else {
           expandBtn.style.display = "none";
           permRows.classList.remove("collapsed");
         }
+      }
+
+      function applyPermissions(s) {
+        var axOk = Boolean(s.permAx);
+        var screenOk = Boolean(s.permScreen);
+        var micOk = s.permMic === "authorized";
+        allPermsGranted = axOk && screenOk && micOk;
+
+        setBadge("permSummaryBadge", allPermsGranted, "모두 허용됨", "허용 필요");
+        setBadge("permAxBadge", axOk, "허용됨", "필요");
+        setBadge("permScreenBadge", screenOk, "허용됨", "필요");
+        setBadge("permMicBadge", micOk, "허용됨", s.permMic === "notDetermined" ? "요청 필요" : "필요");
+        document.getElementById("btnPermMic").textContent = s.permMic === "notDetermined" ? "권한 요청" : "설정 열기";
+        document.getElementById("permHelpRow").style.display = allPermsGranted ? "none" : "flex";
+        syncPermissionDisclosure();
+      }
+
+      function switchTab(tab) {
+        var isModels = tab === "models";
+        document.getElementById("tabBtnModels").classList.toggle("active", isModels);
+        document.getElementById("tabBtnGeneral").classList.toggle("active", !isModels);
+        document.getElementById("tabBtnModels").setAttribute("aria-selected", String(isModels));
+        document.getElementById("tabBtnGeneral").setAttribute("aria-selected", String(!isModels));
+        document.getElementById("tabModels").classList.toggle("active", isModels);
+        document.getElementById("tabGeneral").classList.toggle("active", !isModels);
+        closePopovers(false);
       }
 
       window.SoftdiveSettings = {
@@ -655,111 +1714,189 @@
           if (!s) return;
           currentState = Object.assign({}, currentState, s);
 
-          var dot = document.getElementById("connDot");
-          var text = document.getElementById("connText");
-          if (s.connected && s.hasApiKey) {
-            dot.className = "status-dot ok";
-            text.textContent = "연결됨";
-          } else if (s.connected && !s.hasApiKey) {
-            dot.className = "status-dot warn";
-            text.textContent = "API 키 필요";
-          } else {
-            dot.className = "status-dot";
-            text.textContent = "연결 대기";
-          }
-
-          setBadge("mainKeyBadge", s.hasApiKey, "설정됨", "미설정", "miss");
-          document.getElementById("mainKeyInput").placeholder = s.apiKeyMask
-            ? "저장됨 · " + s.apiKeyMask
-            : (s.hasApiKey ? "환경 변수(.env) 사용 중" : "AIza... 키 입력");
-          document.getElementById("clearMainKey").style.display = s.apiKeyMask ? "inline-flex" : "none";
-
-          var liveDetails = document.getElementById("liveKeyDetails");
-          setBadge("liveKeyBadge", s.hasSeparateLiveKey, "분리됨 ($0)", "미설정", "opt");
           document.getElementById("liveKeyInput").placeholder = s.liveKeyMask
             ? "저장됨 · " + s.liveKeyMask
-            : "분리 등록 시 음성 대화 비용 $0";
+            : "AIza... 키 붙여넣기 (⌘V)";
           document.getElementById("clearLiveKey").style.display = s.liveKeyMask ? "inline-flex" : "none";
-          if (!didInitLiveDisclosure) {
-            didInitLiveDisclosure = true;
-            if (s.hasSeparateLiveKey) {
-              liveDetails.open = true;
-            }
-          }
 
-          var used = Number(s.monthlyUsd || 0);
-          var limit = Math.max(1, Number(s.limitUsd || 35));
-          var warn = Math.min(limit, Math.round(limit * 0.85));
-          document.getElementById("budgetReadout").textContent = "$" + used.toFixed(2) + " / $" + limit.toFixed(2);
-          document.getElementById("meterFill").style.width = Math.min(100, (used / limit) * 100).toFixed(1) + "%";
-          if (document.activeElement !== document.getElementById("limitInput")) {
-            document.getElementById("limitInput").value = limit;
-            document.getElementById("warnHint").textContent = "경고 자동 $" + warn;
-          }
+          setSwitch("toggleAwake", Boolean(s.keepAwake));
+          setSwitch("toggleMute", Boolean(s.voiceMuted));
 
-          document.getElementById("toggleAwake").classList.toggle("on", Boolean(s.keepAwake));
-          document.getElementById("toggleMute").classList.toggle("on", Boolean(s.voiceMuted));
-
-          var axOk = Boolean(s.permAx);
-          var screenOk = Boolean(s.permScreen);
-          var micOk = s.permMic === "authorized";
-          allPermsGranted = axOk && screenOk && micOk;
-
-          setBadge("permSummaryBadge", allPermsGranted, "모두 허용됨", "허용 필요", "miss");
-          setBadge("permAxBadge", axOk, "허용됨", "필요", "miss");
-          setBadge("permScreenBadge", screenOk, "허용됨", "필요", "miss");
-          setBadge("permMicBadge", micOk, "허용됨", s.permMic === "notDetermined" ? "요청 필요" : "필요", "miss");
-          document.getElementById("btnPermMic").textContent = s.permMic === "notDetermined" ? "권한 요청" : "설정 열기";
-          document.getElementById("permHelpRow").style.display = allPermsGranted ? "none" : "flex";
-          syncPermissionDisclosure();
+          applyPermissions(s);
+          // Update voice row & provider list without clobbering open popovers
+          renderProviders(false);
         },
+        renderPermissions: function (s) {
+          if (!s) return;
+          applyPermissions(s);
+        },
+        setProviders: function (data) {
+          if (data) {
+            lastProviderJson = JSON.stringify(data);
+            providerState = data;
+            renderProviders(true);
+          }
+        },
+        switchTab: switchTab,
         toast: showToast
       };
 
-      document.getElementById("permExpandBtn").addEventListener("click", function () {
-        userExpandedPerms = !userExpandedPerms;
-        syncPermissionDisclosure();
+      function togglePopover(btnId, popId) {
+        document.getElementById(btnId).addEventListener("click", function (e) {
+          e.stopPropagation();
+          if (this.disabled) return;
+          var pop = document.getElementById(popId);
+          var willOpen = !pop.classList.contains("open");
+          closePopovers(false);
+          if (willOpen) {
+            openPopoverElement(this, pop);
+          }
+        });
+      }
+
+      document.getElementById("tabBtnModels").addEventListener("click", function () { switchTab("models"); });
+      document.getElementById("tabBtnGeneral").addEventListener("click", function () { switchTab("general"); });
+      document.querySelector(".tabs").addEventListener("keydown", function (e) {
+        if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+          e.preventDefault();
+          var nextTab = document.getElementById("tabBtnModels").classList.contains("active") ? "general" : "models";
+          switchTab(nextTab);
+          document.getElementById(nextTab === "models" ? "tabBtnModels" : "tabBtnGeneral").focus();
+        }
       });
 
-      document.getElementById("saveMainKey").addEventListener("click", function () {
-        var inp = document.getElementById("mainKeyInput");
-        var v = inp.value.trim();
-        if (!v) return;
-        inp.value = "";
-        post({ type: "save_api_key", value: v });
-        showToast("Gemini API 키 저장됨");
+      togglePopover("actionModelBtn", "actionPopover");
+      togglePopover("actionEffortBtn", "actionEffortPopover");
+      togglePopover("escModelBtn", "escPopover");
+      togglePopover("escEffortBtn", "escEffortPopover");
+      togglePopover("btnAddProvider", "addProviderPopover");
+
+      document.getElementById("providerList").addEventListener("click", function (e) {
+        var btn = e.target.closest("[data-action]");
+        if (!btn) return;
+        var action = btn.getAttribute("data-action");
+        var provider = btn.getAttribute("data-provider");
+
+        if (action === "toggle-menu") {
+          e.stopPropagation();
+          var menuId = btn.getAttribute("data-target");
+          var menuEl = menuId ? document.getElementById(menuId) : null;
+          if (!menuEl) return;
+          var willOpen = !menuEl.classList.contains("open");
+          closePopovers(false);
+          if (willOpen) {
+            openPopoverElement(btn, menuEl);
+          }
+          return;
+        }
+        if (action === "login" && provider) {
+          closePopovers(false);
+          startLogin(provider);
+          return;
+        }
+        if (action === "logout" && provider) {
+          closePopovers(false);
+          logoutProvider(provider);
+          return;
+        }
+        if (action === "remove" && provider) {
+          closePopovers(false);
+          removeProvider(provider);
+          return;
+        }
+        if (action === "edit-key") {
+          closePopovers(false);
+          setKeyDrawerOpen(true, true);
+          return;
+        }
+        if (action === "close-key") {
+          setKeyDrawerOpen(false, false);
+          return;
+        }
+        if (action === "clear-key") {
+          closePopovers(false);
+          post({ type: "clear_live_key" });
+          showToast("음성 키 삭제됨");
+          setTimeout(function () { fetchProviders(true); }, 600);
+          return;
+        }
+        if (action === "hide-live") {
+          closePopovers(false);
+          liveProviderHidden = true;
+          liveProviderManuallyAdded = false;
+          setKeyDrawerOpen(false, false);
+          showToast("Gemini Live 음성 키 목록에서 제거됨");
+          return;
+        }
       });
 
-      document.getElementById("clearMainKey").addEventListener("click", function () {
-        post({ type: "clear_api_key" });
-        showToast("키체인 API 키 삭제됨");
+      document.addEventListener("keydown", function (e) {
+        var openPop = document.querySelector(".popover.open");
+        if (!openPop) return;
+        if (e.key === "Escape") {
+          e.preventDefault();
+          closePopovers(true);
+          return;
+        }
+        if (e.key === "ArrowDown" || e.key === "ArrowUp" || e.key === "Home" || e.key === "End") {
+          e.preventDefault();
+          var options = Array.prototype.slice.call(openPop.querySelectorAll(".pop-item:not(:disabled), [role=\"menuitem\"]:not(:disabled), [role=\"option\"]:not(:disabled)"));
+          if (!options.length) return;
+          var idx = options.indexOf(document.activeElement);
+          if (e.key === "Home") idx = 0;
+          else if (e.key === "End") idx = options.length - 1;
+          else if (e.key === "ArrowDown") idx = idx < 0 ? 0 : (idx + 1) % options.length;
+          else idx = idx <= 0 ? options.length - 1 : idx - 1;
+          options[idx].focus();
+        }
+      });
+
+      document.addEventListener("click", function (e) {
+        if (!e.target.closest(".popover") && !e.target.closest(".model-trigger") && !e.target.closest(".effort-trigger") && !e.target.closest(".icon-menu-btn") && !e.target.closest(".btn-add")) {
+          closePopovers(false);
+        }
+      });
+
+      document.getElementById("btnRefreshProviders").addEventListener("click", function () {
+        fetchProviders(true);
+        showToast("상태 새로고침됨");
+      });
+
+      document.getElementById("btnGoLiveKey").addEventListener("click", function () {
+        liveProviderManuallyAdded = true;
+        liveProviderHidden = false;
+        setKeyDrawerOpen(true, true);
+      });
+      document.getElementById("btnOpenAiStudio").addEventListener("click", function () {
+        post({ type: "open_url", url: "https://aistudio.google.com/apikey" });
       });
 
       document.getElementById("saveLiveKey").addEventListener("click", function () {
         var inp = document.getElementById("liveKeyInput");
+        var err = document.getElementById("keyError");
         var v = inp.value.trim();
-        if (!v) return;
+        if (!v) {
+          err.textContent = "API 키를 입력해 주세요.";
+          err.classList.add("show");
+          inp.focus();
+          return;
+        }
+        if (v.length < 16 || v.indexOf("AIza") !== 0) {
+          err.textContent = "AI Studio 키는 보통 'AIza'로 시작합니다. 키를 다시 확인해 주세요.";
+          err.classList.add("show");
+          inp.focus();
+          return;
+        }
+        err.classList.remove("show");
         inp.value = "";
         post({ type: "save_live_key", value: v });
-        showToast("무료 티어 Live 키 저장됨");
+        showToast("음성 키 저장됨");
+        setTimeout(function () { fetchProviders(true); }, 600);
       });
-
       document.getElementById("clearLiveKey").addEventListener("click", function () {
         post({ type: "clear_live_key" });
-        showToast("Live 키 삭제됨");
-      });
-
-      document.getElementById("limitInput").addEventListener("input", function () {
-        var l = Math.max(1, Number(this.value || 35));
-        var w = Math.min(l, Math.round(l * 0.85));
-        document.getElementById("warnHint").textContent = "경고 자동 $" + w;
-      });
-
-      document.getElementById("saveBudget").addEventListener("click", function () {
-        var l = Math.max(1, Number(document.getElementById("limitInput").value || 35));
-        var w = Math.min(l, Math.round(l * 0.85));
-        post({ type: "save_budget", warnUsd: w, limitUsd: l });
-        showToast("월 상한 $" + l + " 적용됨 (경고 $" + w + ")");
+        showToast("음성 키 삭제됨");
+        setTimeout(function () { fetchProviders(true); }, 600);
       });
 
       document.getElementById("toggleAwake").addEventListener("click", function () {
@@ -768,7 +1905,30 @@
       document.getElementById("toggleMute").addEventListener("click", function () {
         post({ type: "toggle", key: "voiceMuted", value: !currentState.voiceMuted });
       });
+      document.getElementById("toggleDom").addEventListener("click", function () {
+        var prev = hybridDomEnabled;
+        var next = !prev;
+        setSwitch("toggleDom", next);
+        fetch(CORE_URL + "/settings", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ hybridDomEnabled: next })
+        })
+          .then(function (r) {
+            if (!r.ok) throw new Error("http");
+            hybridDomEnabled = next;
+            showToast(next ? "웹 페이지 빠른 인식 켜짐" : "웹 페이지 빠른 인식 꺼짐");
+          })
+          .catch(function () {
+            setSwitch("toggleDom", prev);
+            showToast("설정 변경 실패 (코어 연결 확인)");
+          });
+      });
 
+      document.getElementById("permExpandBtn").addEventListener("click", function () {
+        userExpandedPerms = !userExpandedPerms;
+        syncPermissionDisclosure();
+      });
       document.getElementById("btnPermAx").addEventListener("click", function () {
         post({ type: "permission", target: "accessibility" });
       });
@@ -781,6 +1941,13 @@
       document.getElementById("btnRelaunch").addEventListener("click", function () {
         post({ type: "relaunch" });
       });
+
+      renderProviders(true);
+      fetchProviders(false);
+      fetchHealthDom();
+      setInterval(function () {
+        if (!document.hidden && !hasOpenPopover()) fetchProviders(false);
+      }, 4500);
     })();
   </script>
 </body>

@@ -69,9 +69,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var currentMonthlyUsd: Double = 0.0
     private var currentWarnUsd: Double = 30.0
     private var currentLimitUsd: Double = 35.0
+    private var activeProviderLabel: String = "Antigravity"
+    private var activeModelLabel: String = "Helium"
+    private var lastTaskOutcome: String = "none"
+    private var noticeText: String = ""
+    private var noticeActionLabel: String = ""
+    private var noticeDismissWorkItem: DispatchWorkItem?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
+        setupMainMenu()
         loadPersistedPreferences()
 
         overlay.setup()
@@ -126,9 +133,46 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         presencePanel.updateScreenPosition()
     }
 
+    // MARK: - Minimal Hidden Main Menu (enables ⌘V/⌘C/⌘X/⌘A/⌘Z and ⌘W in WKWebView)
+
+    private func setupMainMenu() {
+        let mainMenu = NSMenu()
+
+        // App menu
+        let appMenuItem = NSMenuItem()
+        let appMenu = NSMenu()
+        appMenu.addItem(NSMenuItem(title: "Softdive 종료", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
+        appMenuItem.submenu = appMenu
+        mainMenu.addItem(appMenuItem)
+
+        // File / Window menu (⌘W closes Settings window)
+        let fileMenuItem = NSMenuItem()
+        let fileMenu = NSMenu(title: "파일")
+        fileMenu.addItem(NSMenuItem(title: "닫기", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w"))
+        fileMenuItem.submenu = fileMenu
+        mainMenu.addItem(fileMenuItem)
+
+        // Edit menu (standard responder chain so ⌘V paste works inside WKWebView inputs)
+        let editMenuItem = NSMenuItem()
+        let editMenu = NSMenu(title: "편집")
+        editMenu.addItem(NSMenuItem(title: "실행 취소", action: Selector(("undo:")), keyEquivalent: "z"))
+        let redoItem = NSMenuItem(title: "다시 실행", action: Selector(("redo:")), keyEquivalent: "z")
+        redoItem.keyEquivalentModifierMask = [.command, .shift]
+        editMenu.addItem(redoItem)
+        editMenu.addItem(NSMenuItem.separator())
+        editMenu.addItem(NSMenuItem(title: "오려두기", action: #selector(NSText.cut(_:)), keyEquivalent: "x"))
+        editMenu.addItem(NSMenuItem(title: "복사", action: #selector(NSText.copy(_:)), keyEquivalent: "c"))
+        editMenu.addItem(NSMenuItem(title: "붙여넣기", action: #selector(NSText.paste(_:)), keyEquivalent: "v"))
+        editMenu.addItem(NSMenuItem(title: "모두 선택", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a"))
+        editMenuItem.submenu = editMenu
+        mainMenu.addItem(editMenuItem)
+
+        NSApp.mainMenu = mainMenu
+    }
+
     // MARK: - Menu Bar Icon & Minimal 5-Section Menu
 
-    private func makeMenuBarIcon(active: Bool) -> NSImage {
+    private func makeMenuBarIcon(mode: String) -> NSImage {
         let size = NSSize(width: 18, height: 18)
         let image = NSImage(size: size, flipped: false) { _ in
             NSColor.black.setStroke()
@@ -153,10 +197,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             arc.lineCapStyle = .round
             arc.stroke()
 
-            // Center dot when Hands-Free or PTT is active
-            if active {
-                let dotRect = NSRect(x: 7.1, y: 7.1, width: 3.8, height: 3.8)
+            switch mode {
+            case "listening":
+                let dotRect = NSRect(x: 7.0, y: 7.0, width: 4.0, height: 4.0)
                 NSBezierPath(ovalIn: dotRect).fill()
+            case "acting":
+                let barRect = NSRect(x: 5.5, y: 8.1, width: 7.0, height: 1.8)
+                NSBezierPath(roundedRect: barRect, xRadius: 0.9, yRadius: 0.9).fill()
+            case "warning":
+                let badgeRect = NSRect(x: 12.2, y: 12.2, width: 4.2, height: 4.2)
+                NSBezierPath(ovalIn: badgeRect).fill()
+            default:
+                break
             }
             return true
         }
@@ -189,15 +241,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         let menu = NSMenu()
 
-        // 1. Status & budget readout
-        statusSummaryItem = NSMenuItem(title: "상태: 코어 연결 대기 · $0.00 / $35.00", action: nil, keyEquivalent: "")
+        // 1. Status & active model readout (no legacy $ budget cap)
+        statusSummaryItem = NSMenuItem(title: "상태: 코어 연결 대기", action: nil, keyEquivalent: "")
         statusSummaryItem.isEnabled = false
         menu.addItem(statusSummaryItem)
 
         menu.addItem(NSMenuItem.separator())
 
-        // 2. Always-listening toggle & emergency stop
-        handsFreeMenuItem = NSMenuItem(title: "항상 듣기 (⌥⇧Space)", action: #selector(toggleHandsFreeFromMenu), keyEquivalent: "")
+        // 2. Always-listening toggle & emergency stop (native right-aligned shortcut)
+        handsFreeMenuItem = NSMenuItem(title: "항상 듣기", action: #selector(toggleHandsFreeFromMenu), keyEquivalent: " ")
+        handsFreeMenuItem.keyEquivalentModifierMask = [.option, .shift]
         handsFreeMenuItem.target = self
         menu.addItem(handsFreeMenuItem)
 
@@ -222,17 +275,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func updateMenuBarIcon() {
         guard let button = statusItem?.button else { return }
-        let active = isPttActive || isHandsFreeActive || currentState == "running" || pendingApprovalRequestId != nil
-        button.image = makeMenuBarIcon(active: active)
+        let iconMode: String
+        let tip: String
+        if currentState == "disconnected" || (!hasSeparateLiveKey && !hasApiKey && cachedLiveKeyMask.isEmpty) {
+            iconMode = "warning"
+            tip = currentState == "disconnected"
+                ? "Softdive (코어 연결 대기)"
+                : "Softdive (설정에서 음성 키를 등록해 주세요)"
+        } else if currentState == "running" || pendingApprovalRequestId != nil {
+            iconMode = "acting"
+            tip = "Softdive (작업 실행 중 · Esc×2 중단)"
+        } else if isPttActive || isHandsFreeActive {
+            iconMode = "listening"
+            tip = isHandsFreeActive
+                ? "Softdive (항상 듣기 켜짐 · ⌥⇧Space)"
+                : "Softdive (듣는 중)"
+        } else {
+            iconMode = "idle"
+            tip = "Softdive · \(activeProviderLabel) (\(activeModelLabel))"
+        }
+        button.image = makeMenuBarIcon(mode: iconMode)
         button.title = ""
-        button.toolTip = isHandsFreeActive
-            ? "Softdive (항상 듣기 켜짐 · ⌥⇧Space)"
-            : "Softdive (⌥Space 눌러 말하기 · ⌥⇧Space 항상 듣기)"
+        button.toolTip = tip
     }
 
     private func setupPresencePanel() {
         presencePanel.onApprovalResponse = { [weak self] approved in
             self?.resolvePendingApproval(approved: approved)
+        }
+        presencePanel.onOpenSettings = { [weak self] in
+            self?.clearFloatingNotice()
+            self?.settingsWindow.show()
         }
     }
 
@@ -242,10 +315,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.pushSettingsState()
         }
         settingsWindow.onPermissionsRefresh = { [weak self] in
-            self?.pushSettingsState()
+            self?.pushPermissionsOnly()
         }
         settingsWindow.onRelaunchApp = { [weak self] in
             self?.relaunchApp()
+        }
+        settingsWindow.onOpenExternalURL = { urlStr in
+            if let url = URL(string: urlStr) {
+                NSWorkspace.shared.open(url)
+            }
         }
         settingsWindow.onSaveApiKey = { [weak self] key in
             guard let self = self else { return }
@@ -418,6 +496,54 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         settingsWindow.render(state: state)
     }
 
+    private func pushPermissionsOnly() {
+        upgradeHotkeyTapIfPossible()
+        let micStatus = AudioEngine.microphoneAuthorizationStatus()
+        let micStr: String
+        switch micStatus {
+        case .authorized: micStr = "authorized"
+        case .notDetermined: micStr = "notDetermined"
+        default: micStr = "denied"
+        }
+        let state: [String: Any] = [
+            "permAx": axSensor.isAccessibilityTrusted(prompt: false),
+            "permScreen": CGPreflightScreenCaptureAccess(),
+            "permMic": micStr
+        ]
+        settingsWindow.renderPermissions(state: state)
+    }
+
+    private func showFloatingNotice(_ text: String, actionLabel: String = "설정 열기") {
+        noticeDismissWorkItem?.cancel()
+        noticeText = text
+        noticeActionLabel = actionLabel
+        pushPresenceState()
+        let work = DispatchWorkItem { [weak self] in
+            self?.clearFloatingNotice()
+        }
+        noticeDismissWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 4.2, execute: work)
+    }
+
+    private func clearFloatingNotice() {
+        noticeDismissWorkItem?.cancel()
+        noticeDismissWorkItem = nil
+        if !noticeText.isEmpty {
+            noticeText = ""
+            noticeActionLabel = ""
+            pushPresenceState()
+        }
+    }
+
+    private func localizedKillReason(_ reason: String) -> String {
+        switch reason {
+        case "menu_stop": return "메뉴에서 중단됨"
+        case "esc_double_tap": return "Esc×2로 중단됨"
+        case "mouse_moved": return "마우스 이동으로 중단됨"
+        default: return "작업 중단됨"
+        }
+    }
+
     private func setupAudioEngine() {
         audioEngine.onInputLevel = { [weak self] level in
             guard let self = self else { return }
@@ -508,6 +634,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 if self.isPttActive {
                     self.endPtt(sendAudioEnd: false)
                 }
+                let errMsg = msg.message?.trimmingCharacters(in: .whitespacesAndNewlines)
+                self.showFloatingNotice(
+                    (errMsg?.isEmpty == false) ? errMsg! : "음성 연결에 실패했습니다. 무료 키를 확인해 주세요."
+                )
             }
 
             self.syncAllUI()
@@ -635,6 +765,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             overlay.clearTarget()
             pendingApprovalRequestId = nil
             currentState = "idle"
+            let finishedStatus = msg.status ?? "completed"
+            if finishedStatus == "completed" {
+                lastTaskOutcome = "completed"
+            } else if finishedStatus == "stopped" {
+                lastTaskOutcome = "aborted"
+            } else {
+                lastTaskOutcome = "error"
+            }
             currentStatusMessage = msg.summary ?? "준비 완료"
             syncAllUI()
 
@@ -775,13 +913,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let isRepeat = event.getIntegerValueField(.keyboardEventAutorepeat) != 0
 
         if pendingApprovalRequestId != nil && type == .keyDown && !isRepeat {
-            if keyCode == 36 { // Return
+            if keyCode == 36 && event.flags.contains(.maskCommand) { // ⌘Return approves safely
                 DispatchQueue.main.async { [weak self] in
                     self?.resolvePendingApproval(approved: true)
                 }
                 return true
             }
-            if keyCode == 53 { // Escape
+            if keyCode == 53 { // Escape always cancels safely
                 DispatchQueue.main.async { [weak self] in
                     self?.resolvePendingApproval(approved: false)
                 }
@@ -833,9 +971,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @discardableResult
     private func handleKeyEvent(_ event: NSEvent) -> Bool {
-        // Inline approval keyboard shortcuts (Enter = approve, Esc = cancel)
+        // Inline approval keyboard shortcuts (⌘Return = approve safely, Esc = cancel)
         if pendingApprovalRequestId != nil && event.type == .keyDown && !event.isARepeat {
-            if event.keyCode == 36 { // Return
+            if event.keyCode == 36 && event.modifierFlags.contains(.command) { // ⌘Return
                 DispatchQueue.main.async { [weak self] in
                     self?.resolvePendingApproval(approved: true)
                 }
@@ -913,6 +1051,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         case .denied, .restricted:
             currentStatusMessage = "마이크 권한 허용 필요"
+            showFloatingNotice("마이크 권한을 허용해 주세요.")
             syncAllUI()
         @unknown default:
             break
@@ -944,6 +1083,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self.pendingVoiceConnectForPtt = false
                 self.pendingPttReleaseFlush = false
                 self.currentStatusMessage = "마이크 장치 열기 실패"
+                self.showFloatingNotice("마이크를 열 수 없습니다. 입력 장치를 확인해 주세요.")
             }
             self.syncAllUI()
         }
@@ -1000,6 +1140,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if !started {
                 self.isHandsFreeActive = false
                 self.currentStatusMessage = "마이크 장치 열기 실패"
+                self.showFloatingNotice("마이크를 열 수 없습니다. 입력 장치를 확인해 주세요.")
             }
             self.syncAllUI()
         }
@@ -1111,11 +1252,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 if let ka = snap.keepAwakeEnabled { self.keepAwakeEnabled = ka }
                 if let hk = snap.hasApiKey { self.hasApiKey = hk }
                 if let hsl = snap.hasSeparateLiveKey { self.hasSeparateLiveKey = hsl }
+                if let ap = snap.actionProvider {
+                    self.activeProviderLabel = (ap == "claude") ? "Claude" : "Antigravity"
+                }
+                if let am = snap.actionModel {
+                    if am.contains("helium") { self.activeModelLabel = "Helium" }
+                    else if am.contains("carbon") { self.activeModelLabel = "Carbon" }
+                    else if am.contains("neon") { self.activeModelLabel = "Neon" }
+                    else if am.contains("sonnet") { self.activeModelLabel = "Sonnet" }
+                    else if am.contains("opus") { self.activeModelLabel = "Opus" }
+                    else if am.contains("haiku") { self.activeModelLabel = "Haiku" }
+                    else { self.activeModelLabel = am }
+                }
                 if let mu = snap.monthlyUsd { self.currentMonthlyUsd = mu }
                 if let wu = snap.warnUsd { self.currentWarnUsd = wu }
                 if let lu = snap.limitUsd { self.currentLimitUsd = lu }
                 self.syncAllUI()
-                if !self.hasApiKey && self.cachedApiKeyMask.isEmpty && !self.didAutoPromptSettings {
+                if !self.hasSeparateLiveKey && !self.hasApiKey && self.cachedLiveKeyMask.isEmpty && !self.didAutoPromptSettings {
                     self.didAutoPromptSettings = true
                     self.settingsWindow.show()
                 }
@@ -1156,8 +1309,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         audioEngine.interruptPlayback()
         overlay.clearTarget()
         pendingApprovalRequestId = nil
+        lastTaskOutcome = "aborted"
         currentState = "idle"
-        currentStatusMessage = "중단됨 (\(reason))"
+        currentStatusMessage = localizedKillReason(reason)
         bridge.send(KillSwitchPayload(reason: reason))
         syncAllUI()
     }
@@ -1167,8 +1321,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func pushPresenceState() {
         let mode: String
         let level: Float
+        var outcome = "none"
         if pendingApprovalRequestId != nil {
             mode = "approval"
+            level = 0.0
+        } else if !noticeText.isEmpty && currentState != "running" && !isPttActive {
+            mode = "notice"
             level = 0.0
         } else if isPttActive || (isHandsFreeActive && isVoiceEntering) {
             mode = "voice_active"
@@ -1176,12 +1334,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         } else if isHandsFreeActive {
             mode = "hands_free_standby"
             level = 0.0
+            if lastTaskOutcome != "none" {
+                outcome = lastTaskOutcome
+                lastTaskOutcome = "none"
+            }
         } else if currentState == "running" {
             mode = "acting"
             level = 0.0
         } else {
             mode = "idle"
             level = 0.0
+            if lastTaskOutcome != "none" {
+                outcome = lastTaskOutcome
+                lastTaskOutcome = "none"
+            }
         }
 
         presencePanel.update(
@@ -1189,17 +1355,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             level: level,
             handsFree: isHandsFreeActive,
             approvalTitle: pendingApprovalTitle,
-            approvalReason: pendingApprovalReason
+            approvalReason: pendingApprovalReason,
+            outcome: outcome,
+            noticeText: mode == "notice" ? noticeText : "",
+            noticeActionLabel: mode == "notice" ? noticeActionLabel : ""
         )
     }
 
     private func syncAllUI() {
         DispatchQueue.main.async {
-            let costText = String(format: "$%.2f / $%.2f", self.currentMonthlyUsd, self.currentLimitUsd)
-            let truncated = self.currentStatusMessage.count > 28
-                ? String(self.currentStatusMessage.prefix(28)) + "..."
+            let truncated = self.currentStatusMessage.count > 26
+                ? String(self.currentStatusMessage.prefix(26)) + "..."
                 : self.currentStatusMessage
-            self.statusSummaryItem.title = "상태: \(truncated) · \(costText)"
+            if self.currentState == "disconnected" {
+                self.statusSummaryItem.title = "상태: 코어 연결 대기"
+            } else {
+                self.statusSummaryItem.title = "상태: \(truncated) · \(self.activeProviderLabel) (\(self.activeModelLabel))"
+            }
             self.handsFreeMenuItem.state = self.isHandsFreeActive ? .on : .off
             self.stopMenuItem.isEnabled = (self.currentState == "running" || self.pendingApprovalRequestId != nil)
 
