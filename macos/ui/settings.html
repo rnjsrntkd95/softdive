@@ -564,6 +564,127 @@
     .local-status.show { display: block; }
     .local-status.ok { color: #065F46; }
     .local-status.err { color: #991B1B; }
+    .local-path-line {
+      font-size: 12px;
+      color: #475569;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .local-path-text {
+      color: #334155;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 12px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .local-model-list {
+      display: flex;
+      flex-direction: column;
+      border-top: 0.5px solid rgba(15, 23, 42, 0.08);
+      border-bottom: 0.5px solid rgba(15, 23, 42, 0.08);
+    }
+    .lm-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 8px 0;
+    }
+    .lm-row + .lm-row {
+      border-top: 0.5px solid rgba(15, 23, 42, 0.08);
+    }
+    .lm-info {
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+    .lm-name-row {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      min-width: 0;
+    }
+    .lm-name {
+      font-size: 13px;
+      font-weight: 600;
+      color: #0F172A;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .lm-tag {
+      font-size: 12px;
+      font-weight: 600;
+      color: #0F766E;
+      background: rgba(13, 148, 136, 0.10);
+      padding: 1px 6px;
+      border-radius: 9999px;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    .lm-meta {
+      font-size: 12px;
+      color: #475569;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .lm-actions {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      flex-shrink: 0;
+    }
+    .lm-selected {
+      font-size: 12px;
+      font-weight: 600;
+      color: #065F46;
+      white-space: nowrap;
+      padding: 0 3px;
+    }
+    .lm-del-btn {
+      width: 26px;
+      height: 26px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      border-radius: 7px;
+      border: 0.75px solid rgba(15, 23, 42, 0.12);
+      background: transparent;
+      color: #475569;
+      cursor: pointer;
+    }
+    .lm-del-btn:hover {
+      background: rgba(185, 28, 28, 0.08);
+      color: #991B1B;
+      border-color: rgba(185, 28, 28, 0.25);
+    }
+    .local-adv-toggle {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      background: transparent;
+      border: none;
+      padding: 2px 0;
+      font-family: inherit;
+      font-size: 12px;
+      font-weight: 600;
+      color: #475569;
+      cursor: pointer;
+      align-self: flex-start;
+    }
+    .local-adv-toggle:hover { color: #0F172A; }
+    .local-adv-body {
+      display: none;
+      flex-direction: column;
+      gap: 8px;
+      padding-top: 4px;
+    }
+    .local-adv-body.open { display: flex; }
     .key-error {
       font-size: 12px;
       color: #991B1B;
@@ -928,41 +1049,56 @@
               <div id="keyError" class="key-error" role="alert"></div>
             </div>
 
-            <div id="localVoiceDrawer" class="key-drawer" style="gap: 8px; padding: 10px 0 12px;">
-              <div class="field-stack">
-                <label class="key-field-label" for="localSttUrl">STT 서버 URL (OpenAI 호환)</label>
-                <input id="localSttUrl" type="url" placeholder="http://127.0.0.1:12017/v1/audio/transcriptions" autocomplete="off" />
+            <div id="localVoiceDrawer" class="key-drawer" style="gap: 9px; padding: 10px 0 12px;">
+              <div class="local-path-line">
+                <span>저장 경로</span>
+                <span id="localModelsDirText" class="local-path-text">~/.softdive/voice/models</span>
               </div>
-              <div class="field-grid-2">
-                <div class="field-stack">
-                  <label class="key-field-label" for="localSttLang">언어</label>
-                  <select id="localSttLang" class="field-select">
-                    <option value="ko">한국어</option>
-                    <option value="en">English</option>
-                    <option value="ja">日本語</option>
-                    <option value="auto">자동 감지</option>
-                  </select>
-                </div>
-                <div class="field-stack">
-                  <label class="key-field-label" for="localSttModel">STT 모델명 (선택)</label>
-                  <input id="localSttModel" type="text" placeholder="서버 기본값" autocomplete="off" />
-                </div>
-              </div>
-              <div class="field-stack">
-                <label class="key-field-label" for="localClsUrl">분류 모델 URL (선택)</label>
-                <input id="localClsUrl" type="url" placeholder="http://127.0.0.1:11434/v1/chat/completions" autocomplete="off" />
-              </div>
-              <div class="local-footer-row">
-                <div class="field-stack">
-                  <label class="key-field-label" for="localClsModel">분류 모델명 (선택)</label>
-                  <input id="localClsModel" type="text" placeholder="예: qwen2.5:3b" autocomplete="off" />
-                </div>
-                <div class="local-actions">
-                  <button id="testLocalVoice" class="btn btn-subtle" type="button">연결 확인</button>
-                  <button id="saveLocalVoice" class="btn btn-primary" type="button">저장</button>
-                </div>
+              <div id="localModelList" class="local-model-list"></div>
+              <div class="input-row">
+                <input id="localCustomPath" type="text" placeholder="이미 받은 모델 폴더 경로 붙여넣기" autocomplete="off" />
+                <button id="useCustomLocalPath" class="btn btn-subtle" type="button">기존 항목 사용</button>
               </div>
               <div id="localVoiceStatus" class="local-status" role="status" aria-live="polite"></div>
+              <button id="localAdvToggle" class="local-adv-toggle" type="button" aria-expanded="false" aria-controls="localAdvBody">
+                <span id="localAdvCaret">▸</span>
+                <span>고급</span>
+              </button>
+              <div id="localAdvBody" class="local-adv-body">
+                <div class="field-grid-2">
+                  <div class="field-stack">
+                    <label class="key-field-label" for="localSttLang">언어</label>
+                    <select id="localSttLang" class="field-select">
+                      <option value="ko">한국어</option>
+                      <option value="en">English</option>
+                      <option value="ja">日本語</option>
+                      <option value="auto">자동 감지</option>
+                    </select>
+                  </div>
+                  <div class="field-stack">
+                    <label class="key-field-label" for="localSttModel">STT 모델명 (선택)</label>
+                    <input id="localSttModel" type="text" placeholder="서버 기본값" autocomplete="off" />
+                  </div>
+                </div>
+                <div class="field-stack">
+                  <label class="key-field-label" for="localSttUrl">외부 STT 서버 URL (선택)</label>
+                  <input id="localSttUrl" type="url" placeholder="http://127.0.0.1:12017/v1/audio/transcriptions" autocomplete="off" />
+                </div>
+                <div class="field-stack">
+                  <label class="key-field-label" for="localClsUrl">분류 모델 URL (선택)</label>
+                  <input id="localClsUrl" type="url" placeholder="http://127.0.0.1:11434/v1/chat/completions" autocomplete="off" />
+                </div>
+                <div class="local-footer-row">
+                  <div class="field-stack">
+                    <label class="key-field-label" for="localClsModel">분류 모델명 (선택)</label>
+                    <input id="localClsModel" type="text" placeholder="예: qwen2.5:3b" autocomplete="off" />
+                  </div>
+                  <div class="local-actions">
+                    <button id="testLocalVoice" class="btn btn-subtle" type="button">연결 확인</button>
+                    <button id="saveLocalVoice" class="btn btn-primary" type="button">저장</button>
+                  </div>
+                </div>
+              </div>
             </div>
           </div>
         </div>
@@ -1077,6 +1213,15 @@
       var liveProviderManuallyAdded = false;
       var liveProviderHidden = false;
       var localDrawerDirty = false;
+      var localModelsState = {
+        modelsDir: "~/.softdive/voice/models",
+        activeDownload: null,
+        customModelPath: "",
+        customPathValid: false,
+        models: []
+      };
+      var localDownloadPollTimer = null;
+      var TRASH_SVG = '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M2.5 4.2h11M6.2 4.2V2.8h3.6v1.4M4.2 4.2l.7 9h6.2l.7-9" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>';
       var DEFAULT_LOCAL_STT_URL = "http://127.0.0.1:12017/v1/audio/transcriptions";
 
       var currentState = {
@@ -1916,8 +2061,84 @@
           .catch(function () { showToast("로그아웃 실패"); });
       }
 
+      function shortenHome(p) {
+        if (!p) return "~/.softdive/voice/models";
+        return String(p).replace(/^\/Users\/[^\/]+/, "~");
+      }
+
+      function renderLocalModels() {
+        var dirEl = document.getElementById("localModelsDirText");
+        if (dirEl) {
+          dirEl.textContent = shortenHome(localModelsState.modelsDir);
+          dirEl.title = localModelsState.modelsDir || "~/.softdive/voice/models";
+        }
+        var listEl = document.getElementById("localModelList");
+        if (!listEl) return;
+        var models = localModelsState.models || [];
+        var activeDl = localModelsState.activeDownload;
+        var html = "";
+        for (var i = 0; i < models.length; i++) {
+          var m = models[i];
+          html += '<div class="lm-row" data-model-id="' + esc(m.id) + '">';
+          html += '<div class="lm-info">';
+          html += '<div class="lm-name-row"><span class="lm-name">' + esc(m.name) + '</span>';
+          if (m.badge) {
+            html += '<span class="lm-tag">' + esc(m.badge) + '</span>';
+          }
+          html += '</div>';
+          html += '<div class="lm-meta">' + esc(m.sizeLabel) + ' · ' + esc(m.note) + '</div>';
+          html += '</div>';
+          html += '<div class="lm-actions">';
+          if (m.downloading) {
+            var stageText = (activeDl && activeDl.modelId === m.id && activeDl.stage) ? activeDl.stage : "다운로드 중…";
+            html += '<button class="btn btn-subtle" type="button" disabled>' + esc(stageText) + '</button>';
+          } else if (m.downloaded) {
+            if (m.selected) {
+              html += '<button class="btn btn-subtle" type="button" data-lm-action="test" data-model-id="' + esc(m.id) + '">테스트</button>';
+              html += '<span class="lm-selected">✓ 선택됨</span>';
+            } else {
+              html += '<button class="btn" type="button" data-lm-action="select" data-model-id="' + esc(m.id) + '">선택</button>';
+            }
+            html += '<button class="lm-del-btn" type="button" data-lm-action="delete" data-model-id="' + esc(m.id) + '" aria-label="' + esc(m.name) + ' 삭제" title="삭제">' + TRASH_SVG + '</button>';
+          } else {
+            html += '<button class="btn" type="button" data-lm-action="download" data-model-id="' + esc(m.id) + '"' + (activeDl && !activeDl.error ? ' disabled' : '') + '>다운로드</button>';
+          }
+          html += '</div></div>';
+        }
+        listEl.innerHTML = html;
+
+        if (activeDl && activeDl.error) {
+          setLocalVoiceStatus(activeDl.error, "err");
+        }
+        if (activeDl && !activeDl.error) {
+          if (!localDownloadPollTimer) {
+            localDownloadPollTimer = setInterval(function () {
+              fetchLocalModels(true);
+            }, 1500);
+          }
+        } else if (localDownloadPollTimer) {
+          clearInterval(localDownloadPollTimer);
+          localDownloadPollTimer = null;
+          fetchProviders(true);
+        }
+      }
+
+      function fetchLocalModels(quiet) {
+        fetch(CORE_URL + "/providers/voice/models")
+          .then(function (r) { return r.json(); })
+          .then(function (data) {
+            if (!data || !data.ok) return;
+            localModelsState = data;
+            renderLocalModels();
+          })
+          .catch(function () {
+            if (!quiet) setLocalVoiceStatus("모델 목록을 불러오지 못했습니다.", "err");
+          });
+      }
+
       function syncLocalDrawerFields(local) {
         var cfg = local || {};
+        document.getElementById("localCustomPath").value = cfg.customModelPath || "";
         document.getElementById("localSttUrl").value = cfg.sttUrl || DEFAULT_LOCAL_STT_URL;
         document.getElementById("localSttLang").value = cfg.language || "ko";
         document.getElementById("localSttModel").value = cfg.sttModel || "";
@@ -1927,6 +2148,7 @@
 
       function readLocalDrawerFields() {
         return {
+          mode: "external",
           sttUrl: document.getElementById("localSttUrl").value.trim(),
           language: document.getElementById("localSttLang").value || "ko",
           sttModel: document.getElementById("localSttModel").value.trim(),
@@ -1967,6 +2189,7 @@
           document.getElementById("keyError").classList.remove("show");
           syncLocalDrawerFields(getVoiceState().local);
           localDrawerDirty = false;
+          fetchLocalModels(true);
         } else {
           localDrawerDirty = false;
           setLocalVoiceStatus("", "");
@@ -1974,7 +2197,7 @@
         drawer.classList.toggle("open", open);
         renderProviders(true);
         if (open && focusInput) {
-          setTimeout(function () { document.getElementById("localSttUrl").focus(); }, 40);
+          setTimeout(function () { document.getElementById("localCustomPath").focus(); }, 40);
         }
       }
 
@@ -2117,6 +2340,12 @@
             lastProviderJson = JSON.stringify(data);
             providerState = data;
             renderProviders(true);
+          }
+        },
+        setLocalModels: function (data) {
+          if (data) {
+            localModelsState = data;
+            renderLocalModels();
           }
         },
         switchTab: switchTab,
@@ -2280,11 +2509,149 @@
         post({ type: "open_url", url: "https://aistudio.google.com/apikey" });
       });
 
-      ["localSttUrl", "localSttLang", "localSttModel", "localClsUrl", "localClsModel"].forEach(function (id) {
+      ["localCustomPath", "localSttUrl", "localSttLang", "localSttModel", "localClsUrl", "localClsModel"].forEach(function (id) {
         var el = document.getElementById(id);
         el.addEventListener("input", function () { localDrawerDirty = true; });
         el.addEventListener("change", function () { localDrawerDirty = true; });
       });
+
+      document.getElementById("localAdvToggle").addEventListener("click", function () {
+        var body = document.getElementById("localAdvBody");
+        var open = !body.classList.contains("open");
+        body.classList.toggle("open", open);
+        this.setAttribute("aria-expanded", open ? "true" : "false");
+        document.getElementById("localAdvCaret").textContent = open ? "▾" : "▸";
+      });
+
+      document.getElementById("localModelList").addEventListener("click", function (e) {
+        var btn = e.target.closest("[data-lm-action]");
+        if (!btn || btn.disabled) return;
+        var act = btn.getAttribute("data-lm-action");
+        var modelId = btn.getAttribute("data-model-id");
+        if (!modelId) return;
+
+        if (act === "download") {
+          setLocalVoiceStatus("다운로드 준비 중…", "");
+          fetch(CORE_URL + "/providers/voice/models/download", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ modelId: modelId })
+          })
+            .then(function (r) { return r.json(); })
+            .then(function (data) {
+              if (data.models) {
+                localModelsState = data.models;
+                renderLocalModels();
+              }
+              if (data.providers) {
+                lastProviderJson = JSON.stringify(data.providers);
+                providerState = data.providers;
+                renderProviders(true);
+              }
+              setLocalVoiceStatus(data.message || (data.ok ? "다운로드 시작됨" : "다운로드 실패"), data.ok ? "" : "err");
+              post({ type: "refresh_health" });
+            })
+            .catch(function () { setLocalVoiceStatus("코어에 연결할 수 없습니다.", "err"); });
+          return;
+        }
+
+        if (act === "select") {
+          fetch(CORE_URL + "/providers/voice/models/select", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ modelId: modelId })
+          })
+            .then(function (r) { return r.json(); })
+            .then(function (data) {
+              if (!data || !data.ok) {
+                setLocalVoiceStatus((data && data.message) || "모델 선택 실패", "err");
+                return;
+              }
+              if (data.models) {
+                localModelsState = data.models;
+                renderLocalModels();
+              }
+              lastProviderJson = JSON.stringify(data);
+              providerState = data;
+              renderProviders(true);
+              post({ type: "refresh_health" });
+              setLocalVoiceStatus("음성 모델이 선택되었습니다.", "ok");
+            })
+            .catch(function () { setLocalVoiceStatus("코어에 연결할 수 없습니다.", "err"); });
+          return;
+        }
+
+        if (act === "test") {
+          setLocalVoiceStatus("모델 테스트 중… (첫 실행 시 수 초 소요)", "");
+          fetch(CORE_URL + "/providers/voice/models/test", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ modelId: modelId })
+          })
+            .then(function (r) { return r.json(); })
+            .then(function (res) {
+              setLocalVoiceStatus((res && res.message) || (res && res.ok ? "정상" : "테스트 실패"), res && res.ok ? "ok" : "err");
+            })
+            .catch(function () { setLocalVoiceStatus("코어에 연결할 수 없습니다.", "err"); });
+          return;
+        }
+
+        if (act === "delete") {
+          fetch(CORE_URL + "/providers/voice/models/delete", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ modelId: modelId })
+          })
+            .then(function (r) { return r.json(); })
+            .then(function (data) {
+              if (data && data.models) {
+                localModelsState = data.models;
+                renderLocalModels();
+              }
+              if (data && data.ok) {
+                lastProviderJson = JSON.stringify(data);
+                providerState = data;
+                renderProviders(true);
+                post({ type: "refresh_health" });
+                setLocalVoiceStatus("모델 삭제됨", "");
+              }
+            })
+            .catch(function () { setLocalVoiceStatus("코어에 연결할 수 없습니다.", "err"); });
+        }
+      });
+
+      document.getElementById("useCustomLocalPath").addEventListener("click", function () {
+        var p = document.getElementById("localCustomPath").value.trim();
+        if (!p) {
+          setLocalVoiceStatus("모델 폴더 또는 파일 경로를 입력해 주세요.", "err");
+          document.getElementById("localCustomPath").focus();
+          return;
+        }
+        fetch(CORE_URL + "/providers/voice/models/select", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ customPath: p })
+        })
+          .then(function (r) { return r.json(); })
+          .then(function (data) {
+            if (!data || !data.ok) {
+              setLocalVoiceStatus((data && data.message) || "경로를 확인할 수 없습니다.", "err");
+              return;
+            }
+            localDrawerDirty = false;
+            if (data.models) {
+              localModelsState = data.models;
+              renderLocalModels();
+            }
+            lastProviderJson = JSON.stringify(data);
+            providerState = data;
+            renderProviders(true);
+            post({ type: "refresh_health" });
+            setLocalVoiceStatus("로컬 모델 폴더 연결됨", "ok");
+          })
+          .catch(function () { setLocalVoiceStatus("코어에 연결할 수 없습니다.", "err"); });
+      });
+
       document.getElementById("testLocalVoice").addEventListener("click", function () {
         runLocalVoiceTest(readLocalDrawerFields());
       });
@@ -2303,7 +2670,7 @@
         setLocalVoiceStatus("", "");
         patchVoiceSettings(
           { localEnabled: true, provider: "local_stt", local: cfg },
-          "로컬 음성 (STT) 저장됨"
+          "외부 STT 설정 저장됨"
         ).then(function (data) {
           if (data) {
             var v = data.voice || {};

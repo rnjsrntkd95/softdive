@@ -1,8 +1,12 @@
 import { computePcm16Rms, type LiveConnectOptions, type LiveProvider, type LiveToolCall, type LiveUpstreamSession } from "./live.ts";
 
 export type VoiceProviderId = "gemini_live" | "local_stt";
+export type LocalVoiceMode = "managed" | "external";
 
 export interface LocalVoiceConfig {
+  mode: LocalVoiceMode;
+  managedModelId: string;
+  customModelPath: string;
   sttUrl: string;
   sttModel: string;
   language: string;
@@ -41,6 +45,9 @@ export const DEFAULT_VOICE_SETTINGS: VoiceSettings = {
   provider: "gemini_live",
   localEnabled: false,
   local: {
+    mode: "managed",
+    managedModelId: "",
+    customModelPath: "",
     sttUrl: DEFAULT_LOCAL_STT_URL,
     sttModel: "",
     language: "ko",
@@ -464,13 +471,16 @@ export async function routeLocalTranscript(options: {
 
 export class LocalPttVoiceProvider implements LiveProvider {
   private readonly getLocalConfig: () => LocalVoiceConfig;
+  private readonly resolveManagedSttUrl?: (cfg: LocalVoiceConfig) => Promise<string>;
   private readonly fetchImpl: typeof fetch;
 
   constructor(options: {
     getLocalConfig: () => LocalVoiceConfig;
+    resolveManagedSttUrl?: (cfg: LocalVoiceConfig) => Promise<string>;
     fetchImpl?: typeof fetch;
   }) {
     this.getLocalConfig = options.getLocalConfig;
+    this.resolveManagedSttUrl = options.resolveManagedSttUrl;
     this.fetchImpl = options.fetchImpl ?? fetch;
   }
 
@@ -479,6 +489,7 @@ export class LocalPttVoiceProvider implements LiveProvider {
     let audioChunks: Buffer[] = [];
     const { callbacks } = options;
     const getLocalConfig = this.getLocalConfig;
+    const resolveManagedSttUrl = this.resolveManagedSttUrl;
     const fetchImpl = this.fetchImpl;
 
     callbacks.onOpen?.();
@@ -529,11 +540,22 @@ export class LocalPttVoiceProvider implements LiveProvider {
 
         const wavBytes = encodePcm16ToWav([combined], 16000);
         const cfg = getLocalConfig();
-        void transcribeLocalAudio({
-          wavBytes,
-          config: cfg,
-          fetchImpl,
-        })
+        const runTranscribe = async () => {
+          if (cfg.mode === "managed" && resolveManagedSttUrl) {
+            const liveUrl = await resolveManagedSttUrl(cfg);
+            return transcribeLocalAudio({
+              wavBytes,
+              config: { ...cfg, sttUrl: liveUrl, sttModel: "" },
+              fetchImpl,
+            });
+          }
+          return transcribeLocalAudio({
+            wavBytes,
+            config: cfg,
+            fetchImpl,
+          });
+        };
+        void runTranscribe()
           .then((transcript) => routeAndEmit(transcript))
           .catch((err) => {
             if (closed) return;

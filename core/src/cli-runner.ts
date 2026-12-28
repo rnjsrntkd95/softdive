@@ -19,6 +19,7 @@ import {
   isValidHttpUrl,
   probeLocalEndpointReachable,
   type LocalVoiceConfig,
+  type LocalVoiceMode,
   type VoiceProviderId,
   type VoiceSettings,
 } from "./local-voice.ts";
@@ -435,6 +436,18 @@ export class ProviderManager {
         ? localRaw.sttUrl.trim()
         : DEFAULT_LOCAL_STT_URL;
     const sttModel = typeof localRaw.sttModel === "string" ? localRaw.sttModel.trim() : "";
+    const managedModelId =
+      typeof localRaw.managedModelId === "string" ? localRaw.managedModelId.trim() : "";
+    const customModelPath =
+      typeof localRaw.customModelPath === "string" ? localRaw.customModelPath.trim() : "";
+    const mode: LocalVoiceMode =
+      localRaw.mode === "external"
+        ? "external"
+        : localRaw.mode === "managed"
+          ? "managed"
+          : !managedModelId && !customModelPath && sttUrl !== DEFAULT_LOCAL_STT_URL
+            ? "external"
+            : "managed";
     const language =
       typeof localRaw.language === "string" && localRaw.language.trim()
         ? localRaw.language.trim()
@@ -450,6 +463,9 @@ export class ProviderManager {
       provider,
       localEnabled,
       local: {
+        mode,
+        managedModelId,
+        customModelPath,
         sttUrl,
         sttModel,
         language,
@@ -475,6 +491,18 @@ export class ProviderManager {
     const nextLocalEnabled =
       typeof patch.localEnabled === "boolean" ? patch.localEnabled : this.voice.localEnabled;
     const mergedLocal: LocalVoiceConfig = {
+      mode:
+        patch.local?.mode === "external" || patch.local?.mode === "managed"
+          ? patch.local.mode
+          : this.voice.local.mode,
+      managedModelId:
+        typeof patch.local?.managedModelId === "string"
+          ? patch.local.managedModelId.trim()
+          : this.voice.local.managedModelId,
+      customModelPath:
+        typeof patch.local?.customModelPath === "string"
+          ? patch.local.customModelPath.trim()
+          : this.voice.local.customModelPath,
       sttUrl:
         typeof patch.local?.sttUrl === "string"
           ? patch.local.sttUrl.trim() || (nextLocalEnabled ? DEFAULT_LOCAL_STT_URL : "")
@@ -984,18 +1012,23 @@ export class ProviderManager {
   public async getProvidersSnapshot(
     config: SoftdiveConfig,
     forceRefresh = false,
+    managedReadiness?: { ready: boolean; statusText: string },
   ): Promise<ProvidersSnapshot> {
-    const [agy, claude, localReachable] = await Promise.all([
+    const voice = this.getVoiceSettings();
+    const isManaged = voice.local.mode === "managed" && Boolean(managedReadiness);
+    const [agy, claude, externalReachable] = await Promise.all([
       this.checkAgyAuth(forceRefresh),
       this.checkClaudeAuth(forceRefresh),
-      this.checkLocalVoiceReachable(forceRefresh),
+      isManaged ? Promise.resolve(false) : this.checkLocalVoiceReachable(forceRefresh),
     ]);
     const hasSeparateLiveKey = Boolean(config.liveFreeTier && config.liveApiKey);
     const liveConnected = config.mockMode || Boolean(config.liveApiKey);
-    const voice = this.getVoiceSettings();
-    const localStatusText = !isValidHttpUrl(voice.local.sttUrl)
-      ? "URL 설정 필요"
-      : `${formatEndpointHost(voice.local.sttUrl)} · ${localReachable ? "연결됨" : "서버 미실행"}`;
+    const localReachable = isManaged ? Boolean(managedReadiness?.ready) : externalReachable;
+    const localStatusText = isManaged
+      ? managedReadiness!.statusText
+      : !isValidHttpUrl(voice.local.sttUrl)
+        ? "URL 설정 필요"
+        : `${formatEndpointHost(voice.local.sttUrl)} · ${localReachable ? "연결됨" : "서버 미실행"}`;
     const loggedInMap: Record<ActionProviderId, boolean> = {
       antigravity: agy.loggedIn,
       claude: claude.loggedIn,

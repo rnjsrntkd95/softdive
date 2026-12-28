@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startSoftdiveServer } from "../src/index.ts";
@@ -10,6 +10,7 @@ import {
   testLocalVoiceConnection,
   transcribeLocalAudio,
 } from "../src/local-voice.ts";
+import { LocalVoiceRuntimeManager } from "../src/local-voice-runtime.ts";
 import type { LiveCoreToClientMessage } from "../src/protocol.ts";
 
 const tempDirs: string[] = [];
@@ -246,6 +247,9 @@ describe("Local STT HTTP + WebSocket end-to-end integration", () => {
     const jsonText = await transcribeLocalAudio({
       wavBytes: wav,
       config: {
+        mode: "external",
+        managedModelId: "",
+        customModelPath: "",
         sttUrl: DEFAULT_LOCAL_STT_URL,
         sttModel: "",
         language: "ko",
@@ -260,6 +264,9 @@ describe("Local STT HTTP + WebSocket end-to-end integration", () => {
     const plainText = await transcribeLocalAudio({
       wavBytes: wav,
       config: {
+        mode: "external",
+        managedModelId: "",
+        customModelPath: "",
         sttUrl: DEFAULT_LOCAL_STT_URL,
         sttModel: "tinyasr",
         language: "auto",
@@ -516,6 +523,9 @@ describe("Local STT HTTP + WebSocket end-to-end integration", () => {
   test("testLocalVoiceConnection reports unreachable STT server cleanly", async () => {
     const res = await testLocalVoiceConnection(
       {
+        mode: "external",
+        managedModelId: "",
+        customModelPath: "",
         sttUrl: "http://127.0.0.1:12017/v1/audio/transcriptions",
         sttModel: "",
         language: "ko",
@@ -529,5 +539,149 @@ describe("Local STT HTTP + WebSocket end-to-end integration", () => {
     expect(res.ok).toBe(false);
     expect(res.sttOk).toBe(false);
     expect(res.sttMessage).toContain("127.0.0.1:12017");
+  });
+});
+
+describe("LocalVoiceRuntimeManager & managed model endpoints", () => {
+  test("manages isolated ~/.softdive/voice/models and venv paths, custom folders, and delete", () => {
+    const dir = makeTmpDir();
+    const runtime = new LocalVoiceRuntimeManager({ baseDir: dir, mockMode: true });
+    expect(runtime.getModelsDir()).toBe(join(dir, "voice/models"));
+    expect(runtime.getVenvDir()).toBe(join(dir, "voice/venv"));
+
+    const initial = runtime.listModels("", "");
+    expect(initial.models.map((m) => m.id)).toContain("tinyasr-ko");
+    expect(initial.models.map((m) => m.id)).toContain("qwen3-asr-0.6b");
+    expect(initial.models.map((m) => m.id)).toContain("cohere-transcribe-nano");
+    expect(initial.models.every((m) => !m.downloaded)).toBe(true);
+
+    const dl = runtime.startDownload("tinyasr-ko");
+    expect(dl.ok).toBe(true);
+    expect(runtime.isModelDownloaded("tinyasr-ko")).toBe(true);
+    expect(
+      runtime.getManagedReadiness({
+        mode: "managed",
+        managedModelId: "tinyasr-ko",
+        customModelPath: "",
+        sttUrl: DEFAULT_LOCAL_STT_URL,
+        sttModel: "",
+        language: "ko",
+        classifierUrl: "",
+        classifierModel: "",
+      }).ready,
+    ).toBe(true);
+
+    // Custom existing folder validation
+    const customDir = join(dir, "my-qwen-asr");
+    mkdirSync(customDir, { recursive: true });
+    writeFileSync(join(customDir, "model.safetensors"), "fake", "utf8");
+    expect(runtime.validateCustomModelPath(customDir).valid).toBe(true);
+    expect(runtime.validateCustomModelPath(join(dir, "does-not-exist")).valid).toBe(false);
+
+    // Delete removes model cleanly
+    const del = runtime.deleteModel("tinyasr-ko");
+    expect(del.ok).toBe(true);
+    expect(runtime.isModelDownloaded("tinyasr-ko")).toBe(false);
+  });
+
+  test("serves /providers/voice/models download, select, customPath, test, delete, and /health voiceReady", async () => {
+    const dir = makeTmpDir();
+    const customDir = join(dir, "existing-cohere");
+    mkdirSync(customDir, { recursive: true });
+    writeFileSync(join(customDir, "model.safetensors"), "fake", "utf8");
+
+    const srv = startSoftdiveServer(
+      {
+        port: 0,
+        mockMode: true,
+        apiKey: "",
+        liveApiKey: "",
+        usageFilePath: join(dir, "usage.json"),
+      },
+      { providerBaseDir: dir },
+    );
+
+    try {
+      const listRes = await fetch(`http://${srv.host}:${srv.port}/providers/voice/models`);
+      const listJson = (await listRes.json()) as {
+        ok: boolean;
+        modelsDir: string;
+        models: Array<{ id: string; downloaded: boolean }>;
+      };
+      expect(listJson.ok).toBe(true);
+      expect(listJson.modelsDir).toBe(join(dir, "voice/models"));
+
+      // Download (mock mode creates ready marker immediately)
+      const dlRes = await fetch(`http://${srv.host}:${srv.port}/providers/voice/models/download`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ modelId: "tinyasr-ko" }),
+      });
+      const dlJson = (await dlRes.json()) as {
+        ok: boolean;
+        models: { models: Array<{ id: string; downloaded: boolean }> };
+      };
+      expect(dlJson.ok).toBe(true);
+      expect(dlJson.models.models.find((m) => m.id === "tinyasr-ko")?.downloaded).toBe(true);
+
+      // Select downloaded model
+      const selRes = await fetch(`http://${srv.host}:${srv.port}/providers/voice/models/select`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ modelId: "tinyasr-ko" }),
+      });
+      const selJson = (await selRes.json()) as {
+        ok: boolean;
+        voice: { provider: string; localReachable: boolean; localStatusText: string };
+      };
+      expect(selJson.ok).toBe(true);
+      expect(selJson.voice.provider).toBe("local_stt");
+      expect(selJson.voice.localReachable).toBe(true);
+      expect(selJson.voice.localStatusText).toContain("TinyASR");
+
+      const h1 = (await (await fetch(`http://${srv.host}:${srv.port}/health`)).json()) as {
+        voiceProvider: string;
+        voiceReady: boolean;
+      };
+      expect(h1.voiceProvider).toBe("local_stt");
+      expect(h1.voiceReady).toBe(true);
+
+      // Test managed model
+      const testRes = await fetch(`http://${srv.host}:${srv.port}/providers/voice/models/test`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ modelId: "tinyasr-ko" }),
+      });
+      expect(((await testRes.json()) as { ok: boolean }).ok).toBe(true);
+
+      // Select existing custom folder
+      const custRes = await fetch(`http://${srv.host}:${srv.port}/providers/voice/models/select`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ customPath: customDir }),
+      });
+      const custJson = (await custRes.json()) as {
+        ok: boolean;
+        voice: { localReachable: boolean; localStatusText: string };
+      };
+      expect(custJson.ok).toBe(true);
+      expect(custJson.voice.localReachable).toBe(true);
+      expect(custJson.voice.localStatusText).toContain("existing-cohere");
+
+      // Delete downloaded model
+      const delRes = await fetch(`http://${srv.host}:${srv.port}/providers/voice/models/delete`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ modelId: "tinyasr-ko" }),
+      });
+      const delJson = (await delRes.json()) as {
+        ok: boolean;
+        models: { models: Array<{ id: string; downloaded: boolean }> };
+      };
+      expect(delJson.ok).toBe(true);
+      expect(delJson.models.models.find((m) => m.id === "tinyasr-ko")?.downloaded).toBe(false);
+    } finally {
+      srv.stop();
+    }
   });
 });

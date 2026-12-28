@@ -26,6 +26,7 @@ import {
   type LocalVoiceConfig,
   type VoiceProviderId,
 } from "./local-voice.ts";
+import { LocalVoiceRuntimeManager } from "./local-voice-runtime.ts";
 import type {
   CoreToShellMessage,
   LiveClientToCoreMessage,
@@ -91,11 +92,16 @@ export function startSoftdiveServer(
     ? new MockComputerUseProvider()
     : new GeminiComputerUseProvider(config.apiKey);
 
+  const localVoiceRuntime = new LocalVoiceRuntimeManager({
+    baseDir: providerManager.baseDir,
+    mockMode: config.mockMode,
+  });
   const liveProvider: LiveProvider = config.mockMode
     ? new MockLiveProvider()
     : new GeminiLiveProvider(config.liveApiKey);
   const localVoiceProvider = new LocalPttVoiceProvider({
     getLocalConfig: () => providerManager.getVoiceSettings().local,
+    resolveManagedSttUrl: (cfg) => localVoiceRuntime.ensureWorkerUrl(cfg),
   });
   const activeVoiceProvider: LiveProvider = {
     connect(options) {
@@ -123,8 +129,17 @@ export function startSoftdiveServer(
   const domBridge: EgoBrowserDomBridge | undefined = !config.mockMode
     ? new EgoBrowserDomBridge({ spaceName: hybridDomSpace })
     : undefined;
-  const onExitCleanup = () => keepAwake.releaseAll();
+  const onExitCleanup = () => {
+    localVoiceRuntime.stopWorker();
+    keepAwake.releaseAll();
+  };
   process.once("exit", onExitCleanup);
+
+  const getProvidersSnap = (forceRefresh = false) => {
+    const voice = providerManager.getVoiceSettings();
+    const managedReadiness = localVoiceRuntime.getManagedReadiness(voice.local);
+    return providerManager.getProvidersSnapshot(config, forceRefresh, managedReadiness);
+  };
 
   const sessions = new WeakMap<object, TaskSession>();
   const liveControllers = new WeakMap<object, LiveVoiceController>();
@@ -146,7 +161,10 @@ export function startSoftdiveServer(
         const voice = providerManager.getVoiceSettings();
         const voiceReady =
           voice.provider === "local_stt"
-            ? voice.localEnabled && isValidHttpUrl(voice.local.sttUrl)
+            ? voice.localEnabled &&
+              (voice.local.mode === "managed"
+                ? localVoiceRuntime.getManagedReadiness(voice.local).ready
+                : isValidHttpUrl(voice.local.sttUrl))
             : config.mockMode || Boolean(config.liveApiKey);
         return jsonCors({
           ok: true,
@@ -294,7 +312,7 @@ export function startSoftdiveServer(
 
       if (url.pathname === "/providers" && req.method === "GET") {
         const refresh = url.searchParams.get("refresh") === "1";
-        const snapshot = await providerManager.getProvidersSnapshot(config, refresh);
+        const snapshot = await getProvidersSnap(refresh);
         return jsonCors({ ok: true, ...snapshot });
       }
 
@@ -323,7 +341,7 @@ export function startSoftdiveServer(
         if (!config.mockMode && selection.actionProvider === "antigravity") {
           cliRunner.prewarmAgy(selection.actionModel, selection.actionEffort);
         }
-        const snapshot = await providerManager.getProvidersSnapshot(config, false);
+        const snapshot = await getProvidersSnap(false);
         return jsonCors({ ok: true, ...snapshot });
       }
 
@@ -337,7 +355,7 @@ export function startSoftdiveServer(
         if (body.provider !== "antigravity" && body.provider !== "claude") {
           return jsonCors({ ok: false, error: "invalid_provider" }, { status: 400 });
         }
-        const before = await providerManager.getProvidersSnapshot(config, false);
+        const before = await getProvidersSnap(false);
         const loggedInMap = {
           antigravity: before.providers.find((p) => p.id === "antigravity")?.loggedIn ?? false,
           claude: before.providers.find((p) => p.id === "claude")?.loggedIn ?? false,
@@ -353,7 +371,7 @@ export function startSoftdiveServer(
             loginMessage = res.message;
           }
         }
-        const after = await providerManager.getProvidersSnapshot(config, false);
+        const after = await getProvidersSnap(false);
         return jsonCors({ ok: true, ...after, loginStarted, loginMessage });
       }
 
@@ -367,7 +385,7 @@ export function startSoftdiveServer(
         if (body.provider !== "antigravity" && body.provider !== "claude") {
           return jsonCors({ ok: false, error: "invalid_provider" }, { status: 400 });
         }
-        const before = await providerManager.getProvidersSnapshot(config, false);
+        const before = await getProvidersSnap(false);
         const loggedInMap = {
           antigravity: before.providers.find((p) => p.id === "antigravity")?.loggedIn ?? false,
           claude: before.providers.find((p) => p.id === "claude")?.loggedIn ?? false,
@@ -376,7 +394,7 @@ export function startSoftdiveServer(
           await providerManager.logout(body.provider);
         }
         providerManager.removeProvider(body.provider, loggedInMap);
-        const after = await providerManager.getProvidersSnapshot(config, false);
+        const after = await getProvidersSnap(false);
         return jsonCors({ ok: true, ...after });
       }
 
@@ -428,18 +446,204 @@ export function startSoftdiveServer(
           (body.localEnabled === true && !config.liveApiKey && !config.mockMode
             ? "local_stt"
             : undefined);
+        const inferredMode =
+          body.local?.mode ??
+          (body.local?.sttUrl &&
+          !body.local?.managedModelId &&
+          !body.local?.customModelPath
+            ? "external"
+            : undefined);
         const updatedVoice = providerManager.updateVoiceSettings({
           provider: nextProvider,
           localEnabled: body.localEnabled,
-          local: body.local,
+          local: inferredMode ? { ...body.local, mode: inferredMode } : body.local,
         });
         if (updatedVoice.provider !== prevVoice.provider) {
           for (const lc of activeLiveControllers) {
             lc.handleVoiceProviderUpdated();
           }
         }
-        const snapshot = await providerManager.getProvidersSnapshot(config, true);
+        const snapshot = await getProvidersSnap(true);
         return jsonCors({ ok: true, ...snapshot });
+      }
+
+      if (url.pathname === "/providers/voice/models" && req.method === "GET") {
+        const voice = providerManager.getVoiceSettings();
+        return jsonCors({
+          ok: true,
+          ...localVoiceRuntime.listModels(
+            voice.local.managedModelId,
+            voice.local.customModelPath,
+          ),
+        });
+      }
+
+      if (url.pathname === "/providers/voice/models/download" && req.method === "POST") {
+        let body: { modelId?: string } = {};
+        try {
+          body = (await req.json()) as { modelId?: string };
+        } catch {
+          return jsonCors({ ok: false, error: "invalid_json" }, { status: 400 });
+        }
+        const modelId = typeof body.modelId === "string" ? body.modelId.trim() : "";
+        const res = localVoiceRuntime.startDownload(modelId, () => {
+          const prev = providerManager.getVoiceSettings();
+          const shouldAutoActivate =
+            prev.provider === "local_stt" || (!config.liveApiKey && !config.mockMode);
+          providerManager.updateVoiceSettings({
+            localEnabled: true,
+            provider: shouldAutoActivate ? "local_stt" : prev.provider,
+            local: {
+              mode: "managed",
+              managedModelId: modelId,
+              customModelPath: "",
+            },
+          });
+          for (const lc of activeLiveControllers) {
+            lc.handleVoiceProviderUpdated();
+          }
+        });
+        const voice = providerManager.getVoiceSettings();
+        return jsonCors(
+          {
+            ...res,
+            models: localVoiceRuntime.listModels(
+              voice.local.managedModelId,
+              voice.local.customModelPath,
+            ),
+            providers: await getProvidersSnap(false),
+          },
+          { status: res.ok ? 200 : 400 },
+        );
+      }
+
+      if (url.pathname === "/providers/voice/models/select" && req.method === "POST") {
+        let body: { modelId?: string; customPath?: string } = {};
+        try {
+          body = (await req.json()) as { modelId?: string; customPath?: string };
+        } catch {
+          return jsonCors({ ok: false, error: "invalid_json" }, { status: 400 });
+        }
+        const customPath = typeof body.customPath === "string" ? body.customPath.trim() : "";
+        const modelId = typeof body.modelId === "string" ? body.modelId.trim() : "";
+
+        if (customPath) {
+          const check = localVoiceRuntime.validateCustomModelPath(customPath);
+          if (!check.valid) {
+            return jsonCors(
+              { ok: false, message: "존재하는 모델 폴더 또는 파일 경로를 입력해 주세요." },
+              { status: 400 },
+            );
+          }
+          providerManager.updateVoiceSettings({
+            localEnabled: true,
+            provider: "local_stt",
+            local: {
+              mode: "managed",
+              managedModelId: "",
+              customModelPath: check.resolvedPath,
+            },
+          });
+        } else if (modelId) {
+          if (!localVoiceRuntime.isModelDownloaded(modelId)) {
+            return jsonCors(
+              { ok: false, message: "먼저 모델을 다운로드해 주세요." },
+              { status: 400 },
+            );
+          }
+          providerManager.updateVoiceSettings({
+            localEnabled: true,
+            provider: "local_stt",
+            local: {
+              mode: "managed",
+              managedModelId: modelId,
+              customModelPath: "",
+            },
+          });
+        } else {
+          return jsonCors({ ok: false, message: "모델 또는 경로를 지정해 주세요." }, { status: 400 });
+        }
+
+        for (const lc of activeLiveControllers) {
+          lc.handleVoiceProviderUpdated();
+        }
+        const voice = providerManager.getVoiceSettings();
+        return jsonCors({
+          ok: true,
+          models: localVoiceRuntime.listModels(
+            voice.local.managedModelId,
+            voice.local.customModelPath,
+          ),
+          ...(await getProvidersSnap(true)),
+        });
+      }
+
+      if (url.pathname === "/providers/voice/models/delete" && req.method === "POST") {
+        let body: { modelId?: string } = {};
+        try {
+          body = (await req.json()) as { modelId?: string };
+        } catch {
+          return jsonCors({ ok: false, error: "invalid_json" }, { status: 400 });
+        }
+        const modelId = typeof body.modelId === "string" ? body.modelId.trim() : "";
+        const res = localVoiceRuntime.deleteModel(modelId);
+        if (!res.ok) {
+          return jsonCors(res, { status: 400 });
+        }
+        const voice = providerManager.getVoiceSettings();
+        if (voice.local.managedModelId === modelId) {
+          providerManager.updateVoiceSettings({
+            local: { managedModelId: "" },
+          });
+        }
+        const updated = providerManager.getVoiceSettings();
+        return jsonCors({
+          ok: true,
+          message: res.message,
+          models: localVoiceRuntime.listModels(
+            updated.local.managedModelId,
+            updated.local.customModelPath,
+          ),
+          ...(await getProvidersSnap(true)),
+        });
+      }
+
+      if (url.pathname === "/providers/voice/models/test" && req.method === "POST") {
+        let body: { modelId?: string; customPath?: string } = {};
+        try {
+          body = (await req.json()) as { modelId?: string; customPath?: string };
+        } catch {
+          return jsonCors({ ok: false, error: "invalid_json" }, { status: 400 });
+        }
+        const saved = providerManager.getVoiceSettings().local;
+        const target: LocalVoiceConfig = {
+          ...saved,
+          mode: "managed",
+          managedModelId:
+            typeof body.modelId === "string" ? body.modelId.trim() : saved.managedModelId,
+          customModelPath:
+            typeof body.customPath === "string" ? body.customPath.trim() : saved.customModelPath,
+        };
+        if (config.mockMode) {
+          const check = localVoiceRuntime.getManagedReadiness(target);
+          return jsonCors({
+            ok: check.ready,
+            message: check.ready ? `모델 정상 (${check.statusText})` : check.statusText,
+          });
+        }
+        try {
+          const liveUrl = await localVoiceRuntime.ensureWorkerUrl(target);
+          const res = await testLocalVoiceConnection({ ...target, sttUrl: liveUrl, sttModel: "" });
+          return jsonCors({
+            ok: res.sttOk,
+            message: res.sttOk ? "로컬 모델 응답 정상" : res.sttMessage,
+          });
+        } catch (err) {
+          return jsonCors({
+            ok: false,
+            message: err instanceof Error ? err.message : "모델 테스트 실패",
+          });
+        }
       }
 
       if (url.pathname === "/providers/voice/test" && req.method === "POST") {
@@ -451,6 +655,15 @@ export function startSoftdiveServer(
         }
         const saved = providerManager.getVoiceSettings().local;
         const target: LocalVoiceConfig = {
+          mode: body.local?.mode ?? saved.mode,
+          managedModelId:
+            typeof body.local?.managedModelId === "string"
+              ? body.local.managedModelId.trim()
+              : saved.managedModelId,
+          customModelPath:
+            typeof body.local?.customModelPath === "string"
+              ? body.local.customModelPath.trim()
+              : saved.customModelPath,
           sttUrl:
             typeof body.local?.sttUrl === "string" ? body.local.sttUrl.trim() : saved.sttUrl,
           sttModel:
@@ -466,6 +679,27 @@ export function startSoftdiveServer(
               ? body.local.classifierModel.trim()
               : saved.classifierModel,
         };
+        if (target.mode === "managed" && !body.local?.sttUrl) {
+          if (config.mockMode) {
+            const check = localVoiceRuntime.getManagedReadiness(target);
+            return jsonCors({
+              ok: check.ready,
+              sttOk: check.ready,
+              sttMessage: check.statusText,
+            });
+          }
+          try {
+            const liveUrl = await localVoiceRuntime.ensureWorkerUrl(target);
+            const res = await testLocalVoiceConnection({ ...target, sttUrl: liveUrl, sttModel: "" });
+            return jsonCors(res);
+          } catch (err) {
+            return jsonCors({
+              ok: false,
+              sttOk: false,
+              sttMessage: err instanceof Error ? err.message : "로컬 모델 시작 실패",
+            });
+          }
+        }
         const res = await testLocalVoiceConnection(target);
         return jsonCors(res);
       }
@@ -480,7 +714,7 @@ export function startSoftdiveServer(
         if (body.provider !== "antigravity" && body.provider !== "claude") {
           return jsonCors({ ok: false, error: "invalid_provider" }, { status: 400 });
         }
-        const before = await providerManager.getProvidersSnapshot(config, false);
+        const before = await getProvidersSnap(false);
         const loggedInMap = {
           antigravity: before.providers.find((p) => p.id === "antigravity")?.loggedIn ?? false,
           claude: before.providers.find((p) => p.id === "claude")?.loggedIn ?? false,
@@ -811,6 +1045,7 @@ export function startSoftdiveServer(
       activeLiveControllers.clear();
       cliRunner.dispose();
       providerManager.dispose();
+      localVoiceRuntime.stopWorker();
       keepAwake.releaseAll();
       process.off("exit", onExitCleanup);
       server.stop(true);
