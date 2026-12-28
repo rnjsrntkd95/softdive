@@ -9,6 +9,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private enum PrefKey {
         static let keepAwake = "softdive.keepAwake"
+        static let inputLock = "softdive.inputLock"
         static let warnUsd = "softdive.warnUsd"
         static let limitUsd = "softdive.limitUsd"
     }
@@ -53,6 +54,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private var hybridDomEnabled: Bool = true
     private var keepAwakeEnabled: Bool = true
+    private var inputLockEnabled: Bool = true
     private var videoEnabled: Bool = false
     private var hasApiKey: Bool = false
     private var hasSeparateLiveKey: Bool = false
@@ -213,6 +215,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if ud.object(forKey: PrefKey.keepAwake) != nil {
             keepAwakeEnabled = ud.bool(forKey: PrefKey.keepAwake)
         }
+        if ud.object(forKey: PrefKey.inputLock) != nil {
+            inputLockEnabled = ud.bool(forKey: PrefKey.inputLock)
+        }
         if ud.object(forKey: PrefKey.warnUsd) != nil {
             currentWarnUsd = ud.double(forKey: PrefKey.warnUsd)
         }
@@ -358,6 +363,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 ud.set(val, forKey: PrefKey.keepAwake)
                 self.postSettingsUpdate(apiKey: nil, liveApiKey: nil, warnUsd: nil, limitUsd: nil, hybridDom: nil, keepAwake: val)
                 self.voiceBridge.setKeepAwakeEnabled(val)
+            case "inputLock":
+                self.inputLockEnabled = val
+                ud.set(val, forKey: PrefKey.inputLock)
+                self.killSwitch.setInputLocked(self.isInputLockActive())
             default:
                 break
             }
@@ -466,6 +475,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             "warnUsd": currentWarnUsd,
             "limitUsd": currentLimitUsd,
             "keepAwake": keepAwakeEnabled,
+            "inputLock": inputLockEnabled,
             "permAx": axSensor.isAccessibilityTrusted(prompt: false),
             "permScreen": CGPreflightScreenCaptureAccess(),
             "permMic": micStr
@@ -660,7 +670,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         case "capture_screenshot":
             guard let reqId = msg.requestId else { return }
-            screenSensor.capture { [weak self] frame in
+            screenSensor.capture(displayIndex: msg.display) { [weak self] frame in
                 guard let self = self else { return }
                 if let f = frame {
                     self.bridge.send(ScreenshotResultPayload(
@@ -670,18 +680,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                         activeApp: f.activeApp,
                         windowId: f.windowId,
                         screenWidth: f.screenWidth,
-                        screenHeight: f.screenHeight
+                        screenHeight: f.screenHeight,
+                        displayIndex: f.displayIndex,
+                        originX: f.originX,
+                        originY: f.originY,
+                        displays: f.displays
                     ))
                 } else {
-                    let dims = self.screenSensor.screenDimensions()
+                    let displays = self.screenSensor.listDisplays()
+                    let first = displays.first
                     self.bridge.send(ScreenshotResultPayload(
                         requestId: reqId,
                         base64Jpeg: "",
                         frameHash: "capture_failed",
                         activeApp: "Unknown",
                         windowId: "",
-                        screenWidth: dims.width,
-                        screenHeight: dims.height
+                        screenWidth: first?.width ?? 1440,
+                        screenHeight: first?.height ?? 900,
+                        displayIndex: first?.index ?? 1,
+                        originX: first?.originX ?? 0,
+                        originY: first?.originY ?? 0,
+                        displays: displays
                     ))
                 }
             }
@@ -790,14 +809,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         installFallbackMonitors()
     }
 
+    private func isInputLockActive() -> Bool {
+        return inputLockEnabled && currentState == "running" && pendingApprovalRequestId == nil
+    }
+
     private func installEventTap() -> Bool {
         if eventTap != nil {
             return true
         }
-        let mask =
-            (1 << CGEventType.keyDown.rawValue) |
-            (1 << CGEventType.keyUp.rawValue) |
-            (1 << CGEventType.flagsChanged.rawValue)
+        let types: [CGEventType] = [
+            .keyDown,
+            .keyUp,
+            .flagsChanged,
+            .leftMouseDown,
+            .leftMouseUp,
+            .rightMouseDown,
+            .rightMouseUp,
+            .otherMouseDown,
+            .otherMouseUp,
+            .mouseMoved,
+            .leftMouseDragged,
+            .rightMouseDragged,
+            .otherMouseDragged,
+            .scrollWheel
+        ]
+        var mask: CGEventMask = 0
+        for t in types {
+            mask |= (UInt64(1) << UInt64(t.rawValue))
+        }
 
         let callback: CGEventTapCallBack = { _, type, event, userInfo in
             guard let refcon = userInfo else {
@@ -810,7 +849,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
                 return Unmanaged.passUnretained(event)
             }
-            if delegate.handleCGKeyEvent(type: type, event: event) {
+            // Always allow Softdive's own synthetic CGEvents
+            if event.getIntegerValueField(.eventSourceUserData) == InputDriver.agentEventTag {
+                return Unmanaged.passUnretained(event)
+            }
+            if type == .keyDown || type == .keyUp || type == .flagsChanged {
+                if delegate.handleCGKeyEvent(type: type, event: event) {
+                    return nil
+                }
+                if type == .flagsChanged {
+                    return Unmanaged.passUnretained(event)
+                }
+                // Always allow Esc so Esc×2 emergency stop works while input lock is active
+                if UInt16(event.getIntegerValueField(.keyboardEventKeycode)) == 53 {
+                    return Unmanaged.passUnretained(event)
+                }
+                if delegate.isInputLockActive() {
+                    return nil
+                }
+                return Unmanaged.passUnretained(event)
+            }
+            // Block physical mouse & scroll events while input lock is active
+            if delegate.isInputLockActive() {
                 return nil
             }
             return Unmanaged.passUnretained(event)
@@ -821,7 +881,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             tap: .cgSessionEventTap,
             place: .headInsertEventTap,
             options: .defaultTap,
-            eventsOfInterest: CGEventMask(mask),
+            eventsOfInterest: mask,
             callback: callback,
             userInfo: userInfo
         ) else {
@@ -1273,6 +1333,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func syncAllUI() {
         DispatchQueue.main.async {
+            self.killSwitch.setInputLocked(self.isInputLockActive())
             let truncated = self.currentStatusMessage.count > 26
                 ? String(self.currentStatusMessage.prefix(26)) + "..."
                 : self.currentStatusMessage

@@ -34,6 +34,7 @@ import type {
   ActionParams,
   ActionType,
   CoreToShellMessage,
+  DisplayInfo,
   KillReason,
   OverlayShape,
   Point2D,
@@ -215,6 +216,15 @@ export class TaskSession {
 
   private screenWidth = 1440;
   private screenHeight = 900;
+  private activeDisplay: DisplayInfo = {
+    index: 1,
+    width: 1440,
+    height: 900,
+    originX: 0,
+    originY: 0,
+    isMain: true,
+  };
+  private knownDisplays: DisplayInfo[] = [];
 
   private pendingScreenshots = new Map<
     string,
@@ -664,7 +674,7 @@ export class TaskSession {
     });
   }
 
-  private async captureScreenshot() {
+  private async captureScreenshot(display?: number) {
     const requestId = this.nextRequestId("shot");
     const promise = this.waitForResponse(
       this.pendingScreenshots,
@@ -672,9 +682,31 @@ export class TaskSession {
       15_000,
       "screenshot_result",
     );
-    this.send({ type: "capture_screenshot", requestId });
+    this.send({
+      type: "capture_screenshot",
+      requestId,
+      ...(typeof display === "number" ? { display } : {}),
+    });
     const res = await promise;
     this.updateScreenInfo(res.screenWidth, res.screenHeight);
+    if (Array.isArray(res.displays) && res.displays.length > 0) {
+      this.knownDisplays = res.displays;
+    }
+    const idx =
+      typeof res.displayIndex === "number"
+        ? res.displayIndex
+        : typeof display === "number"
+          ? display
+          : this.activeDisplay.index;
+    const matched = this.knownDisplays.find((d) => d.index === idx);
+    this.activeDisplay = {
+      index: idx,
+      width: res.screenWidth > 0 ? res.screenWidth : matched?.width ?? this.screenWidth,
+      height: res.screenHeight > 0 ? res.screenHeight : matched?.height ?? this.screenHeight,
+      originX: typeof res.originX === "number" ? res.originX : matched?.originX ?? 0,
+      originY: typeof res.originY === "number" ? res.originY : matched?.originY ?? 0,
+      isMain: matched ? matched.isMain : idx === 1,
+    };
     if (res.activeApp.toLowerCase() === "loginwindow") {
       throw new ScreenLockedError(
         "화면 잠금(loginwindow)이 감지되어 작업을 안전하게 중단했습니다.",
@@ -763,12 +795,19 @@ export class TaskSession {
     planned: PlannedAction,
     width: number,
     height: number,
+    offsetX = 0,
+    offsetY = 0,
   ): { action: ActionType; params: ActionParams; hasCoords: boolean } {
     const args = planned.args ?? {};
     const intent =
       typeof args.intent === "string" && args.intent.trim().length > 0
         ? args.intent.trim()
         : planned.name;
+
+    const toGlobal = (nx: number, ny: number): Point2D => {
+      const local = normalizedToScreen(nx, ny, width, height);
+      return { x: local.x + offsetX, y: local.y + offsetY };
+    };
 
     const rawX =
       typeof args.x === "number"
@@ -783,9 +822,7 @@ export class TaskSession {
           ? args.start_y
           : undefined;
     const hasCoords = rawX !== undefined && rawY !== undefined;
-    const point = hasCoords
-      ? normalizedToScreen(rawX, rawY, width, height)
-      : undefined;
+    const point = hasCoords ? toGlobal(rawX, rawY) : undefined;
 
     switch (planned.name) {
       case "click":
@@ -839,7 +876,7 @@ export class TaskSession {
               : undefined;
         const endPoint =
           rawEndX !== undefined && rawEndY !== undefined
-            ? normalizedToScreen(rawEndX, rawEndY, width, height)
+            ? toGlobal(rawEndX, rawEndY)
             : undefined;
         return {
           action: "drag",
@@ -854,7 +891,11 @@ export class TaskSession {
         };
       }
       case "draw_path": {
-        const rawPoints = Array.isArray(args.points) ? args.points : [];
+        const rawPoints = Array.isArray(args.points)
+          ? args.points
+          : Array.isArray(args.path)
+            ? args.path
+            : [];
         const path: Point2D[] = [];
         for (const item of rawPoints) {
           if (
@@ -864,11 +905,9 @@ export class TaskSession {
             typeof (item as Record<string, unknown>).y === "number"
           ) {
             path.push(
-              normalizedToScreen(
+              toGlobal(
                 (item as { x: number }).x,
                 (item as { y: number }).y,
-                width,
-                height,
               ),
             );
           }
@@ -2840,19 +2879,32 @@ export class TaskSession {
     }
   }
 
-  public async mcpObserveScreen(preferDom = false): Promise<{
+  public async mcpObserveScreen(
+    preferDom = false,
+    display?: number,
+  ): Promise<{
     ok: boolean;
     error?: string;
     activeApp?: string;
     screenWidth?: number;
     screenHeight?: number;
+    displayIndex?: number;
+    originX?: number;
+    originY?: number;
+    displays?: DisplayInfo[];
     base64Jpeg?: string;
     domText?: string;
     steeringNote?: string;
   }> {
     return this.trackMcpOp(async () => {
       try {
-        const shot = await this.captureScreenshot();
+        const shot = await this.captureScreenshot(display);
+        const displayMeta = {
+          displayIndex: this.activeDisplay.index,
+          originX: this.activeDisplay.originX,
+          originY: this.activeDisplay.originY,
+          ...(this.knownDisplays.length > 0 ? { displays: this.knownDisplays } : {}),
+        };
         let domText: string | undefined;
         if (
           this.isHybridDomEnabled() &&
@@ -2868,6 +2920,7 @@ export class TaskSession {
                 activeApp: shot.activeApp,
                 screenWidth: shot.screenWidth,
                 screenHeight: shot.screenHeight,
+                ...displayMeta,
                 domText,
                 steeringNote: this.drainPendingSteeringNote(),
               };
@@ -2881,6 +2934,7 @@ export class TaskSession {
           activeApp: shot.activeApp,
           screenWidth: shot.screenWidth,
           screenHeight: shot.screenHeight,
+          ...displayMeta,
           base64Jpeg: shot.base64Jpeg,
           domText,
           steeringNote: this.drainPendingSteeringNote(),
@@ -2896,6 +2950,7 @@ export class TaskSession {
 
   public async mcpExecuteActionBatch(
     rawActions: Array<Record<string, unknown>>,
+    display?: number,
   ): Promise<{
     ok: boolean;
     error?: string;
@@ -2905,6 +2960,10 @@ export class TaskSession {
     activeApp?: string;
     screenWidth?: number;
     screenHeight?: number;
+    displayIndex?: number;
+    originX?: number;
+    originY?: number;
+    displays?: DisplayInfo[];
     base64Jpeg?: string;
     steeringNote?: string;
   }> {
@@ -2920,10 +2979,28 @@ export class TaskSession {
     return this.trackMcpOp(async () => {
       let executed = 0;
       const doneNotes: string[] = [];
-      const width = this.screenWidth;
-      const height = this.screenHeight;
 
       try {
+        if (typeof display === "number" && display !== this.activeDisplay.index) {
+          const matched = this.knownDisplays.find((d) => d.index === display);
+          if (matched) {
+            this.activeDisplay = { ...matched };
+          } else {
+            await this.captureScreenshot(display);
+          }
+        }
+        const target = { ...this.activeDisplay };
+        const width = target.width > 0 ? target.width : this.screenWidth;
+        const height = target.height > 0 ? target.height : this.screenHeight;
+        const offsetX = target.originX;
+        const offsetY = target.originY;
+        const displayMeta = () => ({
+          displayIndex: this.activeDisplay.index,
+          originX: this.activeDisplay.originX,
+          originY: this.activeDisplay.originY,
+          ...(this.knownDisplays.length > 0 ? { displays: this.knownDisplays } : {}),
+        });
+
         for (let i = 0; i < rawActions.length; i++) {
           if (this.aborted) {
             return {
@@ -2935,7 +3012,7 @@ export class TaskSession {
             };
           }
           if (this.pendingSteering.length > 0) {
-            const postShot = await this.captureScreenshot();
+            const postShot = await this.captureScreenshot(target.index);
             const steeringNote = this.drainPendingSteeringNote();
             return {
               ok: true,
@@ -2948,13 +3025,14 @@ export class TaskSession {
               activeApp: postShot.activeApp,
               screenWidth: postShot.screenWidth,
               screenHeight: postShot.screenHeight,
+              ...displayMeta(),
               base64Jpeg: postShot.base64Jpeg,
               steeringNote,
             };
           }
           const item = rawActions[i] ?? {};
           const name = String(item.action ?? "");
-          const mapped = this.mapPlannedAction({ name, args: item }, width, height);
+          const mapped = this.mapPlannedAction({ name, args: item }, width, height, offsetX, offsetY);
           const safety = evaluateActionSafety(
             mapped.action,
             item,
@@ -2972,7 +3050,7 @@ export class TaskSession {
             if (!approved) {
               if (this.cliMcpState?.steeredApproval || this.pendingSteering.length > 0) {
                 if (this.cliMcpState) this.cliMcpState.steeredApproval = false;
-                const postShot = await this.captureScreenshot();
+                const postShot = await this.captureScreenshot(target.index);
                 const steeringNote = this.drainPendingSteeringNote();
                 return {
                   ok: true,
@@ -2982,6 +3060,7 @@ export class TaskSession {
                   activeApp: postShot.activeApp,
                   screenWidth: postShot.screenWidth,
                   screenHeight: postShot.screenHeight,
+                  ...displayMeta(),
                   base64Jpeg: postShot.base64Jpeg,
                   steeringNote,
                 };
@@ -2999,7 +3078,7 @@ export class TaskSession {
             }
           }
           if (this.pendingSteering.length > 0) {
-            const postShot = await this.captureScreenshot();
+            const postShot = await this.captureScreenshot(target.index);
             const steeringNote = this.drainPendingSteeringNote();
             return {
               ok: true,
@@ -3012,6 +3091,7 @@ export class TaskSession {
               activeApp: postShot.activeApp,
               screenWidth: postShot.screenWidth,
               screenHeight: postShot.screenHeight,
+              ...displayMeta(),
               base64Jpeg: postShot.base64Jpeg,
               steeringNote,
             };
@@ -3055,7 +3135,7 @@ export class TaskSession {
           }
         }
 
-        const postShot = await this.captureScreenshot();
+        const postShot = await this.captureScreenshot(target.index);
         let recoveryHint = "";
         if (this.cliMcpState && postShot.frameHash) {
           if (this.cliMcpState.lastFrameHash === postShot.frameHash) {
@@ -3078,6 +3158,7 @@ export class TaskSession {
           activeApp: postShot.activeApp,
           screenWidth: postShot.screenWidth,
           screenHeight: postShot.screenHeight,
+          ...displayMeta(),
           base64Jpeg: postShot.base64Jpeg,
           steeringNote: this.drainPendingSteeringNote(),
         };

@@ -412,26 +412,36 @@ export function startSoftdiveServer(
         if (!latestSession) {
           return jsonCors({ ok: false, error: "no_shell_connected" }, { status: 409 });
         }
-        let body: { preferDom?: boolean } = {};
+        let body: { preferDom?: boolean; display?: number } = {};
         try {
-          body = (await req.json()) as { preferDom?: boolean };
+          body = (await req.json()) as { preferDom?: boolean; display?: number };
         } catch {
           body = {};
         }
-        return jsonCors(await latestSession.mcpObserveScreen(Boolean(body.preferDom)));
+        return jsonCors(
+          await latestSession.mcpObserveScreen(
+            Boolean(body.preferDom),
+            typeof body.display === "number" ? body.display : undefined,
+          ),
+        );
       }
 
       if (url.pathname === "/mcp/act" && req.method === "POST") {
         if (!latestSession) {
           return jsonCors({ ok: false, error: "no_shell_connected" }, { status: 409 });
         }
-        let body: { actions?: Array<Record<string, unknown>> } = {};
+        let body: { actions?: Array<Record<string, unknown>>; display?: number } = {};
         try {
-          body = (await req.json()) as { actions?: Array<Record<string, unknown>> };
+          body = (await req.json()) as { actions?: Array<Record<string, unknown>>; display?: number };
         } catch {
           return jsonCors({ ok: false, error: "invalid_json" }, { status: 400 });
         }
-        return jsonCors(await latestSession.mcpExecuteActionBatch(body.actions ?? []));
+        return jsonCors(
+          await latestSession.mcpExecuteActionBatch(
+            body.actions ?? [],
+            typeof body.display === "number" ? body.display : undefined,
+          ),
+        );
       }
 
       if (url.pathname === "/mcp/dom_act" && req.method === "POST") {

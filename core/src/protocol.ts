@@ -24,6 +24,15 @@ export interface Point2D {
   y: number;
 }
 
+export interface DisplayInfo {
+  index: number;
+  width: number;
+  height: number;
+  originX: number;
+  originY: number;
+  isMain: boolean;
+}
+
 export interface OverlayShape {
   kind: "rect" | "circle" | "arrow" | "polyline";
   x?: number;
@@ -86,6 +95,10 @@ export type ShellToCoreMessage =
       windowId: string;
       screenWidth: number;
       screenHeight: number;
+      displayIndex?: number;
+      originX?: number;
+      originY?: number;
+      displays?: DisplayInfo[];
     }
   | {
       type: "ax_inspect_result";
@@ -127,6 +140,7 @@ export type CoreToShellMessage =
   | {
       type: "capture_screenshot";
       requestId: string;
+      display?: number;
     }
   | {
       type: "ax_inspect";

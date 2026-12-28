@@ -28,6 +28,10 @@ export const SOFTDIVE_MCP_TOOLS = [
           type: "boolean",
           description: "If true and the active app is a supported browser, return compact DOM text without an image.",
         },
+        display: {
+          type: "number",
+          description: "Optional 1-based display index (e.g. 1 for main, 2 for secondary). Omit for display 1 / current active display.",
+        },
       },
       additionalProperties: false,
     },
@@ -40,6 +44,10 @@ export const SOFTDIVE_MCP_TOOLS = [
       type: "object",
       required: ["actions"],
       properties: {
+        display: {
+          type: "number",
+          description: "Optional 1-based display index for coordinates. Defaults to the last observed display.",
+        },
         actions: {
           type: "array",
           minItems: 1,
@@ -55,6 +63,7 @@ export const SOFTDIVE_MCP_TOOLS = [
                   "right_click",
                   "move",
                   "drag",
+                  "draw_path",
                   "type",
                   "key_combo",
                   "scroll",
@@ -65,6 +74,19 @@ export const SOFTDIVE_MCP_TOOLS = [
               y: { type: "number", description: "Normalized Y (0..1000)" },
               end_x: { type: "number", description: "Drag end X (0..1000)" },
               end_y: { type: "number", description: "Drag end Y (0..1000)" },
+              points: {
+                type: "array",
+                minItems: 2,
+                description: "Ordered normalized (0..1000) points [{x,y}, ...] for draw_path smooth curves/polylines.",
+                items: {
+                  type: "object",
+                  required: ["x", "y"],
+                  properties: {
+                    x: { type: "number" },
+                    y: { type: "number" },
+                  },
+                },
+              },
               text: { type: "string" },
               press_enter: { type: "boolean" },
               clear_before_typing: { type: "boolean" },
@@ -139,12 +161,25 @@ export const SOFTDIVE_MCP_TOOLS = [
   },
 ] as const;
 
+interface DisplaySummary {
+  index: number;
+  width: number;
+  height: number;
+  originX: number;
+  originY: number;
+  isMain: boolean;
+}
+
 interface CoreObserveResponse {
   ok: boolean;
   error?: string;
   activeApp?: string;
   screenWidth?: number;
   screenHeight?: number;
+  displayIndex?: number;
+  originX?: number;
+  originY?: number;
+  displays?: DisplaySummary[];
   base64Jpeg?: string;
   domText?: string;
   steeringNote?: string;
@@ -159,6 +194,10 @@ interface CoreActResponse {
   activeApp?: string;
   screenWidth?: number;
   screenHeight?: number;
+  displayIndex?: number;
+  originX?: number;
+  originY?: number;
+  displays?: DisplaySummary[];
   base64Jpeg?: string;
   steeringNote?: string;
 }
@@ -247,7 +286,10 @@ export async function handleMcpRequest(
         const data = await postCore<CoreObserveResponse>(
           coreUrl,
           "/mcp/observe",
-          { preferDom: Boolean(args.preferDom) },
+          {
+            preferDom: Boolean(args.preferDom),
+            ...(typeof args.display === "number" ? { display: args.display } : {}),
+          },
           fetchImpl,
         );
         if (!data.ok) {
@@ -264,6 +306,20 @@ export async function handleMcpRequest(
         const lines: string[] = [
           `Active app: ${data.activeApp ?? "unknown"} (${data.screenWidth ?? 0}x${data.screenHeight ?? 0})`,
         ];
+        if (typeof data.displayIndex === "number") {
+          lines.push(
+            `Display: #${data.displayIndex} (${data.screenWidth ?? 0}x${data.screenHeight ?? 0} @ ${data.originX ?? 0},${data.originY ?? 0})`,
+          );
+        }
+        if (Array.isArray(data.displays) && data.displays.length > 1) {
+          const listStr = data.displays
+            .map(
+              (d) =>
+                `[${d.index}] ${d.width}x${d.height} @ ${d.originX},${d.originY}${d.isMain ? " (main)" : ""}`,
+            )
+            .join(", ");
+          lines.push(`Displays: ${listStr}`);
+        }
         if (data.domText) {
           lines.push(data.domText);
         }
@@ -285,7 +341,10 @@ export async function handleMcpRequest(
         const data = await postCore<CoreActResponse>(
           coreUrl,
           "/mcp/act",
-          { actions: Array.isArray(args.actions) ? args.actions : [] },
+          {
+            actions: Array.isArray(args.actions) ? args.actions : [],
+            ...(typeof args.display === "number" ? { display: args.display } : {}),
+          },
           fetchImpl,
         );
         const baseText = data.ok

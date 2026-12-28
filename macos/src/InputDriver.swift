@@ -3,9 +3,16 @@ import CoreGraphics
 import Foundation
 
 final class InputDriver {
+    static let agentEventTag: Int64 = 0x5344_4956_4501
+
     private let killSwitch: KillSwitch
     private let queue = DispatchQueue(label: "com.smallstudio.softdive.input", qos: .userInteractive)
     private var abortFlag = false
+
+    private func postAgentEvent(_ event: CGEvent) {
+        event.setIntegerValueField(.eventSourceUserData, value: InputDriver.agentEventTag)
+        event.post(tap: .cghidEventTap)
+    }
 
     init(killSwitch: KillSwitch) {
         self.killSwitch = killSwitch
@@ -138,7 +145,7 @@ final class InputDriver {
     private func moveCursor(to point: CGPoint) {
         killSwitch.markAgentMotion(targetPoint: point)
         if let move = CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: .left) {
-            move.post(tap: .cghidEventTap)
+            postAgentEvent(move)
         }
     }
 
@@ -151,7 +158,7 @@ final class InputDriver {
 
         killSwitch.markAgentMotion(targetPoint: first)
         if let move = CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: first, mouseButton: .left) {
-            move.post(tap: .cghidEventTap)
+            postAgentEvent(move)
         }
         usleep(20_000)
 
@@ -159,7 +166,7 @@ final class InputDriver {
 
         var lastPoint = first
         if let down = CGEvent(mouseEventSource: nil, mouseType: .leftMouseDown, mouseCursorPosition: first, mouseButton: .left) {
-            down.post(tap: .cghidEventTap)
+            postAgentEvent(down)
         }
         usleep(18_000)
 
@@ -179,7 +186,7 @@ final class InputDriver {
                 let pt = CGPoint(x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t)
                 killSwitch.markAgentMotion(targetPoint: pt)
                 if let drag = CGEvent(mouseEventSource: nil, mouseType: .leftMouseDragged, mouseCursorPosition: pt, mouseButton: .left) {
-                    drag.post(tap: .cghidEventTap)
+                    postAgentEvent(drag)
                 }
                 lastPoint = pt
                 usleep(8_000)
@@ -190,7 +197,7 @@ final class InputDriver {
         // Always release mouse button even if aborted mid-stroke
         killSwitch.markAgentMotion(targetPoint: lastPoint)
         if let up = CGEvent(mouseEventSource: nil, mouseType: .leftMouseUp, mouseCursorPosition: lastPoint, mouseButton: .left) {
-            up.post(tap: .cghidEventTap)
+            postAgentEvent(up)
         }
         usleep(16_000)
         return !aborted
@@ -202,7 +209,7 @@ final class InputDriver {
         let upType: CGEventType = button == .right ? .rightMouseUp : .leftMouseUp
 
         if let move = CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: button) {
-            move.post(tap: .cghidEventTap)
+            postAgentEvent(move)
         }
         usleep(20_000)
 
@@ -210,12 +217,12 @@ final class InputDriver {
             if abortFlag { return }
             if let down = CGEvent(mouseEventSource: nil, mouseType: downType, mouseCursorPosition: point, mouseButton: button) {
                 down.setIntegerValueField(.mouseEventClickState, value: count)
-                down.post(tap: .cghidEventTap)
+                postAgentEvent(down)
             }
             usleep(25_000)
             if let up = CGEvent(mouseEventSource: nil, mouseType: upType, mouseCursorPosition: point, mouseButton: button) {
                 up.setIntegerValueField(.mouseEventClickState, value: count)
-                up.post(tap: .cghidEventTap)
+                postAgentEvent(up)
             }
             if count < clickCount {
                 usleep(35_000)
@@ -252,7 +259,7 @@ final class InputDriver {
             wheel2: deltaX,
             wheel3: 0
         ) {
-            ev.post(tap: .cghidEventTap)
+            postAgentEvent(ev)
         }
     }
 
@@ -271,7 +278,7 @@ final class InputDriver {
                         down.keyboardSetUnicodeString(stringLength: count, unicodeString: base)
                     }
                 }
-                down.post(tap: .cghidEventTap)
+                postAgentEvent(down)
             }
             if let up = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: false) {
                 slice.withUnsafeMutableBufferPointer { buf in
@@ -279,7 +286,7 @@ final class InputDriver {
                         up.keyboardSetUnicodeString(stringLength: count, unicodeString: base)
                     }
                 }
-                up.post(tap: .cghidEventTap)
+                postAgentEvent(up)
             }
             usleep(12_000)
             idx = end
@@ -321,12 +328,12 @@ final class InputDriver {
     private func sendVirtualKey(_ keyCode: CGKeyCode, flags: CGEventFlags) {
         if let down = CGEvent(keyboardEventSource: nil, virtualKey: keyCode, keyDown: true) {
             down.flags = flags
-            down.post(tap: .cghidEventTap)
+            postAgentEvent(down)
         }
         usleep(15_000)
         if let up = CGEvent(keyboardEventSource: nil, virtualKey: keyCode, keyDown: false) {
             up.flags = flags
-            up.post(tap: .cghidEventTap)
+            postAgentEvent(up)
         }
     }
 

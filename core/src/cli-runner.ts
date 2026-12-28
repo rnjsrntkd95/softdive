@@ -134,6 +134,8 @@ export const SOFTDIVE_CLI_SYSTEM_PROMPT = [
   "- Act immediately and concisely; do NOT write verbose narration or filler.",
   "- Start with screen_observe (or browser_dom_act when working in a browser). Prefer browser_dom_act on web pages to stay fast and conserve quota.",
   "- Batch multiple consecutive steps in a single screen_act or browser_dom_act call when predictable.",
+  "- For curves, circles, arcs, or multi-segment strokes, use screen_act action='draw_path' with points=[{x,y},...] instead of short straight drags.",
+  "- When multiple displays are listed by screen_observe, pass display=1|2|... to screen_observe and screen_act to view or act on a specific monitor.",
   "- If any tool response includes '[사용자 실시간 수정 지시]', immediately apply that new user instruction from the current screen without repeating prior steps.",
   "- Set risk='irreversible' and a brief Korean risk_reason before payment, deletion, or final submission.",
   "- When the task is complete, reply with a single short Korean confirmation line (no extra fluff).",

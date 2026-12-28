@@ -5,6 +5,15 @@ struct Point2D: Codable {
     let y: Double
 }
 
+struct DisplayInfo: Codable {
+    let index: Int
+    let width: Int
+    let height: Int
+    let originX: Int
+    let originY: Int
+    let isMain: Bool
+}
+
 struct OverlayShape: Decodable {
     let kind: String
     let x: Double?
@@ -50,6 +59,7 @@ struct CoreMessage: Decodable {
     // request ids
     let requestId: String?
     let taskId: String?
+    let display: Int?
     // coords / overlay
     let x: Double?
     let y: Double?
@@ -96,6 +106,10 @@ struct ScreenshotResultPayload: Encodable {
     let windowId: String
     let screenWidth: Int
     let screenHeight: Int
+    let displayIndex: Int?
+    let originX: Int?
+    let originY: Int?
+    let displays: [DisplayInfo]?
 }
 
 struct AXInspectResultPayload: Encodable {

@@ -9,6 +9,10 @@ struct CapturedFrame {
     let windowId: String
     let screenWidth: Int
     let screenHeight: Int
+    let displayIndex: Int
+    let originX: Int
+    let originY: Int
+    let displays: [DisplayInfo]
 }
 
 final class ScreenSensor {
@@ -17,6 +21,40 @@ final class ScreenSensor {
 
     init(axSensor: AXSensor) {
         self.axSensor = axSensor
+    }
+
+    func listDisplays() -> [DisplayInfo] {
+        var displayIDs = [CGDirectDisplayID](repeating: 0, count: 16)
+        var count: UInt32 = 0
+        let err = CGGetActiveDisplayList(16, &displayIDs, &count)
+        let mainID = CGMainDisplayID()
+        if err == .success && count > 0 {
+            var result: [DisplayInfo] = []
+            for i in 0..<Int(count) {
+                let id = displayIDs[i]
+                let bounds = CGDisplayBounds(id)
+                result.append(DisplayInfo(
+                    index: i + 1,
+                    width: max(1, Int(round(bounds.width))),
+                    height: max(1, Int(round(bounds.height))),
+                    originX: Int(round(bounds.origin.x)),
+                    originY: Int(round(bounds.origin.y)),
+                    isMain: id == mainID
+                ))
+            }
+            return result
+        }
+        guard let screen = NSScreen.screens.first else {
+            return [DisplayInfo(index: 1, width: 1440, height: 900, originX: 0, originY: 0, isMain: true)]
+        }
+        return [DisplayInfo(
+            index: 1,
+            width: Int(round(screen.frame.width)),
+            height: Int(round(screen.frame.height)),
+            originX: 0,
+            originY: 0,
+            isMain: true
+        )]
     }
 
     func screenDimensions() -> (width: Int, height: Int, scale: Double) {
@@ -30,14 +68,23 @@ final class ScreenSensor {
         )
     }
 
-    func capture(completion: @escaping (CapturedFrame?) -> Void) {
+    func capture(displayIndex: Int? = nil, completion: @escaping (CapturedFrame?) -> Void) {
         queue.async {
+            let displays = self.listDisplays()
+            let requested = displayIndex ?? 1
+            let clamped = max(1, min(displays.count, requested))
+            let target = displays.first(where: { $0.index == clamped }) ?? displays[0]
+
             let tmpURL = URL(fileURLWithPath: NSTemporaryDirectory())
                 .appendingPathComponent("softdive-shot-\(UUID().uuidString).jpg")
 
             let proc = Process()
             proc.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
-            proc.arguments = ["-x", "-t", "jpg", "-m", tmpURL.path]
+            if displays.count > 1 {
+                proc.arguments = ["-x", "-t", "jpg", "-D", String(target.index), tmpURL.path]
+            } else {
+                proc.arguments = ["-x", "-t", "jpg", "-m", tmpURL.path]
+            }
 
             do {
                 try proc.run()
@@ -60,7 +107,6 @@ final class ScreenSensor {
 
             let resizedData = self.resizeAndCompress(image: image, maxWidth: 1280, quality: 0.75) ?? rawData
             let hash = self.fnv1a64Hex(data: resizedData)
-            let dims = self.screenDimensions()
             let winInfo = self.axSensor.activeWindowInfo()
 
             completion(CapturedFrame(
@@ -68,8 +114,12 @@ final class ScreenSensor {
                 frameHash: hash,
                 activeApp: winInfo.appName,
                 windowId: winInfo.windowId,
-                screenWidth: dims.width,
-                screenHeight: dims.height
+                screenWidth: target.width,
+                screenHeight: target.height,
+                displayIndex: target.index,
+                originX: target.originX,
+                originY: target.originY,
+                displays: displays
             ))
         }
     }

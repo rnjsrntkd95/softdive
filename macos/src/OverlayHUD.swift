@@ -230,18 +230,52 @@ final class OverlayHUD {
         win.setFrame(unionScreensFrame(), display: true)
     }
 
+    private func toViewPoint(cgX: Double, cgY: Double) -> CGPoint {
+        let union = unionScreensFrame()
+        let mainHeight = NSScreen.screens.first?.frame.height ?? union.height
+        return CGPoint(
+            x: cgX - Double(union.minX),
+            y: cgY + Double(union.maxY - mainHeight)
+        )
+    }
+
     func showTarget(x: Double, y: Double, width: Double, height: Double) {
         DispatchQueue.main.async {
+            let pt = self.toViewPoint(cgX: x, cgY: y)
             let w = max(34, width)
             let h = max(34, height)
-            self.overlayView.targetRect = CGRect(x: x - w / 2, y: y - h / 2, width: w, height: h)
+            self.overlayView.targetRect = CGRect(x: Double(pt.x) - w / 2, y: Double(pt.y) - h / 2, width: w, height: h)
             self.overlayView.needsDisplay = true
         }
     }
 
     func showAnnotations(_ shapes: [OverlayShape]) {
         DispatchQueue.main.async {
-            self.overlayView.annotations = shapes
+            let mapped = shapes.map { s -> OverlayShape in
+                let pXY = (s.x != nil && s.y != nil) ? self.toViewPoint(cgX: s.x!, cgY: s.y!) : nil
+                let p1 = (s.x1 != nil && s.y1 != nil) ? self.toViewPoint(cgX: s.x1!, cgY: s.y1!) : nil
+                let p2 = (s.x2 != nil && s.y2 != nil) ? self.toViewPoint(cgX: s.x2!, cgY: s.y2!) : nil
+                let pts = s.points?.map { pt -> Point2D in
+                    let vp = self.toViewPoint(cgX: pt.x, cgY: pt.y)
+                    return Point2D(x: Double(vp.x), y: Double(vp.y))
+                }
+                return OverlayShape(
+                    kind: s.kind,
+                    x: pXY.map { Double($0.x) } ?? s.x,
+                    y: pXY.map { Double($0.y) } ?? s.y,
+                    width: s.width,
+                    height: s.height,
+                    radius: s.radius,
+                    x1: p1.map { Double($0.x) } ?? s.x1,
+                    y1: p1.map { Double($0.y) } ?? s.y1,
+                    x2: p2.map { Double($0.x) } ?? s.x2,
+                    y2: p2.map { Double($0.y) } ?? s.y2,
+                    points: pts,
+                    label: s.label,
+                    color: s.color
+                )
+            }
+            self.overlayView.annotations = mapped
             self.overlayView.needsDisplay = true
         }
     }

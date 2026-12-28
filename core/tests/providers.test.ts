@@ -1322,3 +1322,181 @@ describe("Unified 10MB per-provider session log pruning", () => {
     }
   });
 });
+
+describe("MCP draw_path and multi-monitor display support", () => {
+  test("exposes draw_path, points, and display in SOFTDIVE_MCP_TOOLS", () => {
+    const observe = SOFTDIVE_MCP_TOOLS.find((t) => t.name === "screen_observe")!;
+    const act = SOFTDIVE_MCP_TOOLS.find((t) => t.name === "screen_act")!;
+    expect(observe.inputSchema.properties).toHaveProperty("display");
+    expect(act.inputSchema.properties).toHaveProperty("display");
+    const itemProps = act.inputSchema.properties.actions.items.properties;
+    expect(itemProps.action.enum).toContain("draw_path");
+    expect(itemProps).toHaveProperty("points");
+  });
+
+  test("forwards display and formats multi-display list in handleMcpRequest", async () => {
+    const calls: Array<{ url: string; body: Record<string, unknown> }> = [];
+    const displays = [
+      { index: 1, width: 1440, height: 900, originX: 0, originY: 0, isMain: true },
+      { index: 2, width: 1920, height: 1080, originX: 1440, originY: 0, isMain: false },
+    ];
+    const mockFetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      const url = String(input);
+      const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+      calls.push({ url, body });
+      if (url.endsWith("/mcp/observe")) {
+        return Response.json({
+          ok: true,
+          activeApp: "Preview",
+          screenWidth: 1920,
+          screenHeight: 1080,
+          displayIndex: 2,
+          originX: 1440,
+          originY: 0,
+          displays,
+          base64Jpeg: "AAAA",
+        });
+      }
+      return Response.json({
+        ok: true,
+        executed: 1,
+        total: 1,
+        summary: "Executed 1/1: draw_path",
+        base64Jpeg: "AAAA",
+      });
+    }) as unknown as typeof fetch;
+
+    const obs = await handleMcpRequest(
+      {
+        jsonrpc: "2.0",
+        id: 21,
+        method: "tools/call",
+        params: { name: "screen_observe", arguments: { display: 2 } },
+      },
+      "http://127.0.0.1:4789",
+      mockFetch,
+    );
+    expect(calls[0]!.body.display).toBe(2);
+    const obsText = (obs?.result as { content: Array<{ text?: string }> }).content[0]?.text ?? "";
+    expect(obsText).toContain("Display: #2 (1920x1080 @ 1440,0)");
+    expect(obsText).toContain("Displays: [1] 1440x900 @ 0,0 (main), [2] 1920x1080 @ 1440,0");
+
+    await handleMcpRequest(
+      {
+        jsonrpc: "2.0",
+        id: 22,
+        method: "tools/call",
+        params: {
+          name: "screen_act",
+          arguments: {
+            display: 2,
+            actions: [
+              {
+                action: "draw_path",
+                points: [
+                  { x: 100, y: 100 },
+                  { x: 500, y: 200 },
+                  { x: 900, y: 500 },
+                ],
+              },
+            ],
+          },
+        },
+      },
+      "http://127.0.0.1:4789",
+      mockFetch,
+    );
+    expect(calls[1]!.body.display).toBe(2);
+  });
+
+  test("maps draw_path points with positive and negative secondary display offsets and recaptures same display", async () => {
+    const dir = makeTmpDir();
+    const config = loadConfig({
+      mockMode: false,
+      apiKey: "",
+      liveApiKey: "",
+      usageFilePath: join(dir, "usage.json"),
+    });
+    const budget = new BudgetTracker({
+      filePath: join(dir, "usage.json"),
+      warnUsd: 30,
+      limitUsd: 35,
+    });
+    const capturedDisplays: Array<number | undefined> = [];
+    const executedActions: Array<{ action: string; path?: Array<{ x: number; y: number }> }> = [];
+
+    const displays = [
+      { index: 1, width: 1440, height: 900, originX: 0, originY: 0, isMain: true },
+      { index: 2, width: 1920, height: 1080, originX: -1920, originY: -180, isMain: false },
+    ];
+    let session!: TaskSession;
+    session = new TaskSession({
+      config,
+      provider: new MockComputerUseProvider(),
+      budget,
+      send: (msg) => {
+        if (msg.type === "capture_screenshot") {
+          capturedDisplays.push(msg.display);
+          const target = displays.find((d) => d.index === (msg.display ?? 1)) ?? displays[0]!;
+          queueMicrotask(() =>
+            session.handleShellMessage({
+              type: "screenshot_result",
+              requestId: msg.requestId,
+              base64Jpeg: "AAAA",
+              frameHash: "h1",
+              activeApp: "Freeform",
+              windowId: "w1",
+              screenWidth: target.width,
+              screenHeight: target.height,
+              displayIndex: target.index,
+              originX: target.originX,
+              originY: target.originY,
+              displays,
+            }),
+          );
+        } else if (msg.type === "execute_action") {
+          executedActions.push({
+            action: msg.action,
+            path: msg.params.path,
+          });
+          queueMicrotask(() =>
+            session.handleShellMessage({
+              type: "action_result",
+              requestId: msg.requestId,
+              ok: true,
+            }),
+          );
+        }
+      },
+    });
+
+    const obs = await session.mcpObserveScreen(false, 2);
+    expect(obs.ok).toBe(true);
+    expect(obs.displayIndex).toBe(2);
+    expect(obs.originX).toBe(-1920);
+    expect(obs.originY).toBe(-180);
+
+    const act = await session.mcpExecuteActionBatch(
+      [
+        {
+          action: "draw_path",
+          points: [
+            { x: 0, y: 0 },
+            { x: 500, y: 500 },
+            { x: 1000, y: 1000 },
+          ],
+        },
+      ],
+      2,
+    );
+    expect(act.ok).toBe(true);
+    expect(executedActions.length).toBe(1);
+    expect(executedActions[0]!.action).toBe("draw_path");
+    expect(executedActions[0]!.path).toEqual([
+      { x: -1920, y: -180 },
+      { x: -960, y: 360 },
+      { x: -1, y: 899 },
+    ]);
+    expect(capturedDisplays).toEqual([2, 2]);
+  });
+});
