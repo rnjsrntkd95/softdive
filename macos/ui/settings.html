@@ -881,19 +881,12 @@
               </div>
               <button id="toggleDom" class="switch on" type="button" role="switch" aria-checked="true" aria-label="웹 페이지 빠른 인식"></button>
             </div>
-            <div class="row">
+            <div class="row" style="padding-bottom: 2px;">
               <div class="row-label-group">
                 <span class="row-label">작업 중 화면 잠금 방지</span>
                 <span class="row-sub">긴 작업 중 디스플레이 절전 차단</span>
               </div>
               <button id="toggleAwake" class="switch on" type="button" role="switch" aria-checked="true" aria-label="작업 중 화면 잠금 방지"></button>
-            </div>
-            <div class="row" style="padding-bottom: 2px;">
-              <div class="row-label-group">
-                <span class="row-label">모든 음성 안내 끄기</span>
-                <span class="row-sub">질문·오류를 상단 화면으로만 표시</span>
-              </div>
-              <button id="toggleMute" class="switch" type="button" role="switch" aria-checked="false" aria-label="모든 음성 안내 끄기"></button>
             </div>
           </div>
         </div>
@@ -988,7 +981,6 @@
         connected: false,
         hasApiKey: false,
         hasSeparateLiveKey: false,
-        voiceMuted: false,
         keepAwake: true
       };
       var providerState = {
@@ -1711,7 +1703,6 @@
           document.getElementById("clearLiveKey").style.display = s.liveKeyMask ? "inline-flex" : "none";
 
           setSwitch("toggleAwake", Boolean(s.keepAwake));
-          setSwitch("toggleMute", Boolean(s.voiceMuted));
 
           applyPermissions(s);
           // Update voice row & provider list without clobbering open popovers
@@ -1896,9 +1887,6 @@
 
       document.getElementById("toggleAwake").addEventListener("click", function () {
         post({ type: "toggle", key: "keepAwake", value: !currentState.keepAwake });
-      });
-      document.getElementById("toggleMute").addEventListener("click", function () {
-        post({ type: "toggle", key: "voiceMuted", value: !currentState.voiceMuted });
       });
       document.getElementById("toggleDom").addEventListener("click", function () {
         var prev = hybridDomEnabled;

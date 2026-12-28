@@ -9,7 +9,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var stopMenuItem: NSMenuItem!
 
     private enum PrefKey {
-        static let voiceMuted = "softdive.voiceMuted"
         static let keepAwake = "softdive.keepAwake"
         static let warnUsd = "softdive.warnUsd"
         static let limitUsd = "softdive.limitUsd"
@@ -43,7 +42,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var isPttActive: Bool = false
     private var isHandsFreeActive: Bool = false
     private var isVoiceEntering: Bool = false
-    private var isVoiceOutputMuted: Bool = false
     private var currentInputLevel: Float = 0.0
     private var speechReleaseWorkItem: DispatchWorkItem?
 
@@ -219,9 +217,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func loadPersistedPreferences() {
         let ud = UserDefaults.standard
-        if ud.object(forKey: PrefKey.voiceMuted) != nil {
-            isVoiceOutputMuted = ud.bool(forKey: PrefKey.voiceMuted)
-        }
         if ud.object(forKey: PrefKey.keepAwake) != nil {
             keepAwakeEnabled = ud.bool(forKey: PrefKey.keepAwake)
         }
@@ -372,10 +367,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard let self = self else { return }
             let ud = UserDefaults.standard
             switch key {
-            case "voiceMuted":
-                self.isVoiceOutputMuted = val
-                ud.set(val, forKey: PrefKey.voiceMuted)
-                if val { self.audioEngine.interruptPlayback() }
             case "keepAwake":
                 self.keepAwakeEnabled = val
                 ud.set(val, forKey: PrefKey.keepAwake)
@@ -488,7 +479,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             "monthlyUsd": currentMonthlyUsd,
             "warnUsd": currentWarnUsd,
             "limitUsd": currentLimitUsd,
-            "voiceMuted": isVoiceOutputMuted,
             "keepAwake": keepAwakeEnabled,
             "permAx": axSensor.isAccessibilityTrusted(prompt: false),
             "permScreen": CGPreflightScreenCaptureAccess(),
@@ -644,9 +634,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self.syncAllUI()
         }
 
-        voiceBridge.onAudioOut = { [weak self] base64Pcm24k in
-            guard let self = self, !self.isVoiceOutputMuted else { return }
-            self.audioEngine.enqueuePcm24k(base64: base64Pcm24k)
+        voiceBridge.onAudioOut = { _ in
+            // Always silent: never play spoken voice replies
         }
 
         voiceBridge.onInterrupted = { [weak self] in
