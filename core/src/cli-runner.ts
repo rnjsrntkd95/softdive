@@ -90,6 +90,11 @@ export const PROVIDER_MODEL_CATALOG: Record<ActionProviderId, ProviderModelOptio
       supportedEfforts: ["low", "medium", "high", "xhigh"],
     },
     {
+      id: "gemini-4-hydrogen",
+      label: "Gemini Hydrogen",
+      supportedEfforts: ["low", "medium", "high", "xhigh"],
+    },
+    {
       id: "gemini-4-carbon",
       label: "Gemini Carbon",
       supportedEfforts: ["low", "medium", "high"],

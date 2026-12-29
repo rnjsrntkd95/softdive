@@ -40,7 +40,7 @@ afterEach(() => {
 });
 
 describe("ProviderManager & separated model/effort catalog", () => {
-  test("deduplicates base models without hydrogen or paid gemini_api", () => {
+  test("deduplicates base models and includes subscription Antigravity/Claude models (without paid gemini_api)", () => {
     expect(Object.keys(PROVIDER_MODEL_CATALOG)).toEqual(["antigravity", "claude"]);
     for (const models of Object.values(PROVIDER_MODEL_CATALOG)) {
       const seenIds = new Set<string>();
@@ -48,12 +48,15 @@ describe("ProviderManager & separated model/effort catalog", () => {
         expect(seenIds.has(m.id)).toBe(false);
         seenIds.add(m.id);
         expect(m.id).not.toMatch(/-(low|medium|high|xhigh)$/);
-        expect(m.id.toLowerCase()).not.toContain("hydrogen");
         expect(m.supportedEfforts.length).toBeGreaterThanOrEqual(3);
       }
     }
+    expect(PROVIDER_MODEL_CATALOG.antigravity.some((m) => m.id === "gemini-4-hydrogen")).toBe(true);
     expect(resolveProviderLabel("antigravity", "gemini-helium", "low")).toBe(
       "AGY · Gemini Helium (Low)",
+    );
+    expect(resolveProviderLabel("antigravity", "gemini-4-hydrogen", "medium")).toBe(
+      "AGY · Gemini Hydrogen (Medium)",
     );
     expect(resolveProviderLabel("claude", "sonnet", "high")).toBe(
       "Claude · Claude Sonnet (High)",
@@ -62,11 +65,15 @@ describe("ProviderManager & separated model/effort catalog", () => {
 
   test("clamps unsupported effort and resolves CLI invocations accurately", () => {
     expect(clampEffortForModel("antigravity", "gemini-helium", "xhigh")).toBe("xhigh");
+    expect(clampEffortForModel("antigravity", "gemini-4-hydrogen", "xhigh")).toBe("xhigh");
     expect(clampEffortForModel("antigravity", "gemini-4-carbon", "xhigh")).toBe("high");
     expect(clampEffortForModel("claude", "sonnet", "xhigh")).toBe("high");
 
     expect(resolveCliModelInvocation("antigravity", "gemini-helium", "low")).toEqual({
       modelArg: "gemini-helium-low",
+    });
+    expect(resolveCliModelInvocation("antigravity", "gemini-4-hydrogen", "medium")).toEqual({
+      modelArg: "gemini-4-hydrogen-medium",
     });
     expect(resolveCliModelInvocation("antigravity", "gemini-4-carbon", "xhigh")).toEqual({
       modelArg: "gemini-4-carbon-high",
