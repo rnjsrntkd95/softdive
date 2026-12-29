@@ -543,8 +543,8 @@
       top: 106px;
     }
 
-    .caption-pill.result-top {
-      top: 14px;
+    .caption-pill.under-empty-orb {
+      top: 94px;
     }
 
     .caption-pill.visible {
@@ -711,7 +711,7 @@
           captionDot.className = "caption-dot";
         }
         captionPill.classList.toggle("under-orb", position === "orb");
-        captionPill.classList.toggle("result-top", position === "top");
+        captionPill.classList.toggle("under-empty-orb", position === "empty-orb");
         captionPill.classList.toggle("muted", tone === "muted");
         captionPill.classList.add("visible");
         captionPill.setAttribute("aria-hidden", "false");
@@ -824,19 +824,19 @@
               orbWrap.classList.add("visible", "acting", "completing");
               setCaption(resultText || "작업 완료", { position: "bar", tone: "done" });
               completeTimer = setTimeout(function () {
-                orbWrap.classList.add("fading");
-                captionPill.classList.add("result-top");
-                completeTimer = setTimeout(function () {
-                  orbWrap.classList.remove("visible", "acting", "completing", "fading");
-                  completeTimer = null;
-                }, 220);
+                orbWrap.classList.remove("acting", "completing", "fading");
+                orbWrap.classList.add("visible");
+                captionPill.classList.remove("under-orb");
+                captionPill.classList.add("under-empty-orb");
+                completeTimer = null;
               }, 240);
             } else if (prevMode !== "result") {
               clearCompleteTimer();
-              orbWrap.classList.remove("visible", "acting", "completing", "fading");
-              setCaption(resultText || (outcome === "error" ? "작업 오류로 중단됨" : "작업 중단됨"), { position: "top", tone: resultTone });
+              orbWrap.classList.remove("acting", "completing", "fading");
+              orbWrap.classList.add("visible");
+              setCaption(resultText || (outcome === "error" ? "작업 오류로 중단됨" : "작업 중단됨"), { position: "empty-orb", tone: resultTone });
             } else {
-              var keepPos = orbWrap.classList.contains("visible") && !orbWrap.classList.contains("fading") ? "bar" : "top";
+              var keepPos = orbWrap.classList.contains("acting") ? "bar" : "empty-orb";
               setCaption(resultText, { position: keepPos, tone: resultTone });
             }
             srStatus.textContent = resultText || "작업 완료";
@@ -902,7 +902,7 @@
         orb.style.transform = "";
         orb.style.borderColor = "";
         orb.style.boxShadow = "";
-        if (currentMode === "acting") {
+        if (currentMode !== "voice_active") {
           caustic.style.opacity = "0";
         }
         ring1.style.opacity = "0";
