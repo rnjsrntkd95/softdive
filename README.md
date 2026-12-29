@@ -23,7 +23,7 @@ Prebuilt release (recommended once a release tag is published):
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/rnjsrntkd95/softdive/main/scripts/install-release.sh | bash
-open /Applications/Softdive.app
+open -a Softdive
 ```
 
 From source:
@@ -33,10 +33,10 @@ git clone https://github.com/rnjsrntkd95/softdive.git
 cd softdive
 bun install
 bun run install:mac
-open /Applications/Softdive.app
+open -a Softdive
 ```
 
-Both installers set up a one-time local code-signing cert in your login keychain so macOS permissions stay intact across updates.
+Without `/Applications` write permission, both installers automatically fall back to `~/Applications/Softdive.app`. Both also set up a one-time local code-signing cert in your login keychain so macOS permissions stay intact across updates.
 
 To update later, use **Check for Updates…** in the menu bar or **Settings → General**, or run:
 
@@ -54,7 +54,7 @@ To build locally without installing to `/Applications`, run `bun run build:mac`.
 
 Press <kbd>⌘</kbd>+<kbd>,</kbd> to open Settings and sign in to **Antigravity** or **Claude** under **Providers**. Add a Gemini Live API key (free tier supported) for voice input.
 
-Sign-in state is isolated in `~/.softdive` (`~/.softdive/.gemini` and `~/.softdive/.claude`), separate from your personal CLI setup. For terminal login, run:
+CLI config and MCP files are isolated in `~/.softdive` (`~/.softdive/.gemini` and `~/.softdive/.claude`), separate from your personal CLI setup. Existing Antigravity or Claude sign-ins in macOS Keychain are automatically reused if you are already signed in. For terminal login, run:
 
 ```bash
 bun run login:agy

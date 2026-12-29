@@ -23,7 +23,7 @@
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/rnjsrntkd95/softdive/main/scripts/install-release.sh | bash
-open /Applications/Softdive.app
+open -a Softdive
 ```
 
 소스 빌드 설치:
@@ -33,10 +33,10 @@ git clone https://github.com/rnjsrntkd95/softdive.git
 cd softdive
 bun install
 bun run install:mac
-open /Applications/Softdive.app
+open -a Softdive
 ```
 
-두 방식 모두 로그인 키체인에 로컬 서명 인증서를 1회 생성해 업데이트 후에도 macOS 권한(손쉬운 사용 · 화면 기록 · 마이크)이 유지됩니다.
+`/Applications` 쓰기 권한이 없으면 `~/Applications/Softdive.app`에 자동 설치됩니다. 두 방식 모두 로그인 키체인에 로컬 서명 인증서를 1회 생성해 업데이트 후에도 macOS 권한(손쉬운 사용 · 화면 기록 · 마이크)이 유지됩니다.
 
 업데이트는 메뉴바의 **업데이트 확인…** 또는 **설정 → 일반**에서 바로 진행하거나, 소스 설치 사용자는 아래 명령을 실행하세요.
 
@@ -54,7 +54,7 @@ git pull && bun install && bun run install:mac
 
 실행 후 <kbd>⌘</kbd>+<kbd>,</kbd> 설정창의 **프로바이더**에서 **Antigravity** 또는 **Claude**에 로그인합니다. 음성 입력을 위해 Gemini Live API 키(무료 티어 지원)도 함께 등록합니다.
 
-개인 CLI 설정과 섞이지 않도록 `~/.softdive` 폴더에 분리 로그인합니다(`~/.softdive/.gemini`, `~/.softdive/.claude`). 터미널에서 로그인할 때는 아래 명령을 사용하세요.
+개인 CLI 설정과 섞이지 않도록 설정 및 MCP 파일은 `~/.softdive` 폴더에 분리 저장합니다(`~/.softdive/.gemini`, `~/.softdive/.claude`). 이미 macOS 키체인에 Antigravity 또는 Claude 로그인이 되어 있다면 기존 인증을 자동으로 가져와 연결됩니다. 터미널에서 로그인할 때는 아래 명령을 사용하세요.
 
 ```bash
 bun run login:agy

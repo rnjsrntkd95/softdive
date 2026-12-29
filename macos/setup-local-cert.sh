@@ -32,14 +32,25 @@ keyUsage = digitalSignature
 extendedKeyUsage = codeSigning
 EOF
 
-openssl req -x509 -newkey rsa:2048 -nodes \
+if [ -x "/usr/bin/openssl" ]; then
+  OPENSSL_BIN="/usr/bin/openssl"
+else
+  OPENSSL_BIN="openssl"
+fi
+
+PKCS12_FLAGS=()
+if "${OPENSSL_BIN}" version 2>/dev/null | grep -q "^OpenSSL 3"; then
+  PKCS12_FLAGS+=(-legacy)
+fi
+
+"${OPENSSL_BIN}" req -x509 -newkey rsa:2048 -nodes \
   -keyout "${TMP_DIR}/cert.key" \
   -out "${TMP_DIR}/cert.pem" \
   -days 3650 \
   -config "${TMP_DIR}/cert.cnf" >/dev/null 2>&1
 
-P12_PASS="$(openssl rand -hex 16)"
-openssl pkcs12 -export \
+P12_PASS="$("${OPENSSL_BIN}" rand -hex 16)"
+"${OPENSSL_BIN}" pkcs12 -export "${PKCS12_FLAGS[@]}" \
   -inkey "${TMP_DIR}/cert.key" \
   -in "${TMP_DIR}/cert.pem" \
   -out "${TMP_DIR}/cert.p12" \

@@ -37,14 +37,16 @@ SRC_APP="macos/build/Softdive.app"
 
 echo "[3/3] ${DEST_APP} 설치..."
 BACKUP_APP="${DEST_APP}.backup-$$"
-if [ -e "${DEST_APP}" ]; then
+if [ -e "${DEST_APP}" ] || [ -L "${DEST_APP}" ]; then
   rm -rf "${BACKUP_APP}"
   mv "${DEST_APP}" "${BACKUP_APP}"
 fi
 if ditto "${SRC_APP}" "${DEST_APP}"; then
   rm -rf "${BACKUP_APP}"
+  touch "${DEST_APP}"
+  /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "${DEST_APP}" >/dev/null 2>&1 || true
 else
-  if [ -e "${BACKUP_APP}" ]; then
+  if [ -e "${BACKUP_APP}" ] || [ -L "${BACKUP_APP}" ]; then
     rm -rf "${DEST_APP}"
     mv "${BACKUP_APP}" "${DEST_APP}"
   fi
