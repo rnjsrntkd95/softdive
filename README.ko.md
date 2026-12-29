@@ -83,14 +83,12 @@ bun run login:claude
 | :--- | :--- | :---: | :---: | :---: |
 | Skydive 최고 속도\* | GPT-6.1 Terra | 322 | 0.18초 | - |
 | Skydive 기본\* | GPT-6.1 Terra | 210 | 0.28초 | - |
-| **Softdive** | Claude Haiku (보통) | **63** | **0.94초** | 0 |
-| **Softdive** | Claude Haiku (낮음) | **62** | **0.96초** | 1 |
-| **Softdive** | Gemini Helium (낮음) | **12** | **4.97초** | 0 |
+| **Softdive** | Claude Haiku 5.5 (보통) | **39** | **1.52초** | 0 |
+| **Softdive** | Claude Sonnet 5.6 (보통) | **32** | **1.85초** | 0 |
+| **Softdive** | Gemini Helium (보통) | **12** | **4.59초** | 0 |
 | 기존 ChatGPT computer use (빠름)\* | GPT-6.1 Terra | 12 | 4.66초 | - |
-| **Softdive** | Gemini Helium (보통) | **10** | **5.64초** | 1 |
-| Antigravity 기본 채팅 | Gemini Helium | 2 | 22.12초 | 0 |
 
-\*[OpenAI Skydive 발표 글](https://openai.com/index/meet-skydive/) 기준 공개 수치입니다. 기기와 화면 크기가 달라 대략적인 비교용으로 봐 주세요.
+Softdive 수치는 3회 측정한 중앙값입니다. \*[OpenAI Skydive 발표 글](https://openai.com/index/meet-skydive/) 기준 공개 수치입니다. 기기와 화면 크기가 달라 대략적인 비교용으로 봐 주세요.
 
 ## 요구 사항
 
