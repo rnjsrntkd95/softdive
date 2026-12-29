@@ -30,58 +30,44 @@ TMP_DIR="$(mktemp -d)"
 trap 'rm -rf "${TMP_DIR}"' EXIT
 
 echo "[1/4] Fetching latest release from ${REPO}..."
-API_URL="https://api.github.com/repos/${REPO}/releases/latest"
-HTTP_CODE="$(curl -sS -o "${TMP_DIR}/release.json" -w "%{http_code}" \
-  -H "Accept: application/vnd.github+json" \
-  -H "User-Agent: Softdive-Installer" \
-  "${API_URL}")"
+# Use github.com redirect instead of api.github.com to avoid the 60/hr IP rate limit (HTTP 403)
+EFFECTIVE_URL="$(curl -fsSLI -o /dev/null -w "%{url_effective}" "https://github.com/${REPO}/releases/latest" || true)"
 
-if [ "${HTTP_CODE}" = "404" ]; then
+case "${EFFECTIVE_URL}" in
+  */releases/tag/*)
+    TAG_NAME="${EFFECTIVE_URL##*/releases/tag/}"
+    TAG_NAME="${TAG_NAME%%\?*}"
+    TAG_NAME="${TAG_NAME%%\#*}"
+    TAG_NAME="${TAG_NAME%/}"
+    ;;
+  *)
+    TAG_NAME=""
+    ;;
+esac
+
+if [ -z "${TAG_NAME}" ]; then
   echo "No published release found yet for ${REPO}." >&2
   echo "Install from source instead:" >&2
   echo "  git clone https://github.com/${REPO}.git && cd softdive && bun install && bun run install:mac" >&2
   exit 1
 fi
 
-if [ "${HTTP_CODE}" != "200" ]; then
-  echo "Error: GitHub API returned HTTP ${HTTP_CODE}." >&2
-  exit 1
-fi
-
-TAG_NAME="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("tag_name",""))' "${TMP_DIR}/release.json")"
-ZIP_URL="$(python3 -c 'import json,sys
-data=json.load(open(sys.argv[1]))
-target=sys.argv[2].lower()
-for a in data.get("assets",[]):
-    if a.get("name","").lower()==target:
-        print(a.get("browser_download_url",""))
-        break
-' "${TMP_DIR}/release.json" "${ASSET_NAME}")"
-SHA_URL="$(python3 -c 'import json,sys
-data=json.load(open(sys.argv[1]))
-target=(sys.argv[2]+".sha256").lower()
-for a in data.get("assets",[]):
-    if a.get("name","").lower()==target:
-        print(a.get("browser_download_url",""))
-        break
-' "${TMP_DIR}/release.json" "${ASSET_NAME}")"
-
-if [ -z "${ZIP_URL}" ]; then
-  echo "Error: Could not find ${ASSET_NAME} in release ${TAG_NAME}." >&2
-  exit 1
-fi
+ZIP_URL="https://github.com/${REPO}/releases/download/${TAG_NAME}/${ASSET_NAME}"
+SHA_URL="https://github.com/${REPO}/releases/download/${TAG_NAME}/${ASSET_NAME}.sha256"
 
 echo "[2/4] Downloading Softdive ${TAG_NAME}..."
 curl -fL --progress-bar -o "${TMP_DIR}/${ASSET_NAME}" "${ZIP_URL}"
 
-if [ -n "${SHA_URL}" ]; then
-  curl -fsSL -o "${TMP_DIR}/${ASSET_NAME}.sha256" "${SHA_URL}"
+SHA_CODE="$(curl -sSL -o "${TMP_DIR}/${ASSET_NAME}.sha256" -w "%{http_code}" "${SHA_URL}" || echo "000")"
+if [ "${SHA_CODE}" = "200" ]; then
   EXPECTED="$(awk '{print tolower($1)}' "${TMP_DIR}/${ASSET_NAME}.sha256")"
   ACTUAL="$(shasum -a 256 "${TMP_DIR}/${ASSET_NAME}" | awk '{print tolower($1)}')"
   if [ "${EXPECTED}" != "${ACTUAL}" ]; then
     echo "Error: SHA-256 checksum mismatch." >&2
     exit 1
   fi
+else
+  rm -f "${TMP_DIR}/${ASSET_NAME}.sha256"
 fi
 
 echo "[3/4] Extracting and signing locally (preserves macOS permissions across updates)..."

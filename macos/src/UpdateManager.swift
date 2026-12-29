@@ -131,6 +131,8 @@ final class UpdateManager {
         return trimmed
     }
 
+    static let defaultAssetName = "Softdive-macos-universal.zip"
+
     // MARK: - Check Latest Release
 
     func checkForUpdates(userInitiated: Bool) {
@@ -139,7 +141,7 @@ final class UpdateManager {
         }
         updateState(status: .checking, errorMessage: "")
 
-        guard let url = URL(string: "https://api.github.com/repos/\(repo)/releases/latest") else {
+        guard let url = URL(string: "https://github.com/\(repo)/releases/latest") else {
             if userInitiated {
                 updateState(status: .error, errorMessage: "Invalid release URL")
             } else {
@@ -148,9 +150,10 @@ final class UpdateManager {
             return
         }
 
+        // Use github.com web redirect instead of api.github.com to avoid the 60/hr IP rate limit (HTTP 403)
         var req = URLRequest(url: url)
         req.timeoutInterval = 12
-        req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
         req.setValue("Softdive/\(currentVersion)", forHTTPHeaderField: "User-Agent")
 
         URLSession.shared.dataTask(with: req) { [weak self] data, response, error in
@@ -187,40 +190,41 @@ final class UpdateManager {
                 return
             }
 
-            guard http.statusCode == 200, let data = data else {
+            guard http.statusCode == 200 else {
                 if userInitiated {
-                    self.updateState(status: .error, errorMessage: "GitHub API HTTP \(http.statusCode)")
+                    self.updateState(status: .error, errorMessage: "GitHub HTTP \(http.statusCode)")
                 } else {
                     self.updateState(status: .idle, errorMessage: "")
                 }
                 return
             }
 
-            guard let obj = try? JSONSerialization.jsonObject(with: data, options: []) as? [String: Any],
-                  let tagName = obj["tag_name"] as? String else {
-                if userInitiated {
-                    self.updateState(status: .error, errorMessage: "Failed to parse release info")
-                } else {
-                    self.updateState(status: .idle, errorMessage: "")
-                }
-                return
+            var tagName = ""
+            if let data = data,
+               let obj = try? JSONSerialization.jsonObject(with: data, options: []) as? [String: Any],
+               let jsonTag = obj["tag_name"] as? String {
+                tagName = jsonTag.trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+            if tagName.isEmpty, let path = http.url?.path {
+                tagName = UpdateManager.extractTag(fromReleasePath: path)
             }
 
-            let htmlUrl = (obj["html_url"] as? String) ?? "https://github.com/\(self.repo)/releases/latest"
-            let normalizedLatest = UpdateManager.normalizeVersionTag(tagName)
-            let assets = (obj["assets"] as? [[String: Any]]) ?? []
-            let selected = UpdateManager.selectReleaseAsset(from: assets)
-
-            if UpdateManager.isNewerVersion(tagName, than: self.currentVersion) {
+            if tagName.isEmpty {
                 self.updateState(
-                    status: .available,
-                    latestVersion: normalizedLatest,
-                    releaseUrl: htmlUrl,
-                    downloadUrl: .some(selected.zipUrl),
-                    checksumUrl: .some(selected.checksumUrl),
+                    status: .upToDate,
+                    latestVersion: "",
+                    releaseUrl: "",
+                    downloadUrl: .some(nil),
+                    checksumUrl: .some(nil),
                     errorMessage: ""
                 )
-            } else {
+                return
+            }
+
+            let htmlUrl = "https://github.com/\(self.repo)/releases/tag/\(tagName)"
+            let normalizedLatest = UpdateManager.normalizeVersionTag(tagName)
+
+            if !UpdateManager.isNewerVersion(tagName, than: self.currentVersion) {
                 self.updateState(
                     status: .upToDate,
                     latestVersion: normalizedLatest,
@@ -229,49 +233,61 @@ final class UpdateManager {
                     checksumUrl: .some(nil),
                     errorMessage: ""
                 )
+                return
             }
+
+            let assetName = UpdateManager.defaultAssetName
+            let zipUrl = URL(string: "https://github.com/\(self.repo)/releases/download/\(tagName)/\(assetName)")
+            let shaUrl = URL(string: "https://github.com/\(self.repo)/releases/download/\(tagName)/\(assetName).sha256")
+
+            guard let checkZipUrl = zipUrl else {
+                self.updateState(
+                    status: .available,
+                    latestVersion: normalizedLatest,
+                    releaseUrl: htmlUrl,
+                    downloadUrl: .some(nil),
+                    checksumUrl: .some(nil),
+                    errorMessage: ""
+                )
+                return
+            }
+
+            var headReq = URLRequest(url: checkZipUrl)
+            headReq.httpMethod = "HEAD"
+            headReq.timeoutInterval = 8
+            headReq.setValue("Softdive/\(self.currentVersion)", forHTTPHeaderField: "User-Agent")
+
+            URLSession.shared.dataTask(with: headReq) { [weak self] _, headResp, headErr in
+                guard let self = self else { return }
+                let assetExists = (headErr == nil) && ((headResp as? HTTPURLResponse)?.statusCode == 200)
+                self.updateState(
+                    status: .available,
+                    latestVersion: normalizedLatest,
+                    releaseUrl: htmlUrl,
+                    downloadUrl: .some(assetExists ? checkZipUrl : nil),
+                    checksumUrl: .some(assetExists ? shaUrl : nil),
+                    errorMessage: ""
+                )
+            }.resume()
         }.resume()
     }
 
-    private static func selectReleaseAsset(from assets: [[String: Any]]) -> (zipUrl: URL?, checksumUrl: URL?) {
-        #if arch(arm64)
-        let preferredArch = "arm64"
-        #else
-        let preferredArch = "x86_64"
-        #endif
-
-        var universalEntry: (name: String, url: URL)? = nil
-        var archEntry: (name: String, url: URL)? = nil
-        var fallbackEntry: (name: String, url: URL)? = nil
-        var checksumMap: [String: URL] = [:]
-
-        for asset in assets {
-            guard let name = asset["name"] as? String,
-                  let urlStr = asset["browser_download_url"] as? String,
-                  let url = URL(string: urlStr) else {
-                continue
-            }
-            let lower = name.lowercased()
-            if lower.hasSuffix(".sha256") {
-                checksumMap[name] = url
-                continue
-            }
-            guard lower.hasSuffix(".zip") else { continue }
-
-            if lower == "softdive-macos-universal.zip" {
-                universalEntry = (name, url)
-            } else if lower.contains(preferredArch) && lower.contains("softdive") {
-                archEntry = (name, url)
-            } else if lower.contains("softdive") && fallbackEntry == nil {
-                fallbackEntry = (name, url)
-            }
+    private static func extractTag(fromReleasePath path: String) -> String {
+        let marker = "/releases/tag/"
+        guard let range = path.range(of: marker) else {
+            return ""
         }
-
-        guard let chosen = universalEntry ?? archEntry ?? fallbackEntry else {
-            return (nil, nil)
+        var tail = String(path[range.upperBound...])
+        if let qIdx = tail.firstIndex(of: "?") {
+            tail = String(tail[..<qIdx])
         }
-        let checksum = checksumMap["\(chosen.name).sha256"]
-        return (chosen.url, checksum)
+        if let hIdx = tail.firstIndex(of: "#") {
+            tail = String(tail[..<hIdx])
+        }
+        while tail.hasSuffix("/") {
+            tail.removeLast()
+        }
+        return tail.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     // MARK: - Download, Verify, Re-sign & Swap
