@@ -43,7 +43,7 @@ git pull && bun install && bun run install:mac
   <img src="docs/images/settings.png" width="360" alt="Softdive 설정" />
 </p>
 
-실행 후 <kbd>⌘</kbd>+<kbd>,</kbd> 설정창의 **프로바이더**에서 **Antigravity** 또는 **Claude**에 로그인합니다. 실시간 음성 입력은 무료 Gemini Live API 키를 등록해 사용할 수 있습니다.
+실행 후 <kbd>⌘</kbd>+<kbd>,</kbd> 설정창의 **프로바이더**에서 **Antigravity** 또는 **Claude**에 로그인합니다. 음성 입력을 위해 Gemini Live API 키(무료 티어 지원)도 함께 등록합니다.
 
 개인 CLI 설정과 섞이지 않도록 `~/.softdive` 폴더에 분리 로그인합니다(`~/.softdive/.gemini`, `~/.softdive/.claude`). 터미널에서 로그인할 때는 아래 명령을 사용하세요.
 
@@ -72,7 +72,7 @@ bun run login:claude
 - Xcode Command Line Tools (`xcode-select --install`)
 - [Bun](https://bun.sh)
 - Antigravity CLI (`agy`) 또는 Claude Code CLI (`claude`)
-- *(선택)* 실시간 음성 입력용 Gemini Live API 키
+- 음성 입력용 Gemini API 키 ([Google AI Studio](https://aistudio.google.com/apikey) 무료 티어 사용 가능)
 
 ## 라이선스
 

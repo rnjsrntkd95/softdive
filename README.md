@@ -43,7 +43,7 @@ To build locally without installing to `/Applications`, run `bun run build:mac`.
   <img src="docs/images/en/settings.png" width="360" alt="Softdive Settings" />
 </p>
 
-Press <kbd>⌘</kbd>+<kbd>,</kbd> to open Settings and sign in to **Antigravity** or **Claude** under **Providers**. Optionally add a free Gemini Live API key for voice input.
+Press <kbd>⌘</kbd>+<kbd>,</kbd> to open Settings and sign in to **Antigravity** or **Claude** under **Providers**. Add a Gemini Live API key (free tier supported) for voice input.
 
 Sign-in state is isolated in `~/.softdive` (`~/.softdive/.gemini` and `~/.softdive/.claude`), separate from your personal CLI setup. For terminal login, run:
 
@@ -72,7 +72,7 @@ Run `bun run setup` if you need to re-initialize `~/.softdive`.
 - Xcode Command Line Tools (`xcode-select --install`)
 - [Bun](https://bun.sh)
 - Antigravity CLI (`agy`) or Claude Code CLI (`claude`)
-- Optional: Gemini Live API key for voice input
+- Gemini API key for voice input (free tier supported via [Google AI Studio](https://aistudio.google.com/apikey))
 
 ## License
 
