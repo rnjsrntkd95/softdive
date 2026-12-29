@@ -66,6 +66,23 @@ Run `bun run setup` if you need to re-initialize `~/.softdive`.
 - **Dismissing results & guides:** Press `Esc`, click, or move the mouse to clear completion summaries and on-screen arrows/highlights.
 - **Multi-monitor:** Mention which display to check or act on when using multiple monitors.
 
+## Benchmark
+
+60-second 16×16 Blue Square click test ([benchmarks/blue-square-test.html](benchmarks/blue-square-test.html), run with `bun run bench:click`):
+
+| Runner | Model | Clicks/min | Avg response | Misses |
+| :--- | :--- | :---: | :---: | :---: |
+| Skydive (max speed)\* | GPT-6.1 Terra | 322 | 0.18s | - |
+| Skydive (default)\* | GPT-6.1 Terra | 210 | 0.28s | - |
+| **Softdive** | Claude Haiku (medium) | **63** | **0.94s** | 0 |
+| **Softdive** | Claude Haiku (low) | **62** | **0.96s** | 1 |
+| **Softdive** | Gemini Helium (low) | **12** | **4.97s** | 0 |
+| ChatGPT computer use (fast)\* | GPT-6.1 Terra | 12 | 4.66s | - |
+| **Softdive** | Gemini Helium (medium) | **10** | **5.64s** | 1 |
+| Antigravity (built-in chat) | Gemini Helium | 2 | 22.12s | 0 |
+
+\*Published numbers from the [OpenAI Skydive announcement](https://openai.com/index/meet-skydive/). Hardware and screen sizes differ, so treat cross-runner numbers as rough reference.
+
 ## Requirements
 
 - macOS (Apple Silicon / Intel)

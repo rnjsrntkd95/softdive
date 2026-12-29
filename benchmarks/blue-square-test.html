@@ -1,0 +1,368 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Blue Square Test</title>
+<style>
+:root { color-scheme:light; --bg:#f6f7f9; --panel:#fff; --ink:#16191f; --muted:#5b6472; --line:#d9dde4; --accent:#1463ff; --accent-strong:#0d4fd1; }
+* { box-sizing:border-box; }
+[hidden] { display:none !important; }
+::selection { background:#cfdeff; }
+body { margin:0; min-height:100vh; background:var(--bg); color:var(--ink); font:16px/1.55 -apple-system,"Apple SD Gothic Neo",sans-serif; word-break:keep-all; }
+main { max-width:860px; margin:0 auto; padding:40px 20px 64px; }
+.header { display:flex; align-items:flex-start; justify-content:space-between; gap:16px; }
+.lang-switch { display:inline-flex; gap:4px; font-size:13px; color:var(--muted); flex-shrink:0; }
+.lang-btn { min-height:32px; padding:4px 10px; font-size:13px; border-radius:6px; border:1px solid transparent; background:transparent; color:var(--muted); }
+.lang-btn.active { border-color:var(--line); background:var(--panel); color:var(--ink); font-weight:600; }
+h1 { font-size:28px; line-height:1.3; margin:0 0 6px; }
+h2 { font-size:18px; margin:48px 0 10px; }
+p { margin:0; color:var(--muted); }
+a { color:var(--accent); text-underline-offset:3px; }
+label { display:grid; gap:4px; font-size:14px; color:var(--muted); }
+input, button { font:inherit; min-height:44px; padding:8px 14px; border:1px solid var(--line); border-radius:8px; background:var(--panel); color:var(--ink); }
+input { width:100%; font-size:16px; }
+input::placeholder { color:var(--muted); }
+button { cursor:pointer; }
+button:hover { border-color:var(--muted); }
+button:active { background:var(--bg); }
+:focus-visible { outline:3px solid var(--accent); outline-offset:2px; }
+#setup { display:grid; grid-template-columns:1fr 1fr 180px; gap:12px; align-items:end; margin-top:24px; }
+#start { font-weight:700; background:var(--accent); border-color:var(--accent); color:#fff; }
+#start:hover, #start:active { background:var(--accent-strong); border-color:var(--accent-strong); }
+#summary { margin-top:24px; font-size:22px; font-weight:700; color:var(--ink); }
+#prompt { margin-bottom:12px; padding:14px 16px; border:1px solid var(--line); border-radius:8px; background:var(--panel); color:var(--ink); }
+.scroll { overflow-x:auto; }
+table { width:100%; border-collapse:collapse; font-variant-numeric:tabular-nums; white-space:nowrap; }
+th, td { padding:9px 10px; border-bottom:1px solid var(--line); text-align:right; }
+th { font-size:13px; font-weight:600; color:var(--muted); }
+:is(th, td):first-child { padding-left:0; }
+:is(th, td):nth-child(-n+2) { text-align:left; }
+.scroll + :is(p, button) { margin-top:12px; }
+#play { height:100vh; display:grid; grid-template-rows:56px 1fr; justify-items:center; }
+#hud { display:flex; gap:32px; align-items:center; font-size:20px; font-weight:700; font-variant-numeric:tabular-nums; }
+canvas { display:block; touch-action:none; }
+@media (max-width:640px) { #setup { grid-template-columns:1fr; } .header { flex-direction:column; } }
+</style>
+</head>
+<body>
+<main id="home">
+  <div class="header">
+    <div>
+      <h1 id="titleText">Blue Square Test</h1>
+      <p id="subtitleText">Click the blue square on a 16×16 grid as it jumps around. Measures how many hits you get in 60 seconds.</p>
+    </div>
+    <div class="lang-switch" role="group" aria-label="Language">
+      <button id="langEn" class="lang-btn" type="button">English</button>
+      <button id="langKo" class="lang-btn" type="button">한국어</button>
+    </div>
+  </div>
+  <p id="summary" role="status" hidden></p>
+  <form id="setup">
+    <label><span id="runnerLabel">Runner</span> <input id="runner" value="Softdive" required autocomplete="off"></label>
+    <label><span id="modelLabel">Model</span> <input id="model" placeholder="e.g. Claude Haiku (medium)" autocomplete="off"></label>
+    <button id="start">Start</button>
+  </form>
+
+  <h2 id="promptHeading">Agent prompt</h2>
+  <p id="prompt"></p>
+  <button id="copyPrompt">Copy prompt</button>
+
+  <h2 id="historyHeading">History</h2>
+  <p id="empty">No runs yet. Results are saved in this browser after each 60-second run.</p>
+  <div id="history">
+    <div class="scroll">
+      <table>
+        <thead><tr><th id="thRunner">Runner</th><th id="thModel">Model</th><th id="thHits">Clicks/min</th><th id="thMean">Avg response</th><th id="thMiss">Misses</th><th id="thDate">Date</th></tr></thead>
+        <tbody id="runs"></tbody>
+      </table>
+    </div>
+    <button id="clearRuns">Clear history</button>
+  </div>
+
+  <h2 id="refHeading">Skydive reference</h2>
+  <div class="scroll">
+    <table>
+      <thead><tr><th id="thRefRunner">Runner</th><th id="thRefModel">Model</th><th id="thRefHits">Clicks/min</th><th id="thRefMean">Avg response</th></tr></thead>
+      <tbody>
+        <tr><td id="refMax">Skydive (max speed)</td><td>GPT-6.1 Terra</td><td>322</td><td id="refMaxMs">0.18s</td></tr>
+        <tr><td id="refDef">Skydive (default)</td><td>GPT-6.1 Terra</td><td>210</td><td id="refDefMs">0.28s</td></tr>
+        <tr><td id="refCu">ChatGPT computer use</td><td id="refCuModel">GPT-6.1 Terra (fast mode)</td><td>12</td><td id="refCuMs">4.66s</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p id="refNote"></p>
+</main>
+
+<div id="play" hidden>
+  <div id="hud"><span id="left"></span><span id="hits"></span></div>
+  <canvas id="board"></canvas>
+</div>
+
+<script>
+const GRID = 16;
+const DURATION_MS = 60_000;
+const RUN_KEY_PREFIX = "blue-square-run:";
+const $ = (id) => document.getElementById(id);
+const board = $("board");
+const context = board.getContext("2d");
+const params = new URLSearchParams(location.search);
+for (const id of ["runner", "model"]) if (params.has(id)) $(id).value = params.get(id);
+
+const I18N = {
+  en: {
+    pageTitle: "Blue Square Test",
+    playingTitle: "Testing",
+    titleText: "Blue Square Test",
+    subtitleText: "Click the blue square on a 16×16 grid as it jumps around. Measures how many hits you get in 60 seconds.",
+    runnerLabel: "Runner",
+    modelLabel: "Model",
+    modelPlaceholder: "e.g. Claude Haiku (medium)",
+    start: "Start",
+    promptHeading: "Agent prompt",
+    prompt: 'Click the blue Start button, then keep clicking the blue square every time it moves on the grid. Do not stop until the screen shows "Test finished". Do not use code or DOM inspection; look at the screen and click with the mouse only.',
+    copyPrompt: "Copy prompt",
+    copied: "Copied",
+    copyFailed: "Copy failed",
+    historyHeading: "History",
+    empty: "No runs yet. Results are saved in this browser after each 60-second run.",
+    thRunner: "Runner",
+    thModel: "Model",
+    thHits: "Clicks/min",
+    thMean: "Avg response",
+    thMiss: "Misses",
+    thDate: "Date",
+    clearRuns: "Clear history",
+    confirmClear: "Clear all saved runs?",
+    refHeading: "Skydive reference",
+    refMax: "Skydive (max speed)",
+    refDef: "Skydive (default)",
+    refCu: "ChatGPT computer use",
+    refCuModel: "GPT-6.1 Terra (fast mode)",
+    refNoteHtml: 'From the 60-second demo in the <a href="https://openai.com/index/meet-skydive/">OpenAI Skydive announcement</a>. Hardware and screen sizes differ, so treat this as a rough reference.',
+    left: (s) => `Time left ${s}s`,
+    hits: (n) => `Clicks ${n}`,
+    none: "None",
+    sec: (s) => `${s}s`,
+    summary: (hits, mean, misses) => `Test finished: ${hits} clicks/min, avg ${mean}, ${misses} misses`,
+    doneTitle: (hits) => `Test finished: ${hits}/min`,
+    locale: "en-US",
+  },
+  ko: {
+    pageTitle: "파란 사각형 테스트",
+    playingTitle: "테스트 중",
+    titleText: "파란 사각형 테스트",
+    subtitleText: "16×16 격자에서 파란 칸을 누르면 다른 칸으로 옮겨 갑니다. 60초 동안 몇 번 누르는지 잽니다.",
+    runnerLabel: "실행 방식",
+    modelLabel: "모델",
+    modelPlaceholder: "예: Claude Haiku 보통",
+    start: "시작",
+    promptHeading: "에이전트에게 줄 지시",
+    prompt: '화면의 파란색 시작 버튼을 누르고, 격자에서 파란 사각형이 옮겨 갈 때마다 계속 클릭해. 화면에 "테스트 끝"이 나올 때까지 멈추지 마. 코드나 페이지 구조를 쓰지 말고 화면을 보고 마우스로만 클릭해.',
+    copyPrompt: "지시 복사",
+    copied: "복사했습니다",
+    copyFailed: "복사하지 못했습니다",
+    historyHeading: "기록",
+    empty: "아직 기록이 없습니다. 시작을 누르면 결과가 이 브라우저에 저장됩니다.",
+    thRunner: "실행 방식",
+    thModel: "모델",
+    thHits: "분당 클릭",
+    thMean: "평균 반응",
+    thMiss: "빗나감",
+    thDate: "날짜",
+    clearRuns: "기록 지우기",
+    confirmClear: "기록을 모두 지울까요?",
+    refHeading: "Skydive 기준값",
+    refMax: "Skydive 최고 속도",
+    refDef: "Skydive 기본",
+    refCu: "기존 ChatGPT computer use",
+    refCuModel: "GPT-6.1 Terra (빠른 속도 옵션)",
+    refNoteHtml: '<a href="https://openai.com/index/meet-skydive/">OpenAI Skydive 발표 글</a>의 60초 평가 영상에 나온 값입니다. 컴퓨터와 화면 크기가 달라 대략적인 비교만 할 수 있습니다.',
+    left: (s) => `남은 시간 ${s}초`,
+    hits: (n) => `클릭 ${n}`,
+    none: "없음",
+    sec: (s) => `${s}초`,
+    summary: (hits, mean, misses) => `테스트 끝: 분당 ${hits}회, 평균 반응 ${mean}, 빗나감 ${misses}회`,
+    doneTitle: (hits) => `테스트 끝: 분당 ${hits}회`,
+    locale: "ko-KR",
+  },
+};
+
+const queryLang = params.get("lang");
+let lang = (queryLang === "en" || queryLang === "ko")
+  ? queryLang
+  : ((navigator.language || "").toLowerCase().startsWith("ko") ? "ko" : "en");
+let game = null;
+let lastSummary = null;
+
+function applyLang(next) {
+  lang = next === "ko" ? "ko" : "en";
+  const t = I18N[lang];
+  document.documentElement.lang = lang;
+  document.title = game ? t.playingTitle : (lastSummary ? t.doneTitle(lastSummary.hits) : t.pageTitle);
+  $("langEn").classList.toggle("active", lang === "en");
+  $("langKo").classList.toggle("active", lang === "ko");
+  $("titleText").textContent = t.titleText;
+  $("subtitleText").textContent = t.subtitleText;
+  $("runnerLabel").textContent = t.runnerLabel;
+  $("modelLabel").textContent = t.modelLabel;
+  $("model").placeholder = t.modelPlaceholder;
+  $("start").textContent = t.start;
+  $("promptHeading").textContent = t.promptHeading;
+  $("prompt").textContent = t.prompt;
+  $("copyPrompt").textContent = t.copyPrompt;
+  $("historyHeading").textContent = t.historyHeading;
+  $("empty").textContent = t.empty;
+  $("thRunner").textContent = t.thRunner;
+  $("thModel").textContent = t.thModel;
+  $("thHits").textContent = t.thHits;
+  $("thMean").textContent = t.thMean;
+  $("thMiss").textContent = t.thMiss;
+  $("thDate").textContent = t.thDate;
+  $("clearRuns").textContent = t.clearRuns;
+  $("refHeading").textContent = t.refHeading;
+  $("thRefRunner").textContent = t.thRunner;
+  $("thRefModel").textContent = t.thModel;
+  $("thRefHits").textContent = t.thHits;
+  $("thRefMean").textContent = t.thMean;
+  $("refMax").textContent = t.refMax;
+  $("refDef").textContent = t.refDef;
+  $("refCu").textContent = t.refCu;
+  $("refCuModel").textContent = t.refCuModel;
+  $("refMaxMs").textContent = t.sec("0.18");
+  $("refDefMs").textContent = t.sec("0.28");
+  $("refCuMs").textContent = t.sec("4.66");
+  $("refNote").innerHTML = t.refNoteHtml;
+  if (lastSummary) {
+    $("summary").textContent = t.summary(lastSummary.hits, formatMs(lastSummary.meanMs), lastSummary.misses);
+  }
+  renderRuns();
+}
+
+function runKeys() {
+  return Object.keys(localStorage).filter((key) => key.startsWith(RUN_KEY_PREFIX));
+}
+
+function loadRuns() {
+  return runKeys().map((key) => JSON.parse(localStorage.getItem(key))).sort((a, b) => b.at.localeCompare(a.at));
+}
+
+function saveRun(run) {
+  localStorage.setItem(`${RUN_KEY_PREFIX}${run.at}:${run.runner}:${run.model}`, JSON.stringify(run));
+}
+
+function nextTarget(previous) {
+  let target;
+  do target = Math.floor(Math.random() * GRID * GRID); while (target === previous);
+  return target;
+}
+
+function drawBoard() {
+  const size = Math.floor(Math.min(innerWidth - 24, innerHeight - 72) / GRID) * GRID;
+  const cell = size / GRID;
+  const colors = getComputedStyle(document.documentElement);
+  board.style.width = board.style.height = `${size}px`;
+  board.width = board.height = size * devicePixelRatio;
+  context.scale(devicePixelRatio, devicePixelRatio);
+  for (let index = 0; index < GRID * GRID; index++) {
+    context.fillStyle = colors.getPropertyValue(index === game.target ? "--accent" : "--panel");
+    context.fillRect((index % GRID) * cell + 1, Math.floor(index / GRID) * cell + 1, cell - 2, cell - 2);
+  }
+}
+
+function showTarget() {
+  game.target = nextTarget(game.target);
+  drawBoard();
+  game.shownAt = performance.now();
+}
+
+function updateHud() {
+  const t = I18N[lang];
+  $("left").textContent = t.left(Math.max(0, Math.ceil((game.endsAt - performance.now()) / 1000)));
+  $("hits").textContent = t.hits(game.reactions.length);
+}
+
+function start(event) {
+  event.preventDefault();
+  game = { runner: $("runner").value.trim(), model: $("model").value.trim(), target: -1, reactions: [], misses: 0, endsAt: performance.now() + DURATION_MS };
+  $("home").hidden = true;
+  $("play").hidden = false;
+  document.title = I18N[lang].playingTitle;
+  scrollTo(0, 0);
+  showTarget();
+  updateHud();
+  game.ticker = setInterval(updateHud, 200);
+  setTimeout(finish, DURATION_MS);
+}
+
+function finish() {
+  clearInterval(game.ticker);
+  const { runner, model, reactions, misses } = game;
+  const hits = reactions.length;
+  const meanMs = hits ? Math.round(reactions.reduce((sum, ms) => sum + ms, 0) / hits) : null;
+  game = null;
+  lastSummary = { hits, meanMs, misses };
+  const t = I18N[lang];
+  $("play").hidden = true;
+  $("home").hidden = false;
+  $("summary").hidden = false;
+  $("summary").textContent = t.summary(hits, formatMs(meanMs), misses);
+  document.title = t.doneTitle(hits);
+  saveRun({ runner, model, hits, misses, meanMs, at: new Date().toISOString() });
+  renderRuns();
+}
+
+function formatMs(ms) {
+  const t = I18N[lang];
+  return ms === null ? t.none : t.sec((ms / 1000).toFixed(2));
+}
+
+function renderRuns() {
+  const t = I18N[lang];
+  const runs = loadRuns();
+  $("runs").replaceChildren(...runs.map((run) => {
+    const row = document.createElement("tr");
+    const cells = [run.runner, run.model || "-", run.hits, formatMs(run.meanMs), run.misses, new Date(run.at).toLocaleString(t.locale, { dateStyle: "short", timeStyle: "short" })];
+    row.append(...cells.map((value) => Object.assign(document.createElement("td"), { textContent: value })));
+    return row;
+  }));
+  $("empty").hidden = runs.length > 0;
+  $("history").hidden = runs.length === 0;
+}
+
+async function copyPrompt() {
+  const t = I18N[lang];
+  const button = $("copyPrompt");
+  try { await navigator.clipboard.writeText($("prompt").textContent); button.textContent = t.copied; } catch { button.textContent = t.copyFailed; }
+  setTimeout(() => { button.textContent = I18N[lang].copyPrompt; }, 1500);
+}
+
+function clearRuns() {
+  if (!confirm(I18N[lang].confirmClear)) return;
+  runKeys().forEach((key) => localStorage.removeItem(key));
+  renderRuns();
+}
+
+board.addEventListener("pointerdown", (event) => {
+  if (!game || !event.isTrusted) return;
+  const bounds = board.getBoundingClientRect();
+  const column = Math.floor(((event.clientX - bounds.left) / bounds.width) * GRID);
+  const row = Math.floor(((event.clientY - bounds.top) / bounds.height) * GRID);
+  if (row * GRID + column === game.target) {
+    game.reactions.push(performance.now() - game.shownAt);
+    showTarget();
+  } else {
+    game.misses++;
+  }
+  updateHud();
+});
+addEventListener("resize", () => { if (game) drawBoard(); });
+$("langEn").addEventListener("click", () => applyLang("en"));
+$("langKo").addEventListener("click", () => applyLang("ko"));
+$("setup").addEventListener("submit", start);
+$("copyPrompt").addEventListener("click", copyPrompt);
+$("clearRuns").addEventListener("click", clearRuns);
+applyLang(lang);
+</script>
+</body>
+</html>

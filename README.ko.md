@@ -66,6 +66,23 @@ bun run login:claude
 - **완료 요약 · 화면 표시 닫기:** `Esc`, 클릭, 마우스 이동으로 닫습니다.
 - **듀얼 모니터:** 디스플레이를 지정해 캡처·조작할 수 있습니다.
 
+## 성능 비교
+
+60초 16×16 파란 사각형 클릭 테스트([benchmarks/blue-square-test.html](benchmarks/blue-square-test.html), `bun run bench:click`으로 실행):
+
+| 실행 방식 | 모델 | 분당 클릭 | 평균 반응 | 빗나감 |
+| :--- | :--- | :---: | :---: | :---: |
+| Skydive 최고 속도\* | GPT-6.1 Terra | 322 | 0.18초 | - |
+| Skydive 기본\* | GPT-6.1 Terra | 210 | 0.28초 | - |
+| **Softdive** | Claude Haiku (보통) | **63** | **0.94초** | 0 |
+| **Softdive** | Claude Haiku (낮음) | **62** | **0.96초** | 1 |
+| **Softdive** | Gemini Helium (낮음) | **12** | **4.97초** | 0 |
+| 기존 ChatGPT computer use (빠름)\* | GPT-6.1 Terra | 12 | 4.66초 | - |
+| **Softdive** | Gemini Helium (보통) | **10** | **5.64초** | 1 |
+| Antigravity 기본 채팅 | Gemini Helium | 2 | 22.12초 | 0 |
+
+\*[OpenAI Skydive 발표 글](https://openai.com/index/meet-skydive/) 기준 공개 수치입니다. 기기와 화면 크기가 달라 대략적인 비교용으로 봐 주세요.
+
 ## 요구 사항
 
 - macOS (Apple Silicon / Intel)

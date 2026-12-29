@@ -17,6 +17,7 @@
     "setup:cert": "chmod +x macos/setup-local-cert.sh && ./macos/setup-local-cert.sh",
     "postinstall": "bun core/src/setup.ts --quiet",
     "setup": "bun core/src/setup.ts",
+    "bench:click": "open benchmarks/blue-square-test.html",
     "login:agy": "bun core/src/setup.ts login antigravity",
     "login:claude": "bun core/src/setup.ts login claude"
   },
