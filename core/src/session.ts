@@ -1340,12 +1340,22 @@ export class TaskSession {
         };
       case "wait":
       case "wait_5_seconds":
-      default:
+      default: {
+        const rawDuration =
+          planned.name === "wait_5_seconds"
+            ? 5000
+            : typeof args.duration_ms === "number" && Number.isFinite(args.duration_ms)
+              ? args.duration_ms
+              : typeof args.durationMs === "number" && Number.isFinite(args.durationMs)
+                ? args.durationMs
+                : 500;
+        const durationMs = Math.max(50, Math.min(5000, Math.round(rawDuration)));
         return {
           action: "wait",
-          params: { durationMs: planned.name === "wait_5_seconds" ? 5000 : 500, intent },
+          params: { durationMs, intent },
           hasCoords: false,
         };
+      }
     }
   }
 

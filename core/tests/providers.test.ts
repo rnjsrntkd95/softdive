@@ -2493,4 +2493,79 @@ for line in sys.stdin:
       srv.stop();
     }
   });
+
+  test("honors model-specified duration_ms in wait actions with 50..5000ms clamping", async () => {
+    const dir = makeTmpDir();
+    const config = loadConfig({
+      mockMode: false,
+      apiKey: "",
+      liveApiKey: "",
+      usageFilePath: join(dir, "usage.json"),
+    });
+    const budget = new BudgetTracker({
+      filePath: join(dir, "usage.json"),
+      warnUsd: 30,
+      limitUsd: 35,
+    });
+    const seenDurations: Array<number | undefined> = [];
+    let session!: TaskSession;
+
+    session = new TaskSession({
+      config,
+      provider: new MockComputerUseProvider(),
+      budget,
+      getActiveActionSelection: () => ({
+        actionProvider: "claude",
+        actionModel: "haiku",
+        actionEffort: "medium",
+        escalationEnabled: false,
+        escalationProvider: "claude",
+        escalationModel: "haiku",
+        escalationEffort: "medium",
+      }),
+      runExternalTask: async () => {
+        await session.mcpExecuteActionBatch(
+          [
+            { action: "wait", duration_ms: 150 },
+            { action: "wait", duration_ms: 10 },
+            { action: "wait", duration_ms: 12000 },
+            { action: "wait" },
+          ],
+          undefined,
+          true,
+        );
+        return { summary: "Done.", modelLabel: "Claude · Haiku (Medium)" };
+      },
+      send: (msg) => {
+        if (msg.type === "capture_screenshot") {
+          queueMicrotask(() =>
+            session.handleShellMessage({
+              type: "screenshot_result",
+              requestId: msg.requestId,
+              base64Jpeg: "AAAA",
+              frameHash: "h1",
+              activeApp: "Safari",
+              windowId: "w1",
+              screenWidth: 1000,
+              screenHeight: 1000,
+            }),
+          );
+        } else if (msg.type === "execute_action") {
+          if (msg.action === "wait") {
+            seenDurations.push(msg.params.durationMs);
+          }
+          queueMicrotask(() =>
+            session.handleShellMessage({
+              type: "action_result",
+              requestId: msg.requestId,
+              ok: true,
+            }),
+          );
+        }
+      },
+    });
+
+    await session.startTask("wait-duration-task", "Wait briefly");
+    expect(seenDurations).toEqual([150, 50, 5000, 500]);
+  });
 });
