@@ -114,12 +114,12 @@ export const PROVIDER_MODEL_CATALOG: Record<ActionProviderId, ProviderModelOptio
     {
       id: "sonnet",
       label: "Claude Sonnet",
+      badge: "추천",
       supportedEfforts: ["low", "medium", "high"],
     },
     {
       id: "haiku",
       label: "Claude Haiku",
-      badge: "빠름",
       supportedEfforts: ["low", "medium", "high"],
     },
     {
@@ -152,11 +152,11 @@ export const SOFTDIVE_CLI_SYSTEM_PROMPT = [
 const DEFAULT_SELECTION: ProviderSelection = {
   actionProvider: "antigravity",
   actionModel: "gemini-helium",
-  actionEffort: "high",
+  actionEffort: "medium",
   escalationEnabled: false,
   escalationProvider: "antigravity",
   escalationModel: "gemini-helium",
-  escalationEffort: "high",
+  escalationEffort: "medium",
 };
 
 const VALID_EFFORTS: ReasoningEffort[] = ["low", "medium", "high", "xhigh"];
@@ -171,7 +171,7 @@ function parseLegacyModelAndEffort(
   let effortCandidate: ReasoningEffort =
     typeof rawEffort === "string" && VALID_EFFORTS.includes(rawEffort as ReasoningEffort)
       ? (rawEffort as ReasoningEffort)
-      : "high";
+      : "medium";
 
   // Migrate legacy suffixed model IDs (e.g. "gemini-helium-low" -> "gemini-helium" + "low")
   const suffixMatch = modelCandidate.match(/^(.*)-(low|medium|high|xhigh)$/);
@@ -456,7 +456,7 @@ export class ProviderManager {
     if (current.length === 0) {
       const models = PROVIDER_MODEL_CATALOG[provider];
       const nextModel = models[0]!.id;
-      const nextEffort = clampEffortForModel(provider, nextModel, this.selection.actionEffort);
+      const nextEffort = clampEffortForModel(provider, nextModel, "medium");
       this.selection = {
         actionProvider: provider,
         actionModel: nextModel,
@@ -1343,7 +1343,7 @@ export class CliTaskRunner {
   public prewarm(
     provider: ActionProviderId,
     model: string,
-    effort: ReasoningEffort = "high",
+    effort: ReasoningEffort = "medium",
   ): void {
     if (this.disposed) return;
     if (provider === "antigravity") {
@@ -1355,7 +1355,7 @@ export class CliTaskRunner {
     this.prewarmClaude(model, effort);
   }
 
-  public prewarmAgy(model: string, effort: ReasoningEffort = "high"): void {
+  public prewarmAgy(model: string, effort: ReasoningEffort = "medium"): void {
     if (this.disposed) return;
     if (!this.manager.getAgyBinary()) return;
     mkdirSync(this.manager.agyWorkspace, { recursive: true });
@@ -1363,12 +1363,12 @@ export class CliTaskRunner {
     this.acpClient.prewarm(modelArg);
   }
 
-  public prewarmClaude(model: string, effort: ReasoningEffort = "high"): void {
+  public prewarmClaude(model: string, effort: ReasoningEffort = "medium"): void {
     if (this.disposed) return;
     const claude = this.manager.getClaudeBinary();
     if (!claude) return;
     const { modelArg, effortArg } = resolveCliModelInvocation("claude", model, effort);
-    const resolvedEffort = effortArg ?? "high";
+    const resolvedEffort = effortArg ?? "medium";
     if (
       this.warmClaude &&
       !this.warmClaude.dead &&
@@ -1433,7 +1433,7 @@ export class CliTaskRunner {
       const { modelArg, effortArg } = resolveCliModelInvocation("claude", sel.actionModel, sel.actionEffort);
       return (
         this.warmClaude.model === modelArg &&
-        this.warmClaude.effort === (effortArg ?? "high") &&
+        this.warmClaude.effort === (effortArg ?? "medium") &&
         Date.now() - this.warmClaude.spawnedAt < this.maxWarmAgeMs
       );
     }
@@ -1541,7 +1541,7 @@ export class CliTaskRunner {
     initialScreenshotMimeType?: string;
     signal: AbortSignal;
   }): Promise<{ summary: string; modelLabel: string }> {
-    const effort: ReasoningEffort = opts.effort ?? "high";
+    const effort: ReasoningEffort = opts.effort ?? "medium";
     const invocation = resolveCliModelInvocation(opts.provider, opts.model, effort);
     const modelLabel = resolveProviderLabel(opts.provider, opts.model, effort);
     if (opts.provider === "antigravity") {
@@ -1559,7 +1559,7 @@ export class CliTaskRunner {
     return {
       summary: await this.runClaudeTask(
         invocation.modelArg,
-        invocation.effortArg ?? "high",
+        invocation.effortArg ?? "medium",
         opts.prompt,
         opts.signal,
       ),

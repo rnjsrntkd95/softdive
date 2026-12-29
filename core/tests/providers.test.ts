@@ -99,17 +99,42 @@ describe("ProviderManager & separated model/effort catalog", () => {
       escalationEffort: "medium",
     });
 
-    // Fresh default selection uses official Gemini Helium default effort = high (single model)
+    // Fresh default selection uses Gemini Helium + medium effort (single model)
     const freshMgr = new ProviderManager({ baseDir: makeTmpDir(), mockMode: true });
     expect(freshMgr.getSelection()).toEqual({
       actionProvider: "antigravity",
       actionModel: "gemini-helium",
-      actionEffort: "high",
+      actionEffort: "medium",
       escalationEnabled: false,
       escalationProvider: "antigravity",
       escalationModel: "gemini-helium",
-      escalationEffort: "high",
+      escalationEffort: "medium",
     });
+
+    // Adding Claude as first provider selects Claude Sonnet + medium effort
+    const freshClaudeMgr = new ProviderManager({ baseDir: makeTmpDir(), mockMode: true });
+    const addedClaude = freshClaudeMgr.addProvider("claude");
+    expect(addedClaude.selection).toEqual({
+      actionProvider: "claude",
+      actionModel: "sonnet",
+      actionEffort: "medium",
+      escalationEnabled: false,
+      escalationProvider: "claude",
+      escalationModel: "sonnet",
+      escalationEffort: "medium",
+    });
+
+    // Catalog badges show "추천" ONLY on default models (gemini-helium, sonnet)
+    expect(
+      PROVIDER_MODEL_CATALOG.antigravity
+        .filter((m) => m.badge !== undefined)
+        .map((m) => [m.id, m.badge]),
+    ).toEqual([["gemini-helium", "추천"]]);
+    expect(
+      PROVIDER_MODEL_CATALOG.claude
+        .filter((m) => m.badge !== undefined)
+        .map((m) => [m.id, m.badge]),
+    ).toEqual([["sonnet", "추천"]]);
 
     // Set xhigh on Helium, then switch to Carbon -> clamps automatically to high
     mgr.select({ actionEffort: "xhigh" });

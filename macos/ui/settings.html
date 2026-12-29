@@ -361,12 +361,21 @@
       gap: 6px;
       min-width: 0;
     }
+    .pop-item-right {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      flex-shrink: 0;
+    }
     .pop-tag {
       font-size: 12px;
       font-weight: 500;
       color: #475569;
       white-space: nowrap;
       flex-shrink: 0;
+    }
+    .pop-item.selected .pop-tag {
+      color: #0F766E;
     }
     .pop-tag.warn { color: #92400E; font-weight: 600; }
     .check-icon { width: 13px; height: 13px; color: #0F766E; flex-shrink: 0; }
@@ -779,7 +788,7 @@
                 </div>
                 <div class="picker-wrap">
                   <button id="actionEffortBtn" class="effort-trigger" type="button" aria-haspopup="listbox" aria-expanded="false" aria-controls="actionEffortPopover" aria-label="기본 모델 추론 깊이" title="추론 깊이">
-                    <span id="actionEffortLabel">높음</span>
+                    <span id="actionEffortLabel">보통</span>
                     <svg class="caret-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
                       <path d="M4.5 6.2L8 9.8l3.5-3.6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
                     </svg>
@@ -925,16 +934,6 @@
         high: "높음",
         xhigh: "최대"
       };
-      var MODEL_HINTS = {
-        "gemini-helium": "빠름",
-        "gemini-4-carbon": "균형",
-        "gemini-4-neon": "정밀",
-        "claude-sonnet-5-5": "균형",
-        "claude-opus-5-5": "정밀",
-        "haiku": "빠름",
-        "sonnet": "균형",
-        "opus": "정밀"
-      };
       var CHECK_SVG = '<svg class="check-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3.5 8.5l3 3 6-6.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
       var MORE_SVG = '<svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="3.5" cy="8" r="1.25" fill="currentColor"/><circle cx="8" cy="8" r="1.25" fill="currentColor"/><circle cx="12.5" cy="8" r="1.25" fill="currentColor"/></svg>';
       var PLUS_MINI_SVG = '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 3.2v9.6M3.2 8h9.6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>';
@@ -960,11 +959,11 @@
         selection: {
           actionProvider: "antigravity",
           actionModel: "gemini-helium",
-          actionEffort: "high",
+          actionEffort: "medium",
           escalationEnabled: false,
           escalationProvider: "antigravity",
           escalationModel: "gemini-helium",
-          escalationEffort: "high"
+          escalationEffort: "medium"
         },
         live: { model: "gemini-live-1", connected: false, freeTier: false },
         providers: []
@@ -1182,15 +1181,16 @@
             var model = models[m];
             var isSelected = sel.actionProvider === prov.id && sel.actionModel === model.id;
             var disabled = !prov.loggedIn;
-            var hint = MODEL_HINTS[model.id] || model.badge || "";
+            var badge = model.badge || "";
             html += '<button class="pop-item' + (isSelected ? ' selected' : '') + '" type="button" role="option" aria-selected="' + isSelected + '" data-provider="' + esc(prov.id) + '" data-model="' + esc(model.id) + '"' + (disabled ? ' disabled' : '') + '>';
             html += '<span class="pop-item-left">' + miniIconSvg(prov.id) + '<span>' + esc(model.label) + '</span></span>';
             if (disabled) {
               html += '<span class="pop-tag warn">' + (prov.installed ? "로그인 필요" : "미설치") + '</span>';
-            } else if (isSelected) {
-              html += CHECK_SVG;
-            } else if (hint) {
-              html += '<span class="pop-tag">' + esc(hint) + '</span>';
+            } else if (badge || isSelected) {
+              html += '<span class="pop-item-right">';
+              if (badge) html += '<span class="pop-tag">' + esc(badge) + '</span>';
+              if (isSelected) html += CHECK_SVG;
+              html += '</span>';
             }
             html += '</button>';
           }
@@ -1207,7 +1207,7 @@
         var sel = providerState.selection || {};
         var provId = sel.actionProvider;
         var modelId = sel.actionModel;
-        var currentEffort = sel.actionEffort || "high";
+        var currentEffort = sel.actionEffort || "medium";
         var entry = findModelEntry(provId, modelId);
         var efforts = (entry && Array.isArray(entry.supportedEfforts))
           ? entry.supportedEfforts
@@ -1217,8 +1217,16 @@
         for (var i = 0; i < efforts.length; i++) {
           var eff = efforts[i];
           var isSelected = eff === currentEffort;
+          var isDefault = eff === "medium";
           html += '<button class="pop-item' + (isSelected ? ' selected' : '') + '" type="button" role="option" aria-selected="' + isSelected + '" data-effort="' + esc(eff) + '">';
-          html += '<span>' + esc(EFFORT_LABELS[eff] || eff) + '</span>' + (isSelected ? CHECK_SVG : '') + '</button>';
+          html += '<span>' + esc(EFFORT_LABELS[eff] || eff) + '</span>';
+          if (isDefault || isSelected) {
+            html += '<span class="pop-item-right">';
+            if (isDefault) html += '<span class="pop-tag">추천</span>';
+            if (isSelected) html += CHECK_SVG;
+            html += '</span>';
+          }
+          html += '</button>';
         }
         return html;
       }
@@ -1393,7 +1401,7 @@
           document.getElementById("actionModelLabel").textContent = activeEntry ? activeEntry.label : (sel.actionModel || "Gemini Helium");
           document.getElementById("actionWarnIcon").style.display = activeProv && !activeProv.loggedIn ? "inline-flex" : "none";
           document.getElementById("actionEffortBtn").style.display = "inline-flex";
-          document.getElementById("actionEffortLabel").textContent = EFFORT_LABELS[sel.actionEffort || "high"] || "높음";
+          document.getElementById("actionEffortLabel").textContent = EFFORT_LABELS[sel.actionEffort || "medium"] || "보통";
         }
 
         // Voice row (plain readout or direct link to key drawer)
