@@ -66,7 +66,8 @@ function matchesProtectedDomain(
   if (!rawUrl || !protectedDomains || protectedDomains.length === 0) return null;
   let hostname = "";
   try {
-    hostname = new URL(rawUrl).hostname.toLowerCase();
+    const url = /^[a-z][a-z0-9+.-]*:\/\//i.test(rawUrl.trim()) ? rawUrl : `https://${rawUrl.trim()}`;
+    hostname = new URL(url).hostname.toLowerCase();
   } catch {
     return null;
   }

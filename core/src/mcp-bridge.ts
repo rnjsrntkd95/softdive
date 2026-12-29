@@ -71,9 +71,12 @@ export const SOFTDIVE_MCP_TOOLS = [
                   "type",
                   "key_combo",
                   "scroll",
+                  "open",
                   "wait",
                 ],
               },
+              app: { type: "string", description: "For open: app name, e.g. Notes" },
+              url: { type: "string", description: "For open: http(s) or x-apple.systempreferences URL" },
               x: { type: "number", description: "Normalized X (0..1000)" },
               y: { type: "number", description: "Normalized Y (0..1000)" },
               end_x: { type: "number", description: "Drag end X (0..1000)" },
@@ -110,7 +113,7 @@ export const SOFTDIVE_MCP_TOOLS = [
   {
     name: "browser_dom_act",
     description:
-      "Inspect or operate the active app via structured text (ego lite web DOM, or macOS Accessibility UI tree in Chrome, Safari, and native apps). Supports clicking/filling by `ref` (@e1/@a1) or `matchText` with zero screenshots.",
+      "Inspect or operate the active app via structured text (ego lite web DOM, or macOS Accessibility UI tree in Chrome, Safari, and native apps). Supports clicking/filling by `ref` (@e1/@a1) or `matchText`.",
     inputSchema: {
       type: "object",
       properties: {
@@ -261,6 +264,7 @@ interface CoreDomResponse {
   summary?: string;
   collectedText?: string;
   domText?: string;
+  base64Jpeg?: string;
   steeringNote?: string;
 }
 
@@ -448,16 +452,16 @@ export async function handleMcpRequest(
         if (data.summary) parts.push(data.summary);
         if (data.collectedText) parts.push(`[collected]\n${data.collectedText}`);
         if (data.domText) parts.push(data.domText);
-        if (!data.ok && data.error) parts.unshift(data.error);
+        if (!data.ok && data.error) parts.unshift(`ERROR: ${data.error}`);
         if (data.steeringNote) parts.push(data.steeringNote);
-        return {
-          jsonrpc: "2.0",
-          id,
-          result: {
-            isError: !data.ok,
-            content: [{ type: "text", text: parts.join("\n\n") || (data.ok ? "ok" : "error") }],
-          },
-        };
+        const content: McpContentItem[] = [
+          { type: "text", text: parts.join("\n\n") || (data.ok ? "ok" : "error") },
+        ];
+        if (data.base64Jpeg) {
+          content.push({ type: "image", data: data.base64Jpeg, mimeType: "image/jpeg" });
+        }
+        // The Claude API rejects images inside error tool results, and a partial batch needs its screenshot.
+        return { jsonrpc: "2.0", id, result: { isError: !data.ok && !data.base64Jpeg, content } };
       }
 
       if (toolName === "screen_annotate") {

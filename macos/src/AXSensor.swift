@@ -20,6 +20,7 @@ struct AXTreeSnapshotResult {
     let windowTitle: String
     let windowId: String
     let elements: [AXTreeElementPayload]
+    let truncated: Bool
     let available: Bool
 }
 
@@ -77,16 +78,19 @@ final class AXSensor {
         axQueue.async {
             guard self.isAccessibilityTrusted(prompt: false),
                   let app = NSWorkspace.shared.frontmostApplication else {
-                completion(AXTreeSnapshotResult(appName: "", windowTitle: "", windowId: "", elements: [], available: false))
+                completion(AXTreeSnapshotResult(appName: "", windowTitle: "", windowId: "", elements: [], truncated: false, available: false))
                 return
             }
 
             let appName = app.localizedName ?? app.bundleIdentifier ?? "Unknown"
+            guard maxElements > 0 else {
+                completion(AXTreeSnapshotResult(appName: appName, windowTitle: "", windowId: "", elements: [], truncated: false, available: true))
+                return
+            }
             let pid = app.processIdentifier
             let appEl = AXUIElementCreateApplication(pid)
 
-            // Prompt Chrome/Electron/Safari to expose web content accessibility trees
-            AXUIElementSetAttributeValue(appEl, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)
+            self.enableWebContentAccessibility(appEl, bundleId: app.bundleIdentifier ?? "")
 
             var rootEl: AXUIElement = appEl
             if let focused = self.copyElementAttribute(appEl, attribute: kAXFocusedWindowAttribute as CFString) {
@@ -99,10 +103,10 @@ final class AXSensor {
             let windowId = "\(pid):\(windowTitle)"
             let winRect = self.copyFrame(rootEl)
 
-            let cap = max(10, min(150, maxElements))
-            let maxVisited = 800
-            let maxDepth = 16
-            let deadline = CFAbsoluteTimeGetCurrent() + 0.25
+            let cap = min(300, maxElements)
+            let maxVisited = 4_000
+            let maxDepth = 60
+            let deadline = CFAbsoluteTimeGetCurrent() + 0.4
 
             var queue: [(el: AXUIElement, depth: Int)] = [(rootEl, 0)]
             var qHead = 0
@@ -139,20 +143,25 @@ final class AXSensor {
                                 if !seenKeys.contains(dedupKey) {
                                     seenKeys.insert(dedupKey)
                                     var valStr: String? = nil
-                                    if !isSecure && isInputRole {
+                                    if mappedRole == "checkbox" || mappedRole == "radio" {
+                                        valStr = self.copyBoolAttribute(node.el, attribute: kAXValueAttribute as CFString).map { $0 ? "on" : "off" }
+                                    } else if !isSecure && isInputRole {
                                         if let rawVal = self.copyStringAttribute(node.el, attribute: kAXValueAttribute as CFString), !rawVal.isEmpty {
                                             valStr = AXSensor.truncate(rawVal, maxLen: 60)
                                         }
                                     }
                                     let enabled = self.copyBoolAttribute(node.el, attribute: kAXEnabledAttribute as CFString)
+                                    let point = mappedRole == "link" ? self.linkClickPoint(node.el, frame: frame) : CGPoint(x: cx, y: cy)
                                     let ref = "@a\(results.count + 1)"
                                     results.append(AXTreeElementPayload(
                                         ref: ref,
                                         role: mappedRole,
                                         title: label,
                                         value: valStr,
-                                        x: Double(round(cx)),
-                                        y: Double(round(cy)),
+                                        x: Double(round(point.x)),
+                                        y: Double(round(point.y)),
+                                        left: Double(round(frame.minX)),
+                                        top: Double(round(frame.minY)),
                                         width: Double(round(frame.width)),
                                         height: Double(round(frame.height)),
                                         enabled: enabled
@@ -180,9 +189,60 @@ final class AXSensor {
                 windowTitle: windowTitle,
                 windowId: windowId,
                 elements: results,
+                truncated: qHead < queue.count,
                 available: true
             ))
         }
+    }
+
+    // AXEnhancedUserInterface also changes window animation in native apps, so only browsers get it.
+    private func enableWebContentAccessibility(_ appEl: AXUIElement, bundleId: String) {
+        if AXUIElementSetAttributeValue(appEl, "AXManualAccessibility" as CFString, kCFBooleanTrue) == .success {
+            return
+        }
+        let browserPrefixes = [
+            "com.google.Chrome", "com.apple.Safari", "com.brave.Browser", "company.thebrowser",
+            "com.microsoft.edgemac", "org.mozilla.firefox", "com.naver.Whale", "com.vivaldi.Vivaldi",
+        ]
+        if browserPrefixes.contains(where: { bundleId.hasPrefix($0) }) {
+            AXUIElementSetAttributeValue(appEl, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)
+        }
+    }
+
+    func focusedWindowFrame() -> CGRect? {
+        guard isAccessibilityTrusted(prompt: false),
+              let app = NSWorkspace.shared.frontmostApplication,
+              app.bundleIdentifier != Bundle.main.bundleIdentifier else {
+            return nil
+        }
+        return focusedWindowFrame(of: app)
+    }
+
+    func focusedWindowFrame(of app: NSRunningApplication) -> CGRect? {
+        let appEl = AXUIElementCreateApplication(app.processIdentifier)
+        AXUIElementSetMessagingTimeout(appEl, 0.5)
+        guard let window = copyElementAttribute(appEl, attribute: kAXFocusedWindowAttribute as CFString)
+            ?? copyElementAttribute(appEl, attribute: kAXMainWindowAttribute as CFString) else {
+            return nil
+        }
+        return copyFrame(window)
+    }
+
+    // A link wrapping an icon, a URL, and a title has gaps between them that ignore clicks, often right at its center.
+    private func linkClickPoint(_ link: AXUIElement, frame: CGRect) -> CGPoint {
+        var queue = copyChildren(link) ?? []
+        var head = 0
+        var largest: CGRect?
+        while head < queue.count && head < 24 {
+            let el = queue[head]
+            head += 1
+            let children = copyChildren(el) ?? []
+            queue.append(contentsOf: children)
+            guard children.isEmpty, let leaf = copyFrame(el), frame.intersects(leaf) else { continue }
+            if leaf.width * leaf.height > (largest.map { $0.width * $0.height } ?? 0) { largest = leaf }
+        }
+        let target = largest ?? frame
+        return CGPoint(x: target.midX, y: target.midY)
     }
 
     private static func mapInteractiveRole(rawRole: String, subrole: String) -> String? {

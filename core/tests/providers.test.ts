@@ -385,6 +385,22 @@ describe("MCP bridge JSON-RPC protocol", () => {
     expect(domContent[0].text).toContain("hello");
     expect(calls.length).toBe(3);
   });
+
+  test("marks a partly failed browser_dom_act in the text when its screenshot rules out isError", async () => {
+    const callDomAct = async (response: Record<string, unknown>) => {
+      const res = await handleMcpRequest(
+        { jsonrpc: "2.0", id: 13, method: "tools/call", params: { name: "browser_dom_act", arguments: { mode: "act", actions: [] } } },
+        "http://127.0.0.1:4789",
+        (async () => Response.json(response)) as unknown as typeof fetch,
+      );
+      return res?.result as { isError: boolean; content: Array<{ type: string; text?: string }> };
+    };
+    const partial = await callDomAct({ ok: false, error: "it moved", summary: "AX partial 1/2", base64Jpeg: "AAAA" });
+    expect(partial.isError).toBe(false);
+    expect(partial.content.map((c) => c.type)).toEqual(["text", "image"]);
+    expect(partial.content[0]!.text).toStartWith("ERROR: it moved");
+    expect((await callDomAct({ ok: false, error: "denied" })).isError).toBe(true);
+  });
 });
 
 describe("Core provider endpoints & CORS", () => {
@@ -649,6 +665,19 @@ describe("CLI steering, recent task context, and serialized queue", () => {
                 windowId: "w1",
                 screenWidth: 1440,
                 screenHeight: 900,
+              }),
+            );
+          } else if (msg.type === "ax_tree") {
+            queueMicrotask(() =>
+              session.handleShellMessage({
+                type: "ax_tree_result",
+                requestId: msg.requestId,
+                appName: "Finder",
+                windowTitle: "",
+                windowId: "w1",
+                elements: [],
+                truncated: false,
+                available: false,
               }),
             );
           } else if (msg.type === "request_approval") {
@@ -2678,10 +2707,11 @@ for line in sys.stdin:
               windowTitle: "Sign In",
               windowId: "w1",
               available: true,
+              truncated: false,
               elements: [
-                { ref: "@a1", role: "button", title: "검색", x: 320, y: 180, width: 64, height: 32, enabled: true },
-                { ref: "@a2", role: "secure_textfield", title: "비밀번호", x: 400, y: 260, width: 200, height: 36, enabled: true },
-                { ref: "@a3", role: "link", title: "홈", x: 100, y: 80, width: 40, height: 24, enabled: true },
+                { ref: "@a1", role: "button", title: "검색", x: 320, y: 180, left: 288, top: 164, width: 64, height: 32, enabled: true },
+                { ref: "@a2", role: "secure_textfield", title: "비밀번호", x: 400, y: 260, left: 300, top: 242, width: 200, height: 36, enabled: true },
+                { ref: "@a3", role: "link", title: "홈", x: 100, y: 80, left: 80, top: 68, width: 40, height: 24, enabled: true },
               ],
             }),
           );
@@ -2728,7 +2758,7 @@ for line in sys.stdin:
     const obsChrome = await session.mcpObserveScreen(false);
     expect(obsChrome.ok).toBe(true);
     expect(obsChrome.domText).toContain("[UI Tree] Google Chrome");
-    expect(obsChrome.domText).toContain('@a1 button "검색" (320, 180)');
+    expect(obsChrome.domText).toContain('@a1 button "검색" (222, 200)');
     expect(domBridgeCalls).toBe(0);
     expect(axTreeCalls).toBe(1);
 
