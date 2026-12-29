@@ -50,7 +50,7 @@ export const SOFTDIVE_MCP_TOOLS = [
         },
         skip_screenshot: {
           type: "boolean",
-          description: "Set true on intermediate multi-stroke batches to skip post-action screenshot capture; omit/false on the final step to verify.",
+          description: "Set true ONLY on intermediate blind drawing strokes (draw_path/drag). Never set true on clicks or interactive actions.",
         },
         actions: {
           type: "array",

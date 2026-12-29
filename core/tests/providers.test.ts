@@ -1641,15 +1641,40 @@ describe("MCP draw_path and multi-monitor display support", () => {
       },
     });
 
-    const skipped = await session.mcpExecuteActionBatch(
+    // Single click ignores skip_screenshot so lightweight models don't lose visual feedback
+    const singleClick = await session.mcpExecuteActionBatch(
       [{ action: "click", x: 100, y: 100 }],
       undefined,
       true,
     );
-    expect(skipped.ok).toBe(true);
-    expect(skipped.base64Jpeg).toBeUndefined();
-    expect(skipped.summary).toContain("screenshot skipped");
-    expect(captureCount).toBe(0);
+    expect(singleClick.ok).toBe(true);
+    expect(singleClick.base64Jpeg).toBe("AAAA");
+    expect(captureCount).toBe(1);
+
+    // Intermediate drawing stroke honors skip_screenshot
+    const skippedDraw = await session.mcpExecuteActionBatch(
+      [{ action: "draw_path", points: [{ x: 100, y: 100 }, { x: 200, y: 200 }] }],
+      undefined,
+      true,
+    );
+    expect(skippedDraw.ok).toBe(true);
+    expect(skippedDraw.base64Jpeg).toBeUndefined();
+    expect(skippedDraw.summary).toContain("screenshot skipped");
+    expect(captureCount).toBe(1);
+
+    // Multi-action batch honors skip_screenshot
+    const skippedBatch = await session.mcpExecuteActionBatch(
+      [
+        { action: "click", x: 100, y: 100 },
+        { action: "click", x: 150, y: 150 },
+      ],
+      undefined,
+      true,
+    );
+    expect(skippedBatch.ok).toBe(true);
+    expect(skippedBatch.base64Jpeg).toBeUndefined();
+    expect(skippedBatch.summary).toContain("screenshot skipped");
+    expect(captureCount).toBe(1);
 
     // Final batch without skip_screenshot captures normally
     const finalBatch = await session.mcpExecuteActionBatch(
@@ -1659,7 +1684,7 @@ describe("MCP draw_path and multi-monitor display support", () => {
     );
     expect(finalBatch.ok).toBe(true);
     expect(finalBatch.base64Jpeg).toBe("AAAA");
-    expect(captureCount).toBe(1);
+    expect(captureCount).toBe(2);
   });
 
   test("emits concise Korean live status captions for prompt, observe, and MCP actions", async () => {

@@ -3741,18 +3741,7 @@ export class TaskSession {
             };
           }
           if (this.pendingSteering.length > 0) {
-            if (skipScreenshot && this.pendingSteering.length === 0) {
-          return {
-            ok: true,
-            executed,
-            total: rawActions.length,
-            summary: `Executed ${executed}/${rawActions.length}: ${doneNotes.join(" -> ")} (screenshot skipped)`,
-            ...displayMeta(),
-            steeringNote: this.drainPendingSteeringNote(),
-          };
-        }
-
-        const postShot = await this.captureScreenshot(target.index);
+            const postShot = await this.captureScreenshot(target.index);
             if (this.cliMcpState && postShot.frameHash) {
               this.cliMcpState.lastCapturedFrameHash = postShot.frameHash;
             }
@@ -3831,18 +3820,7 @@ export class TaskSession {
             if (!approved) {
               if (this.cliMcpState?.steeredApproval || this.pendingSteering.length > 0) {
                 if (this.cliMcpState) this.cliMcpState.steeredApproval = false;
-                if (skipScreenshot && this.pendingSteering.length === 0) {
-          return {
-            ok: true,
-            executed,
-            total: rawActions.length,
-            summary: `Executed ${executed}/${rawActions.length}: ${doneNotes.join(" -> ")} (screenshot skipped)`,
-            ...displayMeta(),
-            steeringNote: this.drainPendingSteeringNote(),
-          };
-        }
-
-        const postShot = await this.captureScreenshot(target.index);
+                const postShot = await this.captureScreenshot(target.index);
                 if (this.cliMcpState && postShot.frameHash) {
                   this.cliMcpState.lastCapturedFrameHash = postShot.frameHash;
                 }
@@ -3878,18 +3856,7 @@ export class TaskSession {
             }
           }
           if (this.pendingSteering.length > 0) {
-            if (skipScreenshot && this.pendingSteering.length === 0) {
-          return {
-            ok: true,
-            executed,
-            total: rawActions.length,
-            summary: `Executed ${executed}/${rawActions.length}: ${doneNotes.join(" -> ")} (screenshot skipped)`,
-            ...displayMeta(),
-            steeringNote: this.drainPendingSteeringNote(),
-          };
-        }
-
-        const postShot = await this.captureScreenshot(target.index);
+            const postShot = await this.captureScreenshot(target.index);
             if (this.cliMcpState && postShot.frameHash) {
               this.cliMcpState.lastCapturedFrameHash = postShot.frameHash;
             }
@@ -3957,7 +3924,11 @@ export class TaskSession {
           }
         }
 
-        if (skipScreenshot && this.pendingSteering.length === 0) {
+        const allowSkipScreenshot =
+          skipScreenshot &&
+          (rawActions.length >= 2 ||
+            doneNotes.some((a) => a === "draw_path" || a === "drag"));
+        if (allowSkipScreenshot && this.pendingSteering.length === 0) {
           return {
             ok: true,
             executed,
