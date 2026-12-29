@@ -38,9 +38,9 @@ else
   OPENSSL_BIN="openssl"
 fi
 
-PKCS12_FLAGS=()
+PKCS12_ARGS=(pkcs12 -export)
 if "${OPENSSL_BIN}" version 2>/dev/null | grep -q "^OpenSSL 3"; then
-  PKCS12_FLAGS+=(-legacy)
+  PKCS12_ARGS+=(-legacy)
 fi
 
 "${OPENSSL_BIN}" req -x509 -newkey rsa:2048 -nodes \
@@ -50,7 +50,7 @@ fi
   -config "${TMP_DIR}/cert.cnf" >/dev/null 2>&1
 
 P12_PASS="$("${OPENSSL_BIN}" rand -hex 16)"
-"${OPENSSL_BIN}" pkcs12 -export "${PKCS12_FLAGS[@]}" \
+"${OPENSSL_BIN}" "${PKCS12_ARGS[@]}" \
   -inkey "${TMP_DIR}/cert.key" \
   -in "${TMP_DIR}/cert.pem" \
   -out "${TMP_DIR}/cert.p12" \
