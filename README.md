@@ -72,7 +72,7 @@ Run `bun run setup` if you need to re-initialize `~/.softdive`.
 | <kbd>⌘</kbd> + <kbd>,</kbd> | Open Settings (model, reasoning effort, language, input lock) |
 
 - **Input lock (Settings → General):** On by default to block accidental mouse/keyboard input. Turn it off to pause automatically whenever you move the mouse or type, then resume after you stop.
-- **Dismissing results & guides:** Press `Esc`, click, or move the mouse to clear completion summaries and on-screen arrows/highlights.
+- **Dismissing results & guides:** Press `Esc`, click the `Esc` button on the caption, or start a new voice command to clear completion summaries and on-screen guides. Hover over a truncated summary to expand the full text.
 - **Multi-monitor:** Mention which display to check or act on when using multiple monitors.
 
 ## Benchmark

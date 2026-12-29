@@ -15,8 +15,8 @@ private final class FirstMouseWebView: WKWebView {
 }
 
 final class PresencePanel: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
-    private let panelWidth: CGFloat = 420
-    private let panelHeight: CGFloat = 172
+    private let panelWidth: CGFloat = 500
+    private let panelHeight: CGFloat = 340
 
     private var panel: FloatingGlassPanel!
     private var webView: WKWebView!
@@ -24,13 +24,99 @@ final class PresencePanel: NSObject, WKScriptMessageHandler, WKNavigationDelegat
     private var pendingPayloadJson: String?
     private var hideWorkItem: DispatchWorkItem?
     private var currentMode: String = "idle"
+    private var currentOutcome: String = "none"
+    private var interactiveRect: NSRect = .zero
+    private var isPointerInsideInteractive: Bool = false
+    private var globalMouseMonitor: Any?
+    private var localMouseMonitor: Any?
 
     var onApprovalResponse: ((Bool) -> Void)?
     var onOpenSettings: (() -> Void)?
+    var onDismissResult: (() -> Void)?
 
     override init() {
         super.init()
         setupPanel()
+    }
+
+    deinit {
+        stopHoverMonitor()
+    }
+
+    private func isInteractiveMode(_ mode: String, outcome: String) -> Bool {
+        if mode == "approval" || mode == "notice" {
+            return true
+        }
+        return mode == "result" && outcome != "aborted"
+    }
+
+    private func startHoverMonitor() {
+        if globalMouseMonitor == nil {
+            globalMouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged, .rightMouseDragged]) { [weak self] _ in
+                self?.updatePointerInteractivity()
+            }
+        }
+        if localMouseMonitor == nil {
+            localMouseMonitor = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged, .rightMouseDragged]) { [weak self] event in
+                self?.updatePointerInteractivity()
+                return event
+            }
+        }
+    }
+
+    private func stopHoverMonitor() {
+        if let monitor = globalMouseMonitor {
+            NSEvent.removeMonitor(monitor)
+            globalMouseMonitor = nil
+        }
+        if let monitor = localMouseMonitor {
+            NSEvent.removeMonitor(monitor)
+            localMouseMonitor = nil
+        }
+    }
+
+    private func notifyPointerInside(_ inside: Bool) {
+        guard isLoaded else { return }
+        let flag = inside ? "true" : "false"
+        webView.evaluateJavaScript("window.SoftdivePresence && window.SoftdivePresence.setPointerInside(\(flag));", completionHandler: nil)
+    }
+
+    private func updatePointerInteractivity() {
+        if !Thread.isMainThread {
+            DispatchQueue.main.async { [weak self] in
+                self?.updatePointerInteractivity()
+            }
+            return
+        }
+        guard isInteractiveMode(currentMode, outcome: currentOutcome) else {
+            panel.ignoresMouseEvents = true
+            interactiveRect = .zero
+            if isPointerInsideInteractive {
+                isPointerInsideInteractive = false
+                notifyPointerInside(false)
+            }
+            return
+        }
+        let mouse = NSEvent.mouseLocation
+        let localPt = NSPoint(x: mouse.x - panel.frame.minX, y: mouse.y - panel.frame.minY)
+        let hitInside: Bool
+        let exactInside: Bool
+        if !interactiveRect.isEmpty {
+            hitInside = interactiveRect.insetBy(dx: -6, dy: -6).contains(localPt)
+            exactInside = interactiveRect.contains(localPt)
+        } else if currentMode == "result" {
+            hitInside = false
+            exactInside = false
+        } else {
+            let fallbackRect = NSRect(x: 20, y: 100, width: panelWidth - 40, height: panelHeight - 100)
+            hitInside = fallbackRect.contains(localPt)
+            exactInside = false
+        }
+        panel.ignoresMouseEvents = !hitInside
+        if exactInside != isPointerInsideInteractive {
+            isPointerInsideInteractive = exactInside
+            notifyPointerInside(exactInside)
+        }
     }
 
     private func setupPanel() {
@@ -145,20 +231,24 @@ final class PresencePanel: NSObject, WKScriptMessageHandler, WKNavigationDelegat
             self.hideWorkItem = nil
             let wasIdle = (self.currentMode == "idle")
             self.currentMode = mode
+            self.currentOutcome = outcome
 
             if mode != "idle" && wasIdle {
                 self.panel.setFrame(self.computePanelFrame(), display: false)
             }
 
-            if mode == "approval" {
-                self.panel.ignoresMouseEvents = false
+            if self.isInteractiveMode(mode, outcome: outcome) {
                 self.panel.allowKeyFocus = false
                 self.panel.orderFrontRegardless()
-            } else if mode == "notice" {
-                self.panel.ignoresMouseEvents = false
-                self.panel.allowKeyFocus = false
-                self.panel.orderFrontRegardless()
+                self.startHoverMonitor()
+                self.updatePointerInteractivity()
             } else if mode == "idle" {
+                self.stopHoverMonitor()
+                self.interactiveRect = .zero
+                if self.isPointerInsideInteractive {
+                    self.isPointerInsideInteractive = false
+                    self.notifyPointerInside(false)
+                }
                 self.panel.ignoresMouseEvents = true
                 self.panel.allowKeyFocus = false
                 let hideDelay = (outcome == "completed") ? 0.28 : 0.12
@@ -169,6 +259,12 @@ final class PresencePanel: NSObject, WKScriptMessageHandler, WKNavigationDelegat
                 self.hideWorkItem = work
                 DispatchQueue.main.asyncAfter(deadline: .now() + hideDelay, execute: work)
             } else {
+                self.stopHoverMonitor()
+                self.interactiveRect = .zero
+                if self.isPointerInsideInteractive {
+                    self.isPointerInsideInteractive = false
+                    self.notifyPointerInside(false)
+                }
                 self.panel.ignoresMouseEvents = true
                 self.panel.allowKeyFocus = false
                 self.panel.orderFrontRegardless()
@@ -212,6 +308,30 @@ final class PresencePanel: NSObject, WKScriptMessageHandler, WKNavigationDelegat
         } else if type == "open_settings" {
             DispatchQueue.main.async { [weak self] in
                 self?.onOpenSettings?()
+            }
+        } else if type == "dismiss_result" {
+            DispatchQueue.main.async { [weak self] in
+                self?.onDismissResult?()
+            }
+        } else if type == "interactive_rect" {
+            let x = (body["x"] as? NSNumber)?.doubleValue ?? 0
+            let y = (body["y"] as? NSNumber)?.doubleValue ?? 0
+            let width = (body["width"] as? NSNumber)?.doubleValue ?? 0
+            let height = (body["height"] as? NSNumber)?.doubleValue ?? 0
+            DispatchQueue.main.async { [weak self] in
+                guard let self = self else { return }
+                if width <= 0 || height <= 0 {
+                    self.interactiveRect = .zero
+                } else {
+                    let flippedY = self.panelHeight - CGFloat(y + height)
+                    self.interactiveRect = NSRect(
+                        x: CGFloat(x),
+                        y: flippedY,
+                        width: CGFloat(width),
+                        height: CGFloat(height)
+                    )
+                }
+                self.updatePointerInteractivity()
             }
         }
     }

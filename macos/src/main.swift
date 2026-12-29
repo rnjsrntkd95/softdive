@@ -92,7 +92,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var resultCaptionText: String = ""
     private var resultCaptionOutcome: String = "none"
     private var resultShownAt: TimeInterval = 0
-    private var resultAnchorMousePoint: CGPoint?
     private var resultDismissWorkItem: DispatchWorkItem?
     private var noticeText: String = ""
     private var noticeActionLabel: String = ""
@@ -357,6 +356,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         presencePanel.onOpenSettings = { [weak self] in
             self?.clearFloatingNotice()
             self?.settingsWindow.show()
+        }
+        presencePanel.onDismissResult = { [weak self] in
+            self?.dismissFloatingResultIfNeeded()
         }
     }
 
@@ -623,17 +625,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             resultCaptionText = ""
             resultCaptionOutcome = "none"
             resultShownAt = 0
-            resultAnchorMousePoint = nil
             resultDismissWorkItem = nil
             return
         }
         resultCaptionText = cleaned
         resultCaptionOutcome = outcome
         resultShownAt = Date().timeIntervalSince1970
-        resultAnchorMousePoint = CGEvent(source: nil)?.location
 
         // Only auto-dismiss brief abort confirmations; completed & error captions
-        // stay visible until the user moves the mouse, clicks/scrolls, presses Esc, or speaks again.
+        // stay visible until dismissed with Esc, the dismiss button, or a new voice/task start.
         guard outcome == "aborted" else {
             resultDismissWorkItem = nil
             return
@@ -653,7 +653,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         resultCaptionText = ""
         resultCaptionOutcome = "none"
         resultShownAt = 0
-        resultAnchorMousePoint = nil
     }
 
     private func dismissFloatingResultIfNeeded() {
@@ -661,36 +660,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         overlay.clearTarget()
         clearFloatingResult()
         pushPresenceState()
-    }
-
-    private func handlePhysicalMouseActivity(type: CGEventType, location: CGPoint) {
-        guard !resultCaptionText.isEmpty,
-              currentState != "running",
-              pendingApprovalRequestId == nil,
-              !isPttActive else {
-            return
-        }
-        let elapsed = Date().timeIntervalSince1970 - resultShownAt
-        guard elapsed >= 0.45 else { return }
-
-        switch type {
-        case .leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel:
-            DispatchQueue.main.async { [weak self] in
-                self?.dismissFloatingResultIfNeeded()
-            }
-        case .mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged:
-            guard let anchor = resultAnchorMousePoint else {
-                resultAnchorMousePoint = location
-                return
-            }
-            if hypot(location.x - anchor.x, location.y - anchor.y) > 24.0 {
-                DispatchQueue.main.async { [weak self] in
-                    self?.dismissFloatingResultIfNeeded()
-                }
-            }
-        default:
-            break
-        }
     }
 
     private func localizedKillReason(_ reason: String) -> String {
@@ -1145,7 +1114,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     break
                 }
             }
-            delegate.handlePhysicalMouseActivity(type: type, location: event.location)
             return Unmanaged.passUnretained(event)
         }
 
@@ -1210,7 +1178,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             } else {
                 self.notifyUserInputYield(kind: "mouse", mousePoint: nil)
             }
-            self.handlePhysicalMouseActivity(type: cgType, location: loc)
         }
     }
 
@@ -1287,6 +1254,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 DispatchQueue.main.async { [weak self] in
                     self?.dismissFloatingResultIfNeeded()
                 }
+                return true
             }
             return false
         }
@@ -1345,6 +1313,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 DispatchQueue.main.async { [weak self] in
                     self?.dismissFloatingResultIfNeeded()
                 }
+                return true
             }
             return false
         }
