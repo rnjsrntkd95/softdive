@@ -15,6 +15,7 @@ final class SettingsWindow: NSObject, WKScriptMessageHandler, WKNavigationDelega
     var onClearLiveKey: (() -> Void)?
     var onSaveBudget: ((Double, Double) -> Void)?
     var onToggleSetting: ((String, Bool) -> Void)?
+    var onSetLanguage: ((String) -> Void)?
     var onOpenPermission: ((String) -> Void)?
     var onWindowShown: (() -> Void)?
     var onPermissionsRefresh: (() -> Void)?
@@ -178,6 +179,12 @@ final class SettingsWindow: NSObject, WKScriptMessageHandler, WKNavigationDelega
         webView.evaluateJavaScript(js, completionHandler: nil)
     }
 
+    func setWindowTitle(_ title: String) {
+        DispatchQueue.main.async {
+            self.window.title = title
+        }
+    }
+
     // MARK: - WKNavigationDelegate
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
@@ -219,6 +226,10 @@ final class SettingsWindow: NSObject, WKScriptMessageHandler, WKNavigationDelega
             case "toggle":
                 if let key = body["key"] as? String, let val = body["value"] as? Bool {
                     self.onToggleSetting?(key, val)
+                }
+            case "set_language":
+                if let val = body["value"] as? String {
+                    self.onSetLanguage?(val)
                 }
             case "permission":
                 if let target = body["target"] as? String {

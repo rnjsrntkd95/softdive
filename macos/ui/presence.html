@@ -771,6 +771,13 @@
           var prevMode = currentMode;
           var nextMode = payload.mode || "idle";
           var outcome = payload.outcome || "none";
+          var lang = (payload.language === "en" || payload.language === "ko")
+            ? payload.language
+            : ((navigator.language || "").toLowerCase().indexOf("ko") === 0 ? "ko" : "en");
+          var isEn = lang === "en";
+          document.documentElement.lang = lang;
+          btnCancel.innerHTML = (isEn ? "Stop" : "중단") + ' <span class="key-hint">Esc</span>';
+          btnApprove.innerHTML = (isEn ? "Approve" : "승인") + ' <span class="key-hint">⌘↩</span>';
           currentMode = nextMode;
           targetLevel = Math.max(0, Math.min(1, Number(payload.level) || 0));
 
@@ -785,7 +792,7 @@
             stopLoop();
             setCardHidden(noticeCard, true);
             setCaption("");
-            approvalTitle.textContent = payload.approvalTitle || "실행을 승인할까요?";
+            approvalTitle.textContent = payload.approvalTitle || (isEn ? "Approve this action?" : "실행을 승인할까요?");
             var reason = (payload.approvalReason || "").trim();
             approvalReason.textContent = reason;
             approvalReason.style.display = reason ? "-webkit-box" : "none";
@@ -802,7 +809,9 @@
               approvalCard.classList.remove("with-bar");
             }
             setCardHidden(approvalCard, false);
-            srStatus.textContent = (payload.isListening ? "승인 대기 중 · 듣는 중" : "승인 필요: " + approvalTitle.textContent + (reason ? ". " + reason : ""));
+            srStatus.textContent = payload.isListening
+              ? (isEn ? "Waiting for approval · Listening" : "승인 대기 중 · 듣는 중")
+              : (isEn ? "Approval required: " : "승인 필요: ") + approvalTitle.textContent + (reason ? ". " + reason : "");
           } else if (nextMode === "notice") {
             clearCompleteTimer();
             stopLoop();
@@ -813,7 +822,7 @@
             var msg = (payload.noticeText || "").trim();
             var actLabel = (payload.noticeActionLabel || "").trim();
             noticeText.textContent = msg;
-            btnNoticeAction.textContent = actLabel || "설정 열기";
+            btnNoticeAction.textContent = actLabel || (isEn ? "Open Settings" : "설정 열기");
             btnNoticeAction.style.display = actLabel === "" ? "none" : "inline-flex";
             setCardHidden(noticeCard, false);
             orbWrap.classList.remove("visible", "acting");

@@ -89,34 +89,39 @@ const RAW_ACTION_NAMES = new Set([
   "wait",
 ]);
 
-function describeMcpActionCaption(action: string, intent?: string): string {
+function describeMcpActionCaption(
+  action: string,
+  intent?: string,
+  lang: "en" | "ko" = "ko",
+): string {
   const cleanIntent = (intent ?? "").trim();
   if (cleanIntent && !RAW_ACTION_NAMES.has(cleanIntent)) {
     return truncateInline(cleanIntent, 44);
   }
+  const en = lang === "en";
   switch (action) {
     case "click":
-      return "클릭 중";
+      return en ? "Clicking" : "클릭 중";
     case "double_click":
-      return "더블 클릭 중";
+      return en ? "Double-clicking" : "더블 클릭 중";
     case "right_click":
-      return "우클릭 중";
+      return en ? "Right-clicking" : "우클릭 중";
     case "drag":
-      return "드래그 중";
+      return en ? "Dragging" : "드래그 중";
     case "draw_path":
-      return "선 그리는 중";
+      return en ? "Drawing path" : "선 그리는 중";
     case "type":
-      return "텍스트 입력 중";
+      return en ? "Typing text" : "텍스트 입력 중";
     case "key_combo":
-      return "단축키 입력 중";
+      return en ? "Pressing shortcut" : "단축키 입력 중";
     case "scroll":
-      return "스크롤 중";
+      return en ? "Scrolling" : "스크롤 중";
     case "move":
-      return "커서 이동 중";
+      return en ? "Moving cursor" : "커서 이동 중";
     case "wait":
-      return "잠시 대기 중";
+      return en ? "Waiting" : "잠시 대기 중";
     default:
-      return "화면 조작 중";
+      return en ? "Controlling screen" : "화면 조작 중";
   }
 }
 
@@ -379,6 +384,7 @@ export class TaskSession {
   private readonly keepAwake?: KeepAwakeGuard;
   private readonly domBridge?: DomBridge;
   private readonly isHybridDomEnabled: () => boolean;
+  private readonly getUiLanguage: () => "en" | "ko";
   private readonly getActiveActionSelection?: () => ProviderSelection;
   private readonly runAcpDirectTask?: (opts: {
     taskId: string;
@@ -486,6 +492,7 @@ export class TaskSession {
     keepAwake?: KeepAwakeGuard;
     domBridge?: DomBridge;
     isHybridDomEnabled?: () => boolean;
+    getUiLanguage?: () => "en" | "ko";
     getActiveActionSelection?: () => ProviderSelection;
     runAcpDirectTask?: (opts: {
       taskId: string;
@@ -515,6 +522,7 @@ export class TaskSession {
     this.domBridge = options.domBridge;
     this.isHybridDomEnabled =
       options.isHybridDomEnabled ?? (() => this.config.hybridDomEnabled);
+    this.getUiLanguage = options.getUiLanguage ?? (() => "ko");
     this.getActiveActionSelection = options.getActiveActionSelection;
     this.runAcpDirectTask = options.runAcpDirectTask;
     this.runExternalTask = options.runExternalTask;
@@ -543,6 +551,14 @@ export class TaskSession {
 
   public setTaskEventListener(listener?: (evt: TaskEvent) => void): void {
     this.onTaskEvent = listener;
+  }
+
+  private isEn(): boolean {
+    return this.getUiLanguage() === "en";
+  }
+
+  private t(en: string, ko: string): string {
+    return this.isEn() ? en : ko;
   }
 
   public isRunning(): boolean {
@@ -861,7 +877,7 @@ export class TaskSession {
         "running",
         this.router.getCurrentModel(),
         this.cliMcpState?.executedActions.length ?? 0,
-        "사용자 입력 대기 중",
+        this.t("Waiting for your input", "사용자 입력 대기 중"),
       );
     }
   }
@@ -3060,12 +3076,15 @@ export class TaskSession {
       "running",
       primaryLabel,
       0,
-      prompt.trim() ? truncateInline(prompt, 44) : "작업 시작",
+      prompt.trim() ? truncateInline(prompt, 44) : this.t("Starting task", "작업 시작"),
     );
     this.onTaskEvent?.({ type: "started", taskId, summary: prompt });
 
     const emitStopped = () => {
-      const stopSummary = `즉시 중단됨 (${this.abortReason ?? "menu_stop"})`;
+      const stopSummary = this.t(
+        `Stopped (${this.abortReason ?? "menu_stop"})`,
+        `즉시 중단됨 (${this.abortReason ?? "menu_stop"})`,
+      );
       this.recordRecentTask({
         taskId,
         prompt,
@@ -3086,7 +3105,7 @@ export class TaskSession {
         steps: mcpState.executedActions.length,
         estimatedUsd: 0,
       });
-      this.emitStatus("idle", primaryLabel, 0, "준비 완료");
+      this.emitStatus("idle", primaryLabel, 0, this.t("Ready", "준비 완료"));
       this.onTaskEvent?.({ type: "stopped", taskId, summary: stopSummary });
     };
 
@@ -3180,7 +3199,7 @@ export class TaskSession {
                 continue;
               }
               finalOutcome = {
-                summary: truncateInline(reply, 140) || "완료되었습니다.",
+                summary: truncateInline(reply, 140) || this.t("Done.", "완료되었습니다."),
                 modelLabel: acp.modelLabel,
               };
               break;
@@ -3198,7 +3217,7 @@ export class TaskSession {
                   continue;
                 }
                 finalOutcome = {
-                  summary: parsed.summary || ann.summary || "화면에 표시했습니다.",
+                  summary: parsed.summary || ann.summary || this.t("Highlighted on screen.", "화면에 표시했습니다."),
                   modelLabel: acp.modelLabel,
                 };
                 break;
@@ -3218,7 +3237,7 @@ export class TaskSession {
                 continue;
               }
               finalOutcome = {
-                summary: parsed.summary || "완료되었습니다.",
+                summary: parsed.summary || this.t("Done.", "완료되었습니다."),
                 modelLabel: acp.modelLabel,
               };
               break;
@@ -3287,7 +3306,10 @@ export class TaskSession {
 
           if (!finalOutcome) {
             finalOutcome = {
-              summary: "최대 단계 수에 도달해 작업을 마쳤습니다.",
+              summary: this.t(
+                "Stopped — reached maximum steps.",
+                "최대 단계 수에 도달해 작업을 마쳤습니다.",
+              ),
               modelLabel: acp.modelLabel,
             };
           }
@@ -3361,13 +3383,13 @@ export class TaskSession {
               "running",
               primaryLabel,
               mcpState.executedActions.length,
-              "실시간 지시 반영 중",
+              this.t("Applying live instruction", "실시간 지시 반영 중"),
             );
             continue;
           }
 
           finalOutcome = passOutcome ?? {
-            summary: "완료되었습니다.",
+            summary: this.t("Done.", "완료되었습니다."),
             modelLabel: primaryLabel,
           };
           break;
@@ -3375,7 +3397,7 @@ export class TaskSession {
       }
 
       const completed = finalOutcome ?? {
-        summary: "완료되었습니다.",
+        summary: this.t("Done.", "완료되었습니다."),
         modelLabel: primaryLabel,
       };
       this.recordRecentTask({
@@ -3400,7 +3422,7 @@ export class TaskSession {
         "idle",
         completed.modelLabel,
         mcpState.executedActions.length,
-        "준비 완료",
+        this.t("Ready", "준비 완료"),
       );
       this.onTaskEvent?.({
         type: "finished",
@@ -3524,12 +3546,20 @@ export class TaskSession {
       this.cliMcpState.hasAnnotations = true;
     }
     if (this.activeTaskId !== null && !this.aborted) {
-      this.emitStatus("running", this.router.getCurrentModel(), this.cliMcpState?.executedActions.length ?? 0, "화면에 표시함");
+      this.emitStatus(
+        "running",
+        this.router.getCurrentModel(),
+        this.cliMcpState?.executedActions.length ?? 0,
+        this.t("Highlighted on screen", "화면에 표시함"),
+      );
     }
     return {
       ok: true,
       count: shapes.length,
-      summary: `화면에 ${shapes.length}개 안내 표시 완료`,
+      summary: this.t(
+        `Highlighted ${shapes.length} item(s) on screen`,
+        `화면에 ${shapes.length}개 안내 표시 완료`,
+      ),
       steeringNote: this.drainPendingSteeringNote(),
     };
   }
@@ -3559,8 +3589,8 @@ export class TaskSession {
             this.router.getCurrentModel(),
             this.cliMcpState?.executedActions.length ?? 0,
             typeof display === "number" && display > 1
-              ? `화면 ${display} 확인 중`
-              : "화면 확인 중",
+              ? this.t(`Checking display ${display}`, `화면 ${display} 확인 중`)
+              : this.t("Checking screen", "화면 확인 중"),
           );
         }
         const shot = await this.captureScreenshot(display);
@@ -3749,7 +3779,7 @@ export class TaskSession {
               "running",
               this.router.getCurrentModel(),
               executed,
-              "사용자 조작 후 화면 확인 중",
+              this.t("Checking screen after your input", "사용자 조작 후 화면 확인 중"),
             );
             const postShot = await this.captureScreenshot(target.index);
             if (this.cliMcpState && postShot.frameHash) {
@@ -3781,7 +3811,7 @@ export class TaskSession {
             { protectedDomains: this.config.protectedDomains },
           );
           if (safety.requiresApproval) {
-            const reason = safety.reason ?? "민감 작업 확인";
+            const reason = safety.reason ?? this.t("Confirm sensitive action", "민감 작업 확인");
             this.emitStatus("waiting_approval", this.router.getCurrentModel(), executed, reason);
             const approved = await this.requestApproval(
               mapped.params.intent || name,
@@ -3829,7 +3859,12 @@ export class TaskSession {
               };
             }
             if (!this.aborted && this.pendingSteering.length === 0) {
-              this.emitStatus("running", this.router.getCurrentModel(), executed, "승인됨 - 계속 진행 중");
+              this.emitStatus(
+                "running",
+                this.router.getCurrentModel(),
+                executed,
+                this.t("Approved — continuing", "승인됨 - 계속 진행 중"),
+              );
             }
           }
           if (this.pendingSteering.length > 0) {
@@ -3882,7 +3917,7 @@ export class TaskSession {
               "running",
               this.router.getCurrentModel(),
               executed,
-              describeMcpActionCaption(mapped.action, mapped.params.intent),
+              describeMcpActionCaption(mapped.action, mapped.params.intent, this.getUiLanguage()),
             );
           }
           const res = await this.executeAction(mapped.action, mapped.params);
@@ -3955,7 +3990,7 @@ export class TaskSession {
               "running",
               this.router.getCurrentModel(),
               executed,
-              "사용자 조작 후 화면 확인 중",
+              this.t("Checking screen after your input", "사용자 조작 후 화면 확인 중"),
             );
             postShot = await this.captureScreenshot(target.index);
             if (this.cliMcpState && postShot.frameHash) {
@@ -4028,7 +4063,7 @@ export class TaskSession {
               "running",
               this.router.getCurrentModel(),
               this.cliMcpState?.executedActions.length ?? 0,
-              "웹 페이지 읽는 중",
+              this.t("Reading web page", "웹 페이지 읽는 중"),
             );
           }
           const snap = await this.domBridge!.captureSnapshot({ allowAutoCreate: false });
@@ -4049,7 +4084,7 @@ export class TaskSession {
           };
         }
         if (opts.risk === "irreversible") {
-          const reason = opts.riskReason?.trim() || "민감 브라우저 작업 확인";
+          const reason = opts.riskReason?.trim() || this.t("Confirm sensitive browser action", "민감 브라우저 작업 확인");
           this.emitStatus("waiting_approval", this.router.getCurrentModel(), 0, reason);
           const approved = await this.requestApproval(
             opts.actions![0]?.intent || "브라우저 작업",
@@ -4073,7 +4108,12 @@ export class TaskSession {
             };
           }
           if (!this.aborted && this.pendingSteering.length === 0) {
-            this.emitStatus("running", this.router.getCurrentModel(), 0, "승인됨 - 계속 진행 중");
+            this.emitStatus(
+              "running",
+              this.router.getCurrentModel(),
+              0,
+              this.t("Approved — continuing", "승인됨 - 계속 진행 중"),
+            );
           }
         }
         if (this.pendingSteering.length > 0) {
@@ -4105,7 +4145,7 @@ export class TaskSession {
             "running",
             this.router.getCurrentModel(),
             this.cliMcpState?.executedActions.length ?? 0,
-            firstIntent ? truncateInline(firstIntent, 44) : "웹 페이지 조작 중",
+            firstIntent ? truncateInline(firstIntent, 44) : this.t("Updating web page", "웹 페이지 조작 중"),
           );
         }
         const res = await this.domBridge!.executeBatch(opts.actions!);

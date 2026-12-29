@@ -2389,4 +2389,101 @@ for line in sys.stdin:
 
     expect(freshCaptureAt - firstInputAt).toBeGreaterThanOrEqual(85);
   });
+
+  test("emits English live captions when getUiLanguage returns 'en'", async () => {
+    const dir = makeTmpDir();
+    const config = loadConfig({
+      mockMode: false,
+      apiKey: "",
+      liveApiKey: "",
+      usageFilePath: join(dir, "usage.json"),
+    });
+    const budget = new BudgetTracker({
+      filePath: join(dir, "usage.json"),
+      warnUsd: 30,
+      limitUsd: 35,
+    });
+    const statusMessages: string[] = [];
+    let session!: TaskSession;
+
+    session = new TaskSession({
+      config,
+      provider: new MockComputerUseProvider(),
+      budget,
+      getUiLanguage: () => "en",
+      userYieldIdleMs: 20,
+      postActionSettleMs: 10,
+      postActionRetryMs: 10,
+      getActiveActionSelection: () => ({
+        actionProvider: "antigravity",
+        actionModel: "gemini-helium",
+        actionEffort: "medium",
+        escalationEnabled: false,
+        escalationProvider: "antigravity",
+        escalationModel: "gemini-helium",
+        escalationEffort: "medium",
+      }),
+      runExternalTask: async () => {
+        await session.mcpObserveScreen(false);
+        await session.mcpExecuteActionBatch([{ action: "click", x: 100, y: 100 }]);
+        session.handleShellMessage({ type: "user_input_activity", kind: "mouse" });
+        return { summary: "Done.", modelLabel: "AGY · Helium (Medium)" };
+      },
+      send: (msg) => {
+        if (msg.type === "status" && msg.message) {
+          statusMessages.push(msg.message);
+        } else if (msg.type === "capture_screenshot") {
+          queueMicrotask(() =>
+            session.handleShellMessage({
+              type: "screenshot_result",
+              requestId: msg.requestId,
+              base64Jpeg: "AAAA",
+              frameHash: "h1",
+              activeApp: "Safari",
+              windowId: "w1",
+              screenWidth: 1000,
+              screenHeight: 1000,
+            }),
+          );
+        } else if (msg.type === "execute_action") {
+          queueMicrotask(() =>
+            session.handleShellMessage({
+              type: "action_result",
+              requestId: msg.requestId,
+              ok: true,
+            }),
+          );
+        }
+      },
+    });
+
+    await session.startTask("en-caption-task", "Open Safari");
+
+    expect(statusMessages).toContain("Checking screen");
+    expect(statusMessages).toContain("Clicking");
+    expect(statusMessages).toContain("Waiting for your input");
+  });
+
+  test("POST /settings updates and returns uiLanguage", async () => {
+    const dir = makeTmpDir();
+    const srv = startSoftdiveServer({
+      mockMode: true,
+      port: 0,
+      host: "127.0.0.1",
+      usageFilePath: join(dir, "usage.json"),
+    });
+    try {
+      const res = await fetch(`http://${srv.host}:${srv.port}/settings`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ uiLanguage: "en" }),
+      });
+      expect(res.status).toBe(200);
+      const data = (await res.json()) as { ok: boolean; uiLanguage: string };
+      expect(data.ok).toBe(true);
+      expect(data.uiLanguage).toBe("en");
+    } finally {
+      srv.stop();
+    }
+  });
 });

@@ -118,7 +118,8 @@ final class PresencePanel: NSObject, WKScriptMessageHandler, WKNavigationDelegat
         noticeActionLabel: String = "",
         isRunning: Bool = false,
         captionText: String = "",
-        captionTone: String = "default"
+        captionTone: String = "default",
+        language: String = "en"
     ) {
         let payload: [String: Any] = [
             "mode": mode,
@@ -131,7 +132,8 @@ final class PresencePanel: NSObject, WKScriptMessageHandler, WKNavigationDelegat
             "noticeActionLabel": noticeActionLabel,
             "isRunning": isRunning,
             "captionText": captionText,
-            "captionTone": captionTone
+            "captionTone": captionTone,
+            "language": language
         ]
         guard let data = try? JSONSerialization.data(withJSONObject: payload, options: []),
               let json = String(data: data, encoding: .utf8) else {

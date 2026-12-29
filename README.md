@@ -22,7 +22,7 @@ Keep a single translucent **Liquid Glass orb** floating at the top of your scree
 
 | ① Speak | ② Act | ③ Confirm Only When It Matters |
 | :---: | :---: | :---: |
-| ![Voice presence](docs/images/voice-presence.png) | ![Micro-orb acting](docs/images/acting-bar.png) | ![Safety approval](docs/images/approval-card.png) |
+| ![Voice presence](docs/images/en/voice-presence.png) | ![Micro-orb acting](docs/images/en/acting-bar.png) | ![Safety approval](docs/images/en/approval-card.png) |
 | Responds immediately with a mint glow, subtle acoustic ripples, and a live caption underneath. | Condenses into a 28px micro-orb with a live step caption and crisp Liquid Glass click ripples. | Pauses only before irreversible actions such as payments or deletions. Leaves an empty crystal orb and summary when done. |
 
 ---
@@ -36,7 +36,7 @@ Keep a single translucent **Liquid Glass orb** floating at the top of your scree
 - **Isolated logins & Keychain security** — Signs in inside a dedicated `~/.softdive` home so your personal CLI configs and skills stay untouched, and stores optional voice keys in macOS Keychain.
 
 <p align="center">
-  <img src="docs/images/settings.png" width="380" alt="Softdive Settings" />
+  <img src="docs/images/en/settings.png" width="380" alt="Softdive Settings" />
 </p>
 
 ---

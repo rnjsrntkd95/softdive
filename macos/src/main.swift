@@ -6,10 +6,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusItem: NSStatusItem!
     private var statusSummaryItem: NSMenuItem!
     private var stopMenuItem: NSMenuItem!
+    private var settingsMenuItem: NSMenuItem!
+    private var quitMenuItem: NSMenuItem!
 
     private enum PrefKey {
         static let keepAwake = "softdive.keepAwake"
         static let inputLock = "softdive.inputLock"
+        static let uiLanguage = "softdive.uiLanguage"
         static let warnUsd = "softdive.warnUsd"
         static let limitUsd = "softdive.limitUsd"
     }
@@ -37,8 +40,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var globalMouseMonitor: Any?
 
     private var currentState: String = "disconnected"
-    private var currentStatusMessage: String = "코어 연결 대기"
+    private var currentStatusMessage: String = "Waiting for Core"
     private var voiceState: String = "disconnected"
+    private var uiLanguagePref: String = "auto"
+
+    private func resolvedLanguage() -> String {
+        if uiLanguagePref == "en" { return "en" }
+        if uiLanguagePref == "ko" { return "ko" }
+        let preferred = Locale.preferredLanguages.first?.lowercased() ?? "en"
+        return preferred.hasPrefix("ko") ? "ko" : "en"
+    }
+
+    private func L(_ en: String, _ ko: String) -> String {
+        return resolvedLanguage() == "ko" ? ko : en
+    }
 
     private var isPttActive: Bool = false
     private var currentInputLevel: Float = 0.0
@@ -144,33 +159,47 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // App menu
         let appMenuItem = NSMenuItem()
         let appMenu = NSMenu()
-        appMenu.addItem(NSMenuItem(title: "Softdive 종료", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
+        appMenu.addItem(NSMenuItem(title: L("Quit Softdive", "Softdive 종료"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
         appMenuItem.submenu = appMenu
         mainMenu.addItem(appMenuItem)
 
         // File / Window menu (⌘W closes Settings window)
         let fileMenuItem = NSMenuItem()
-        let fileMenu = NSMenu(title: "파일")
-        fileMenu.addItem(NSMenuItem(title: "닫기", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w"))
+        let fileMenu = NSMenu(title: L("File", "파일"))
+        fileMenu.addItem(NSMenuItem(title: L("Close", "닫기"), action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w"))
         fileMenuItem.submenu = fileMenu
         mainMenu.addItem(fileMenuItem)
 
         // Edit menu (standard responder chain so ⌘V paste works inside WKWebView inputs)
         let editMenuItem = NSMenuItem()
-        let editMenu = NSMenu(title: "편집")
-        editMenu.addItem(NSMenuItem(title: "실행 취소", action: Selector(("undo:")), keyEquivalent: "z"))
-        let redoItem = NSMenuItem(title: "다시 실행", action: Selector(("redo:")), keyEquivalent: "z")
+        let editMenu = NSMenu(title: L("Edit", "편집"))
+        editMenu.addItem(NSMenuItem(title: L("Undo", "실행 취소"), action: Selector(("undo:")), keyEquivalent: "z"))
+        let redoItem = NSMenuItem(title: L("Redo", "다시 실행"), action: Selector(("redo:")), keyEquivalent: "z")
         redoItem.keyEquivalentModifierMask = [.command, .shift]
         editMenu.addItem(redoItem)
         editMenu.addItem(NSMenuItem.separator())
-        editMenu.addItem(NSMenuItem(title: "오려두기", action: #selector(NSText.cut(_:)), keyEquivalent: "x"))
-        editMenu.addItem(NSMenuItem(title: "복사", action: #selector(NSText.copy(_:)), keyEquivalent: "c"))
-        editMenu.addItem(NSMenuItem(title: "붙여넣기", action: #selector(NSText.paste(_:)), keyEquivalent: "v"))
-        editMenu.addItem(NSMenuItem(title: "모두 선택", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a"))
+        editMenu.addItem(NSMenuItem(title: L("Cut", "오려두기"), action: #selector(NSText.cut(_:)), keyEquivalent: "x"))
+        editMenu.addItem(NSMenuItem(title: L("Copy", "복사"), action: #selector(NSText.copy(_:)), keyEquivalent: "c"))
+        editMenu.addItem(NSMenuItem(title: L("Paste", "붙여넣기"), action: #selector(NSText.paste(_:)), keyEquivalent: "v"))
+        editMenu.addItem(NSMenuItem(title: L("Select All", "모두 선택"), action: #selector(NSText.selectAll(_:)), keyEquivalent: "a"))
         editMenuItem.submenu = editMenu
         mainMenu.addItem(editMenuItem)
 
         NSApp.mainMenu = mainMenu
+    }
+
+    private func refreshLocalizedChrome() {
+        setupMainMenu()
+        if stopMenuItem != nil {
+            stopMenuItem.title = L("Stop immediately (Esc×2)", "작업 즉시 중단 (Esc×2)")
+        }
+        if settingsMenuItem != nil {
+            settingsMenuItem.title = L("Settings...", "설정...")
+        }
+        if quitMenuItem != nil {
+            quitMenuItem.title = L("Quit", "종료")
+        }
+        settingsWindow.setWindowTitle(L("Softdive Settings", "Softdive 설정"))
     }
 
     // MARK: - Menu Bar Icon & Minimal 5-Section Menu
@@ -227,6 +256,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if ud.object(forKey: PrefKey.inputLock) != nil {
             inputLockEnabled = ud.bool(forKey: PrefKey.inputLock)
         }
+        if let savedLang = ud.string(forKey: PrefKey.uiLanguage),
+           savedLang == "auto" || savedLang == "en" || savedLang == "ko" {
+            uiLanguagePref = savedLang
+        }
+        currentStatusMessage = L("Waiting for Core", "코어 연결 대기")
+        settingsWindow.setWindowTitle(L("Softdive Settings", "Softdive 설정"))
         if ud.object(forKey: PrefKey.warnUsd) != nil {
             currentWarnUsd = ud.double(forKey: PrefKey.warnUsd)
         }
@@ -245,14 +280,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let menu = NSMenu()
 
         // 1. Status & active model readout (no legacy $ budget cap)
-        statusSummaryItem = NSMenuItem(title: "상태: 코어 연결 대기", action: nil, keyEquivalent: "")
+        statusSummaryItem = NSMenuItem(title: L("Status: Waiting for Core", "상태: 코어 연결 대기"), action: nil, keyEquivalent: "")
         statusSummaryItem.isEnabled = false
         menu.addItem(statusSummaryItem)
 
         menu.addItem(NSMenuItem.separator())
 
         // 2. Emergency stop
-        stopMenuItem = NSMenuItem(title: "작업 즉시 중단 (Esc×2)", action: #selector(stopFromMenu), keyEquivalent: "")
+        stopMenuItem = NSMenuItem(title: L("Stop immediately (Esc×2)", "작업 즉시 중단 (Esc×2)"), action: #selector(stopFromMenu), keyEquivalent: "")
         stopMenuItem.target = self
         stopMenuItem.isEnabled = false
         menu.addItem(stopMenuItem)
@@ -260,13 +295,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(NSMenuItem.separator())
 
         // 3. Settings & Quit
-        let settingsItem = NSMenuItem(title: "설정...", action: #selector(openSettingsWindow), keyEquivalent: ",")
-        settingsItem.target = self
-        menu.addItem(settingsItem)
+        settingsMenuItem = NSMenuItem(title: L("Settings...", "설정..."), action: #selector(openSettingsWindow), keyEquivalent: ",")
+        settingsMenuItem.target = self
+        menu.addItem(settingsMenuItem)
 
-        let quitItem = NSMenuItem(title: "종료", action: #selector(quitApp), keyEquivalent: "q")
-        quitItem.target = self
-        menu.addItem(quitItem)
+        quitMenuItem = NSMenuItem(title: L("Quit", "종료"), action: #selector(quitApp), keyEquivalent: "q")
+        quitMenuItem.target = self
+        menu.addItem(quitMenuItem)
 
         statusItem.menu = menu
     }
@@ -278,14 +313,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if currentState == "disconnected" || (!hasSeparateLiveKey && !hasApiKey && cachedLiveKeyMask.isEmpty) {
             iconMode = "warning"
             tip = currentState == "disconnected"
-                ? "Softdive (코어 연결 대기)"
-                : "Softdive (설정에서 음성 키를 등록해 주세요)"
+                ? L("Softdive (Waiting for Core)", "Softdive (코어 연결 대기)")
+                : L("Softdive (Add voice key in Settings)", "Softdive (설정에서 음성 키를 등록해 주세요)")
         } else if currentState == "running" || pendingApprovalRequestId != nil {
             iconMode = "acting"
-            tip = "Softdive (작업 실행 중 · Esc×2 중단)"
+            tip = L("Softdive (Running · Esc×2 to stop)", "Softdive (작업 실행 중 · Esc×2 중단)")
         } else if isPttActive {
             iconMode = "listening"
-            tip = "Softdive (듣는 중)"
+            tip = L("Softdive (Listening)", "Softdive (듣는 중)")
         } else {
             iconMode = "idle"
             tip = "Softdive · \(activeProviderLabel) (\(activeModelLabel))"
@@ -381,6 +416,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             self.syncAllUI()
         }
+        settingsWindow.onSetLanguage = { [weak self] val in
+            guard let self = self else { return }
+            let normalized = (val == "en" || val == "ko") ? val : "auto"
+            self.uiLanguagePref = normalized
+            UserDefaults.standard.set(normalized, forKey: PrefKey.uiLanguage)
+            self.refreshLocalizedChrome()
+            self.postSettingsUpdate(uiLanguage: self.resolvedLanguage())
+            self.syncAllUI()
+        }
         settingsWindow.onOpenPermission = { [weak self] target in
             self?.handlePermissionAction(target)
         }
@@ -453,8 +497,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                         warnUsd: savedWarn,
                         limitUsd: savedLimit,
                         hybridDom: nil,
-                        keepAwake: savedKeepAwake
+                        keepAwake: savedKeepAwake,
+                        uiLanguage: self.resolvedLanguage()
                     )
+                } else {
+                    self.postSettingsUpdate(uiLanguage: self.resolvedLanguage())
                 }
                 if self.settingsWindow.isVisible {
                     self.pushSettingsState()
@@ -485,6 +532,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             "limitUsd": currentLimitUsd,
             "keepAwake": keepAwakeEnabled,
             "inputLock": inputLockEnabled,
+            "language": resolvedLanguage(),
+            "languagePreference": uiLanguagePref,
             "permAx": axSensor.isAccessibilityTrusted(prompt: false),
             "permScreen": CGPreflightScreenCaptureAccess(),
             "permMic": micStr
@@ -509,10 +558,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         settingsWindow.renderPermissions(state: state)
     }
 
-    private func showFloatingNotice(_ text: String, actionLabel: String = "설정 열기") {
+    private func showFloatingNotice(_ text: String, actionLabel: String? = nil) {
         noticeDismissWorkItem?.cancel()
         noticeText = text
-        noticeActionLabel = actionLabel
+        noticeActionLabel = actionLabel ?? L("Open Settings", "설정 열기")
         pushPresenceState()
         let work = DispatchWorkItem { [weak self] in
             self?.clearFloatingNotice()
@@ -617,10 +666,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func localizedKillReason(_ reason: String) -> String {
         switch reason {
-        case "menu_stop": return "메뉴에서 중단됨"
-        case "esc_double_tap": return "Esc×2로 중단됨"
-        case "mouse_moved": return "마우스 이동으로 중단됨"
-        default: return "작업 중단됨"
+        case "menu_stop": return L("Stopped from menu", "메뉴에서 중단됨")
+        case "esc_double_tap": return L("Stopped with Esc×2", "Esc×2로 중단됨")
+        case "mouse_moved": return L("Stopped by mouse move", "마우스 이동으로 중단됨")
+        default: return L("Task stopped", "작업 중단됨")
         }
     }
 
@@ -646,7 +695,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 scaleFactor: dims.scale
             ))
             self.currentState = "idle"
-            self.currentStatusMessage = "준비 완료"
+            self.currentStatusMessage = self.L("Ready", "준비 완료")
             self.syncLocalConfigToCore()
             self.syncAllUI()
             self.fetchHealthSnapshot()
@@ -658,7 +707,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self.overlay.clearTarget()
             self.pendingApprovalRequestId = nil
             self.currentState = "disconnected"
-            self.currentStatusMessage = "코어 연결 대기"
+            self.currentStatusMessage = self.L("Waiting for Core", "코어 연결 대기")
             self.syncAllUI()
         }
 
@@ -712,7 +761,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
                 let errMsg = msg.message?.trimmingCharacters(in: .whitespacesAndNewlines)
                 self.showFloatingNotice(
-                    (errMsg?.isEmpty == false) ? errMsg! : "음성 연결에 실패했습니다. Gemini Live 음성 키를 확인해 주세요."
+                    (errMsg?.isEmpty == false) ? errMsg! : self.L("Voice connection failed. Please check your Gemini Live API key.", "음성 연결에 실패했습니다. Gemini Live 음성 키를 확인해 주세요.")
                 )
             }
 
@@ -874,7 +923,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 pendingApprovalTitle = rawReason
                 pendingApprovalReason = rawSummary
             } else {
-                pendingApprovalTitle = "실행을 승인할까요?"
+                pendingApprovalTitle = L("Approve this action?", "실행을 승인할까요?")
                 pendingApprovalReason = rawSummary
             }
             syncAllUI()
@@ -890,16 +939,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if finishedStatus == "completed" {
                 lastTaskOutcome = "completed"
                 let doneText = (msg.summary ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-                showFloatingResult(doneText.isEmpty ? "작업 완료" : doneText, outcome: "completed")
+                showFloatingResult(doneText.isEmpty ? L("Done", "작업 완료") : doneText, outcome: "completed")
             } else if finishedStatus == "stopped" {
                 lastTaskOutcome = "aborted"
-                showFloatingResult("작업 중단됨", outcome: "aborted")
+                showFloatingResult(L("Stopped", "작업 중단됨"), outcome: "aborted")
             } else {
                 lastTaskOutcome = "error"
                 let errText = (msg.summary ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-                showFloatingResult(errText.isEmpty ? "작업 오류로 중단됨" : errText, outcome: "error")
+                showFloatingResult(errText.isEmpty ? L("Stopped due to an error", "작업 오류로 중단됨") : errText, outcome: "error")
             }
-            currentStatusMessage = msg.summary ?? "준비 완료"
+            currentStatusMessage = msg.summary ?? L("Ready", "준비 완료")
             syncAllUI()
 
         case "preview_ui":
@@ -912,13 +961,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 let previewTone: String
                 switch previewMode {
                 case "voice_active":
-                    previewCaption = "사파리에서 오늘 날씨 알려줘"
+                    previewCaption = L("Check today's weather in Safari", "사파리에서 오늘 날씨 알려줘")
                     previewTone = "default"
                 case "acting":
-                    previewCaption = "화면 확인 중"
+                    previewCaption = L("Checking screen", "화면 확인 중")
                     previewTone = "default"
                 case "result":
-                    previewCaption = "사파리에서 검색을 완료했습니다."
+                    previewCaption = L("Finished searching in Safari.", "사파리에서 검색을 완료했습니다.")
                     previewTone = "done"
                 default:
                     previewCaption = ""
@@ -928,11 +977,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     mode: previewMode,
                     level: previewLevel,
                     isListening: previewMode == "voice_active",
-                    approvalTitle: previewMode == "approval" ? "최종 결제 확정" : "",
-                    approvalReason: previewMode == "approval" ? "되돌릴 수 없는 작업 확인" : "",
+                    approvalTitle: previewMode == "approval" ? L("Confirm payment", "최종 결제 확정") : "",
+                    approvalReason: previewMode == "approval" ? L("Confirm irreversible action", "되돌릴 수 없는 작업 확인") : "",
                     outcome: previewMode == "result" ? "completed" : "none",
                     captionText: previewCaption,
-                    captionTone: previewTone
+                    captionTone: previewTone,
+                    language: resolvedLanguage()
                 )
             }
 
@@ -1306,8 +1356,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
             }
         case .denied, .restricted:
-            currentStatusMessage = "마이크 권한 허용 필요"
-            showFloatingNotice("마이크 권한을 허용해 주세요.")
+            currentStatusMessage = L("Microphone permission required", "마이크 권한 허용 필요")
+            showFloatingNotice(L("Please allow microphone access.", "마이크 권한을 허용해 주세요."))
             syncAllUI()
         @unknown default:
             break
@@ -1339,8 +1389,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self.isPttActive = false
                 self.pendingVoiceConnectForPtt = false
                 self.pendingPttReleaseFlush = false
-                self.currentStatusMessage = "마이크 장치 열기 실패"
-                self.showFloatingNotice("마이크를 열 수 없습니다. 입력 장치를 확인해 주세요.")
+                self.currentStatusMessage = self.L("Failed to open microphone", "마이크 장치 열기 실패")
+                self.showFloatingNotice(self.L("Unable to open microphone. Check your input device.", "마이크를 열 수 없습니다. 입력 장치를 확인해 주세요."))
             }
             self.syncAllUI()
         }
@@ -1502,12 +1552,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         warnUsd: Double? = nil,
         limitUsd: Double? = nil,
         hybridDom: Bool? = nil,
-        keepAwake: Bool? = nil
+        keepAwake: Bool? = nil,
+        uiLanguage: String? = nil
     ) {
         guard let url = URL(string: "http://127.0.0.1:4789/settings"),
               let body = try? JSONEncoder().encode(CoreSettingsUpdatePayload(
                   keepAwakeEnabled: keepAwake,
                   hybridDomEnabled: hybridDom,
+                  uiLanguage: uiLanguage,
                   apiKey: apiKey,
                   liveApiKey: liveApiKey,
                   warnUsd: warnUsd,
@@ -1559,13 +1611,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             mode = "voice_active"
             level = max(0.18, currentInputLevel)
             let spoken = cleanCaptionText(liveTranscriptText)
-            captionText = spoken.isEmpty ? "듣는 중" : spoken
+            captionText = spoken.isEmpty ? L("Listening", "듣는 중") : spoken
             captionTone = spoken.isEmpty ? "muted" : "default"
         } else if isTaskRunning {
             mode = "acting"
             level = 0.0
             let stMsg = cleanCaptionText(currentStatusMessage)
-            captionText = (stMsg.isEmpty || stMsg == "running" || stMsg == "idle" || stMsg == "준비 완료") ? "작업 중" : stMsg
+            captionText = (stMsg.isEmpty || stMsg == "running" || stMsg == "idle" || stMsg == "준비 완료" || stMsg == "Ready") ? L("Working", "작업 중") : stMsg
             captionTone = "default"
         } else if !resultCaptionText.isEmpty {
             mode = "result"
@@ -1599,7 +1651,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             noticeActionLabel: mode == "notice" ? noticeActionLabel : "",
             isRunning: isTaskRunning || pendingApprovalRequestId != nil,
             captionText: captionText,
-            captionTone: captionTone
+            captionTone: captionTone,
+            language: resolvedLanguage()
         )
     }
 
@@ -1610,9 +1663,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 ? String(self.currentStatusMessage.prefix(26)) + "..."
                 : self.currentStatusMessage
             if self.currentState == "disconnected" {
-                self.statusSummaryItem.title = "상태: 코어 연결 대기"
+                self.statusSummaryItem.title = self.L("Status: Waiting for Core", "상태: 코어 연결 대기")
             } else {
-                self.statusSummaryItem.title = "상태: \(truncated) · \(self.activeProviderLabel) (\(self.activeModelLabel))"
+                self.statusSummaryItem.title = self.L("Status: ", "상태: ") + "\(truncated) · \(self.activeProviderLabel) (\(self.activeModelLabel))"
             }
             self.stopMenuItem.isEnabled = (self.currentState == "running" || self.pendingApprovalRequestId != nil)
 

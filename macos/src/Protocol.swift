@@ -255,6 +255,7 @@ struct CoreHealthSnapshot: Decodable {
 struct CoreSettingsUpdatePayload: Encodable {
     let keepAwakeEnabled: Bool?
     let hybridDomEnabled: Bool?
+    let uiLanguage: String?
     let apiKey: String?
     let liveApiKey: String?
     let warnUsd: Double?

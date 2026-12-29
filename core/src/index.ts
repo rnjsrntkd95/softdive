@@ -102,6 +102,7 @@ export function startSoftdiveServer(
   let separateLiveKey = config.liveFreeTier ? config.liveApiKey : "";
   let hybridDomEnabled = config.hybridDomEnabled;
   let hybridDomSpace = config.hybridDomSpace;
+  let uiLanguage: "en" | "ko" = "ko";
   const domBridge: EgoBrowserDomBridge | undefined = !config.mockMode
     ? new EgoBrowserDomBridge({ spaceName: hybridDomSpace })
     : undefined;
@@ -182,6 +183,7 @@ export function startSoftdiveServer(
           keepAwakeEnabled?: boolean;
           hybridDomEnabled?: boolean;
           hybridDomSpace?: string;
+          uiLanguage?: "en" | "ko";
           apiKey?: string;
           liveApiKey?: string;
           warnUsd?: number;
@@ -192,6 +194,7 @@ export function startSoftdiveServer(
             keepAwakeEnabled?: boolean;
             hybridDomEnabled?: boolean;
             hybridDomSpace?: string;
+            uiLanguage?: "en" | "ko";
             apiKey?: string;
             liveApiKey?: string;
             warnUsd?: number;
@@ -212,6 +215,9 @@ export function startSoftdiveServer(
         if (typeof body.hybridDomSpace === "string") {
           hybridDomSpace = body.hybridDomSpace.trim() || "auto";
           domBridge?.setSpaceName(hybridDomSpace);
+        }
+        if (body.uiLanguage === "en" || body.uiLanguage === "ko") {
+          uiLanguage = body.uiLanguage;
         }
         const prevLiveApiKey = config.liveApiKey;
         if (typeof body.apiKey === "string") {
@@ -262,6 +268,7 @@ export function startSoftdiveServer(
           keepAwakeActive: keepAwake.isActive(),
           hybridDomEnabled,
           hybridDomSpace,
+          uiLanguage,
           hasApiKey: config.mockMode || Boolean(config.apiKey),
           hasSeparateLiveKey: Boolean(separateLiveKey),
           liveFreeTier: config.liveFreeTier,
@@ -627,6 +634,7 @@ export function startSoftdiveServer(
           keepAwake,
           domBridge,
           isHybridDomEnabled: () => hybridDomEnabled,
+          getUiLanguage: () => uiLanguage,
           getActiveActionSelection: () => providerManager.getSelection(),
           runAcpDirectTask: async ({ model, effort, signal }) => {
             return await cliRunner.startAgyDirectSession(model, effort, signal);

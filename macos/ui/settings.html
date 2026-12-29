@@ -605,6 +605,25 @@
     .row-label-group { display: flex; flex-direction: column; gap: 1px; }
     .row-label { font-size: 13px; font-weight: 500; color: #0F172A; }
     .row-sub { font-size: 12px; color: #475569; }
+    .lang-select {
+      height: 28px;
+      padding: 0 26px 0 10px;
+      border-radius: 7px;
+      border: 1px solid rgba(15, 23, 42, 0.14);
+      background: #FFFFFF;
+      color: #0F172A;
+      font-family: inherit;
+      font-size: 12.5px;
+      font-weight: 500;
+      cursor: pointer;
+      appearance: none;
+      -webkit-appearance: none;
+      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 16 16' fill='none'%3E%3Cpath d='M4.5 6.2L8 9.8l3.5-3.6' stroke='%2364748B' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+      background-repeat: no-repeat;
+      background-position: right 8px center;
+      flex-shrink: 0;
+    }
+    .lang-select:focus-visible { outline: 2px solid #0D9488; outline-offset: 1px; }
     .switch {
       position: relative;
       width: 38px;
@@ -728,22 +747,22 @@
         <svg width="24" height="24" viewBox="0 0 26 26" fill="none" aria-hidden="true">
           <defs>
             <linearGradient id="sdTile" x1="3" y1="2" x2="23" y2="24" gradientUnits="userSpaceOnUse">
-              <stop offset="0%" stop-color="#1E293B"/>
-              <stop offset="100%" stop-color="#0B1220"/>
+              <stop offset="0%" stop-color="#F8FAFC"/>
+              <stop offset="100%" stop-color="#DCE5EE"/>
             </linearGradient>
-            <radialGradient id="sdOrb" cx="45%" cy="42%" r="55%">
+            <radialGradient id="sdOrb" cx="42%" cy="38%" r="58%">
               <stop offset="0%" stop-color="#99F6E4"/>
               <stop offset="52%" stop-color="#2DD4BF"/>
-              <stop offset="100%" stop-color="#0EA5E9" stop-opacity="0.35"/>
+              <stop offset="100%" stop-color="#38BDF8" stop-opacity="0.72"/>
             </radialGradient>
           </defs>
-          <rect x="1.5" y="1.5" width="23" height="23" rx="6.2" fill="url(#sdTile)" stroke="rgba(255,255,255,0.22)" stroke-width="0.8"/>
-          <circle cx="13" cy="13" r="8.2" stroke="rgba(148,233,245,0.22)" stroke-width="0.7"/>
+          <rect x="1.5" y="1.5" width="23" height="23" rx="6.2" fill="url(#sdTile)" stroke="rgba(15,23,42,0.14)" stroke-width="0.9"/>
+          <circle cx="13" cy="13" r="8.2" stroke="rgba(15,23,42,0.10)" stroke-width="0.75"/>
           <circle cx="13" cy="13" r="5.6" fill="url(#sdOrb)"/>
-          <circle cx="13" cy="13" r="5.6" stroke="rgba(255,255,255,0.55)" stroke-width="0.65"/>
-          <path d="M9.6 10.9A4.1 4.1 0 0 1 12.6 8.9" stroke="rgba(255,255,255,0.88)" stroke-width="1.2" stroke-linecap="round"/>
+          <circle cx="13" cy="13" r="5.6" stroke="rgba(255,255,255,0.78)" stroke-width="0.7"/>
+          <path d="M9.6 10.9A4.1 4.1 0 0 1 12.6 8.9" stroke="rgba(255,255,255,0.94)" stroke-width="1.2" stroke-linecap="round"/>
         </svg>
-        <h1 class="brand-title">Softdive 설정</h1>
+        <h1 class="brand-title" data-i18n="title">Softdive 설정</h1>
       </div>
       <div class="conn-state" role="status" aria-live="polite">
         <span id="connDot" class="status-dot" aria-hidden="true"></span>
@@ -752,8 +771,8 @@
     </header>
 
     <div class="tabs" role="tablist" aria-label="설정 탭">
-      <button id="tabBtnModels" class="tab-btn active" type="button" role="tab" aria-selected="true" aria-controls="tabModels">모델</button>
-      <button id="tabBtnGeneral" class="tab-btn" type="button" role="tab" aria-selected="false" aria-controls="tabGeneral">일반</button>
+      <button id="tabBtnModels" class="tab-btn active" type="button" role="tab" aria-selected="true" aria-controls="tabModels" data-i18n="tabModels">모델</button>
+      <button id="tabBtnGeneral" class="tab-btn" type="button" role="tab" aria-selected="false" aria-controls="tabGeneral" data-i18n="tabGeneral">일반</button>
     </div>
 
     <main>
@@ -761,14 +780,14 @@
       <section id="tabModels" class="tab-panel active" role="tabpanel" aria-labelledby="tabBtnModels">
         <div class="section-group">
           <div class="section-head">
-            <h2 class="section-label">기본값</h2>
+            <h2 class="section-label" data-i18n="secDefaults">기본값</h2>
           </div>
           <div class="card">
             <!-- Primary -->
             <div class="model-row">
               <div class="model-row-label">
-                <span class="model-row-title" id="primaryTitle">기본</span>
-                <span class="model-row-sub">화면 조작</span>
+                <span class="model-row-title" id="primaryTitle" data-i18n="primaryTitle">기본</span>
+                <span class="model-row-sub" data-i18n="primarySub">화면 조작</span>
               </div>
               <div class="control-pair">
                 <div class="picker-wrap">
@@ -801,26 +820,26 @@
             <!-- Voice (plain text readout or link to key input — zero fake pill) -->
             <div class="model-row">
               <div class="model-row-label">
-                <span class="model-row-title">음성</span>
+                <span class="model-row-title" data-i18n="voiceTitle">음성</span>
                 <span id="liveSubHint" class="model-row-sub">실시간 음성 입력</span>
               </div>
               <div id="voiceReadout" class="voice-readout">
                 <span id="voiceDot" class="status-dot" aria-hidden="true"></span>
                 <span id="voiceText">Gemini Live 1</span>
               </div>
-              <button id="btnGoLiveKey" class="btn-link" type="button" style="display:none;">키 등록하기 →</button>
+              <button id="btnGoLiveKey" class="btn-link" type="button" style="display:none;" data-i18n="addKeyLink">키 등록하기 →</button>
             </div>
           </div>
         </div>
 
         <div class="section-group prov-group">
           <div class="section-head">
-            <h2 class="section-label">프로바이더</h2>
+            <h2 class="section-label" data-i18n="secProviders">프로바이더</h2>
             <button id="btnRefreshProviders" class="btn-link muted" type="button" aria-label="프로바이더 상태 새로고침">
               <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
                 <path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9M13.5 3v3.5H10" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
               </svg>
-              <span>새로고침</span>
+              <span data-i18n="refresh">새로고침</span>
             </button>
           </div>
           <div class="card">
@@ -828,13 +847,13 @@
 
             <div id="keyDrawer" class="key-drawer">
               <div class="key-field-head">
-                <label class="key-field-label" for="liveKeyInput">Gemini Live 음성 키</label>
-                <button id="btnOpenAiStudio" class="btn-link" type="button">키 발급 ↗</button>
+                <label class="key-field-label" for="liveKeyInput" data-i18n="liveKeyTitle">Gemini Live 음성 키</label>
+                <button id="btnOpenAiStudio" class="btn-link" type="button" data-i18n="getKey">키 발급 ↗</button>
               </div>
               <div class="input-row">
                 <input id="liveKeyInput" type="password" placeholder="API 키 붙여넣기 (⌘V)" autocomplete="off" />
-                <button id="saveLiveKey" class="btn btn-primary" type="button">저장</button>
-                <button id="clearLiveKey" class="btn btn-subtle" type="button" style="display:none;">삭제</button>
+                <button id="saveLiveKey" class="btn btn-primary" type="button" data-i18n="save">저장</button>
+                <button id="clearLiveKey" class="btn btn-subtle" type="button" style="display:none;" data-i18n="delete">삭제</button>
               </div>
               <div id="keyError" class="key-error" role="alert"></div>
             </div>
@@ -846,40 +865,51 @@
       <section id="tabGeneral" class="tab-panel" role="tabpanel" aria-labelledby="tabBtnGeneral">
         <div class="section-group">
           <div class="section-head">
-            <h2 class="section-label">동작</h2>
+            <h2 class="section-label" data-i18n="secBehavior">동작</h2>
           </div>
           <div class="card padded">
             <div class="row" style="padding-top: 2px;">
               <div class="row-label-group">
-                <span class="row-label">웹 페이지 빠른 인식</span>
-                <span class="row-sub">화면 캡처 대신 웹 구조를 읽어 속도 향상</span>
+                <span class="row-label" data-i18n="domLabel">웹 페이지 빠른 인식</span>
+                <span class="row-sub" data-i18n="domSub">화면 캡처 대신 웹 구조를 읽어 속도 향상</span>
               </div>
               <button id="toggleDom" class="switch on" type="button" role="switch" aria-checked="true" aria-label="웹 페이지 빠른 인식"></button>
             </div>
             <div class="row">
               <div class="row-label-group">
-                <span class="row-label">작업 중 입력 잠금</span>
-                <span class="row-sub">마우스·키보드 차단 (끄면 사용자 조작 시 잠시 대기 후 재개 · Esc×2 중단)</span>
+                <span class="row-label" data-i18n="inputLockLabel">작업 중 입력 잠금</span>
+                <span class="row-sub" data-i18n="inputLockSub">마우스·키보드 차단 (끄면 사용자 조작 시 잠시 대기 후 재개 · Esc×2 중단)</span>
               </div>
               <button id="toggleInputLock" class="switch on" type="button" role="switch" aria-checked="true" aria-label="작업 중 입력 잠금"></button>
             </div>
-            <div class="row" style="padding-bottom: 2px;">
+            <div class="row">
               <div class="row-label-group">
-                <span class="row-label">작업 중 화면 잠금 방지</span>
-                <span class="row-sub">긴 작업 중 디스플레이 절전 차단</span>
+                <span class="row-label" data-i18n="awakeLabel">작업 중 화면 잠금 방지</span>
+                <span class="row-sub" data-i18n="awakeSub">긴 작업 중 디스플레이 절전 차단</span>
               </div>
               <button id="toggleAwake" class="switch on" type="button" role="switch" aria-checked="true" aria-label="작업 중 화면 잠금 방지"></button>
+            </div>
+            <div class="row" style="padding-bottom: 2px;">
+              <div class="row-label-group">
+                <span class="row-label" data-i18n="langLabel">언어</span>
+                <span class="row-sub" data-i18n="langSub">앱 UI와 기본 상태 캡션 언어</span>
+              </div>
+              <select id="languageSelect" class="lang-select" aria-label="Language">
+                <option value="auto" data-i18n="langAuto">자동 (시스템)</option>
+                <option value="en">English</option>
+                <option value="ko">한국어</option>
+              </select>
             </div>
           </div>
         </div>
 
         <div class="section-group">
           <div class="section-head">
-            <h2 class="section-label">시스템</h2>
+            <h2 class="section-label" data-i18n="secSystem">시스템</h2>
           </div>
           <div class="card padded">
             <div class="perm-head">
-              <span class="card-title">macOS 권한</span>
+              <span class="card-title" data-i18n="permTitle">macOS 권한</span>
               <div class="perm-head-right">
                 <span id="permSummaryBadge" class="badge miss">확인 필요</span>
                 <button id="permExpandBtn" class="btn-link muted" type="button" aria-expanded="false" aria-controls="permRows" style="display:none;">자세히</button>
@@ -887,29 +917,29 @@
             </div>
             <div id="permRows" class="perm-rows">
               <div class="row">
-                <span class="row-label">손쉬운 사용</span>
+                <span class="row-label" data-i18n="permAx">손쉬운 사용</span>
                 <div class="perm-right">
                   <span id="permAxBadge" class="badge miss">필요</span>
-                  <button id="btnPermAx" class="btn btn-subtle" type="button">설정 열기</button>
+                  <button id="btnPermAx" class="btn btn-subtle" type="button" data-i18n="openSettings">설정 열기</button>
                 </div>
               </div>
               <div class="row">
-                <span class="row-label">화면 기록</span>
+                <span class="row-label" data-i18n="permScreen">화면 기록</span>
                 <div class="perm-right">
                   <span id="permScreenBadge" class="badge miss">필요</span>
-                  <button id="btnPermScreen" class="btn btn-subtle" type="button">설정 열기</button>
+                  <button id="btnPermScreen" class="btn btn-subtle" type="button" data-i18n="openSettings">설정 열기</button>
                 </div>
               </div>
               <div class="row">
-                <span class="row-label">마이크</span>
+                <span class="row-label" data-i18n="permMic">마이크</span>
                 <div class="perm-right">
                   <span id="permMicBadge" class="badge miss">필요</span>
                   <button id="btnPermMic" class="btn btn-subtle" type="button">설정 열기</button>
                 </div>
               </div>
               <div id="permHelpRow" class="perm-help">
-                <span class="perm-help-text">이미 켜져 있는데 반영되지 않으면 목록에서 '-'로 지운 뒤 다시 추가하고 재시작해 주세요.</span>
-                <button id="btnRelaunch" class="btn btn-subtle" type="button">앱 재시작</button>
+                <span class="perm-help-text" data-i18n="permHelp">이미 켜져 있는데 반영되지 않으면 목록에서 '-'로 지운 뒤 다시 추가하고 재시작해 주세요.</span>
+                <button id="btnRelaunch" class="btn btn-subtle" type="button" data-i18n="relaunch">앱 재시작</button>
               </div>
             </div>
           </div>
@@ -918,8 +948,8 @@
     </main>
 
     <div class="shortcuts">
-      <span><kbd>⌥Space</kbd> 말하기</span>
-      <span><kbd>Esc×2</kbd> 중단</span>
+      <span><kbd>⌥Space</kbd> <span data-i18n="scSpeak">말하기</span></span>
+      <span><kbd>Esc×2</kbd> <span data-i18n="scStop">중단</span></span>
     </div>
   </div>
 
@@ -928,12 +958,224 @@
   <script>
     (function () {
       var CORE_URL = "http://127.0.0.1:4789";
-      var EFFORT_LABELS = {
-        low: "낮음",
-        medium: "보통",
-        high: "높음",
-        xhigh: "최대"
+      var I18N = {
+        ko: {
+          title: "Softdive 설정",
+          tabModels: "모델",
+          tabGeneral: "일반",
+          secDefaults: "기본값",
+          primaryTitle: "기본",
+          primarySub: "화면 조작",
+          voiceTitle: "음성",
+          voiceConnectedSub: "실시간 음성 연결됨",
+          voiceMissingSub: "Gemini Live 음성 키를 등록해 주세요",
+          addKeyLink: "키 등록하기 →",
+          secProviders: "프로바이더",
+          refresh: "새로고침",
+          liveKeyTitle: "Gemini Live 음성 키",
+          getKey: "키 발급 ↗",
+          save: "저장",
+          delete: "삭제",
+          secBehavior: "동작",
+          domLabel: "웹 페이지 빠른 인식",
+          domSub: "화면 캡처 대신 웹 구조를 읽어 속도 향상",
+          inputLockLabel: "작업 중 입력 잠금",
+          inputLockSub: "마우스·키보드 차단 (끄면 사용자 조작 시 잠시 대기 후 재개 · Esc×2 중단)",
+          awakeLabel: "작업 중 화면 잠금 방지",
+          awakeSub: "긴 작업 중 디스플레이 절전 차단",
+          langLabel: "언어",
+          langSub: "앱 UI와 기본 상태 캡션 언어",
+          langAuto: "자동 (시스템)",
+          secSystem: "시스템",
+          permTitle: "macOS 권한",
+          permAx: "손쉬운 사용",
+          permScreen: "화면 기록",
+          permMic: "마이크",
+          openSettings: "설정 열기",
+          requestPerm: "권한 요청",
+          permHelp: "이미 켜져 있는데 반영되지 않으면 목록에서 '-'로 지운 뒤 다시 추가하고 재시작해 주세요.",
+          relaunch: "앱 재시작",
+          scSpeak: "말하기",
+          scStop: "중단",
+          effortHeader: "추론 깊이",
+          efforts: { low: "낮음", medium: "보통", high: "높음", xhigh: "최대" },
+          recommended: "추천",
+          waitingCore: "연결 대기",
+          addProviderPrompt: "프로바이더를 추가해 주세요",
+          connectedDot: "연결됨 · ",
+          needLoginSuffix: " 로그인 필요",
+          needLogin: "로그인 필요",
+          notInstalled: "미설치",
+          cliNotInstalled: "CLI 미설치",
+          addProviderEllipsis: "프로바이더 추가…",
+          addProvider: "프로바이더 추가",
+          add: "추가",
+          connected: "연결됨",
+          loggingIn: "로그인 중…",
+          login: "로그인",
+          reauth: "재인증",
+          logout: "로그아웃",
+          remove: "제거",
+          keyRequired: "키 필요",
+          close: "닫기",
+          changeKey: "키 변경",
+          deleteKey: "키 삭제",
+          setKey: "키 설정",
+          noProvider: "프로바이더 없음",
+          allGranted: "모두 허용됨",
+          actionNeeded: "허용 필요",
+          granted: "허용됨",
+          required: "필요",
+          reqNeeded: "요청 필요",
+          details: "자세히",
+          hide: "접기",
+          savedMask: "저장됨 · ",
+          pasteKey: "API 키 붙여넣기 (⌘V)",
+          tCoreFail: "코어에 연결할 수 없습니다",
+          tModelSaved: "모델 설정 저장됨",
+          tSaveFail: "설정 저장 실패",
+          tAddFail: "프로바이더 추가 실패",
+          tAddedSuffix: " 추가됨",
+          tRemoveFail: "프로바이더 제거 실패",
+          tRemovedSuffix: " 목록에서 제거됨",
+          tLoginStartFail: "로그인 시작 실패",
+          tLoginBrowser: "브라우저에서 로그인을 완료해 주세요",
+          tLogoutOk: "로그아웃 완료",
+          tLogoutFail: "로그아웃 실패",
+          tKeyDeleted: "음성 키 삭제됨",
+          tKeyHidden: "Gemini Live 음성 키 목록에서 제거됨",
+          tRefreshed: "상태 새로고침됨",
+          tKeyEmpty: "API 키를 입력해 주세요.",
+          tKeySaved: "음성 키 저장됨",
+          tLockOn: "작업 중 입력 잠금 켜짐",
+          tLockOff: "작업 중 입력 잠금 꺼짐",
+          tDomOn: "웹 페이지 빠른 인식 켜짐",
+          tDomOff: "웹 페이지 빠른 인식 꺼짐",
+          tToggleFail: "설정 변경 실패 (코어 연결 확인)"
+        },
+        en: {
+          title: "Softdive Settings",
+          tabModels: "Models",
+          tabGeneral: "General",
+          secDefaults: "Defaults",
+          primaryTitle: "Primary",
+          primarySub: "Screen control",
+          voiceTitle: "Voice",
+          voiceConnectedSub: "Real-time voice connected",
+          voiceMissingSub: "Add a Gemini Live voice key",
+          addKeyLink: "Add key →",
+          secProviders: "Providers",
+          refresh: "Refresh",
+          liveKeyTitle: "Gemini Live Voice Key",
+          getKey: "Get key ↗",
+          save: "Save",
+          delete: "Delete",
+          secBehavior: "Behavior",
+          domLabel: "Fast web page recognition",
+          domSub: "Reads DOM structure instead of screenshots for speed",
+          inputLockLabel: "Lock input while running",
+          inputLockSub: "Blocks mouse & keyboard (off: yields briefly on user input · Esc×2 stops)",
+          awakeLabel: "Prevent sleep while running",
+          awakeSub: "Keeps display awake during long tasks",
+          langLabel: "Language",
+          langSub: "App UI and default status caption language",
+          langAuto: "Auto (System)",
+          secSystem: "System",
+          permTitle: "macOS Permissions",
+          permAx: "Accessibility",
+          permScreen: "Screen Recording",
+          permMic: "Microphone",
+          openSettings: "Open Settings",
+          requestPerm: "Request",
+          permHelp: "If already enabled but not detected, remove it with '-' and add it back, then relaunch.",
+          relaunch: "Relaunch App",
+          scSpeak: "Speak",
+          scStop: "Stop",
+          effortHeader: "Reasoning Effort",
+          efforts: { low: "Low", medium: "Medium", high: "High", xhigh: "Max" },
+          recommended: "Recommended",
+          waitingCore: "Waiting for Core",
+          addProviderPrompt: "Add a provider",
+          connectedDot: "Connected · ",
+          needLoginSuffix: " sign-in required",
+          needLogin: "Sign-in required",
+          notInstalled: "Not installed",
+          cliNotInstalled: "CLI not installed",
+          addProviderEllipsis: "Add provider…",
+          addProvider: "Add provider",
+          add: "Add",
+          connected: "Connected",
+          loggingIn: "Signing in…",
+          login: "Sign in",
+          reauth: "Re-authenticate",
+          logout: "Sign out",
+          remove: "Remove",
+          keyRequired: "Key required",
+          close: "Close",
+          changeKey: "Change key",
+          deleteKey: "Delete key",
+          setKey: "Set key",
+          noProvider: "No provider",
+          allGranted: "All granted",
+          actionNeeded: "Action needed",
+          granted: "Granted",
+          required: "Required",
+          reqNeeded: "Request needed",
+          details: "Details",
+          hide: "Hide",
+          savedMask: "Saved · ",
+          pasteKey: "Paste API key (⌘V)",
+          tCoreFail: "Cannot connect to Core",
+          tModelSaved: "Model settings saved",
+          tSaveFail: "Failed to save settings",
+          tAddFail: "Failed to add provider",
+          tAddedSuffix: " added",
+          tRemoveFail: "Failed to remove provider",
+          tRemovedSuffix: " removed",
+          tLoginStartFail: "Failed to start sign-in",
+          tLoginBrowser: "Finish signing in in your browser",
+          tLogoutOk: "Signed out",
+          tLogoutFail: "Failed to sign out",
+          tKeyDeleted: "Voice key deleted",
+          tKeyHidden: "Gemini Live Voice Key removed",
+          tRefreshed: "Status refreshed",
+          tKeyEmpty: "Please enter an API key.",
+          tKeySaved: "Voice key saved",
+          tLockOn: "Input lock enabled",
+          tLockOff: "Input lock disabled",
+          tDomOn: "Fast web recognition enabled",
+          tDomOff: "Fast web recognition disabled",
+          tToggleFail: "Failed to update setting (check Core)"
+        }
       };
+      var currentLang = ((navigator.language || "").toLowerCase().indexOf("ko") === 0) ? "ko" : "en";
+      var currentLangPref = "auto";
+      function tr(key) {
+        return (I18N[currentLang] && I18N[currentLang][key]) || I18N.en[key] || key;
+      }
+      function applyLanguage(lang, pref) {
+        if (lang === "en" || lang === "ko") currentLang = lang;
+        if (pref === "auto" || pref === "en" || pref === "ko") currentLangPref = pref;
+        document.documentElement.lang = currentLang;
+        var nodes = document.querySelectorAll("[data-i18n]");
+        for (var i = 0; i < nodes.length; i++) {
+          var k = nodes[i].getAttribute("data-i18n");
+          if (k) nodes[i].textContent = tr(k);
+        }
+        var selEl = document.getElementById("languageSelect");
+        if (selEl) selEl.value = currentLangPref;
+        document.getElementById("liveKeyInput").placeholder = currentState.liveKeyMask
+          ? tr("savedMask") + currentState.liveKeyMask
+          : tr("pasteKey");
+        applyPermissions(currentState);
+      }
+      function effortLabel(eff) {
+        return (I18N[currentLang].efforts && I18N[currentLang].efforts[eff]) || eff;
+      }
+      function translateBadge(badge) {
+        if (badge === "추천") return tr("recommended");
+        return badge;
+      }
       var CHECK_SVG = '<svg class="check-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3.5 8.5l3 3 6-6.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
       var MORE_SVG = '<svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="3.5" cy="8" r="1.25" fill="currentColor"/><circle cx="8" cy="8" r="1.25" fill="currentColor"/><circle cx="12.5" cy="8" r="1.25" fill="currentColor"/></svg>';
       var PLUS_MINI_SVG = '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 3.2v9.6M3.2 8h9.6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>';
@@ -1066,7 +1308,7 @@
         if (!isLiveRowVisible(liveOk)) {
           res.push({
             id: "gemini_live",
-            name: "Gemini Live 음성 키",
+            name: tr("liveKeyTitle"),
             installed: true
           });
         }
@@ -1104,21 +1346,21 @@
 
         if (!currentState.connected) {
           dot.className = "status-dot";
-          text.textContent = "연결 대기";
+          text.textContent = tr("waitingCore");
           return;
         }
         if (enabledCli.length === 0) {
           dot.className = "status-dot warn";
-          text.textContent = "프로바이더를 추가해 주세요";
+          text.textContent = tr("addProviderPrompt");
           return;
         }
         var label = sel.actionProvider === "claude" ? "Claude" : "Antigravity";
         if (activeProv && activeProv.loggedIn) {
           dot.className = "status-dot ok";
-          text.textContent = "연결됨 · " + label;
+          text.textContent = tr("connectedDot") + label;
         } else {
           dot.className = "status-dot warn";
-          text.textContent = label + " 로그인 필요";
+          text.textContent = label + tr("needLoginSuffix");
         }
       }
 
@@ -1185,10 +1427,10 @@
             html += '<button class="pop-item' + (isSelected ? ' selected' : '') + '" type="button" role="option" aria-selected="' + isSelected + '" data-provider="' + esc(prov.id) + '" data-model="' + esc(model.id) + '"' + (disabled ? ' disabled' : '') + '>';
             html += '<span class="pop-item-left">' + miniIconSvg(prov.id) + '<span>' + esc(model.label) + '</span></span>';
             if (disabled) {
-              html += '<span class="pop-tag warn">' + (prov.installed ? "로그인 필요" : "미설치") + '</span>';
+              html += '<span class="pop-tag warn">' + (prov.installed ? tr("needLogin") : tr("notInstalled")) + '</span>';
             } else if (badge || isSelected) {
               html += '<span class="pop-item-right">';
-              if (badge) html += '<span class="pop-tag">' + esc(badge) + '</span>';
+              if (badge) html += '<span class="pop-tag">' + esc(translateBadge(badge)) + '</span>';
               if (isSelected) html += CHECK_SVG;
               html += '</span>';
             }
@@ -1198,7 +1440,7 @@
         }
         if (hasUnaddedCli) {
           html += '<div class="pop-sep"></div>';
-          html += '<button class="pop-item pop-add-link" type="button" data-open-add="1">' + PLUS_MINI_SVG + '<span>프로바이더 추가…</span></button>';
+          html += '<button class="pop-item pop-add-link" type="button" data-open-add="1">' + PLUS_MINI_SVG + '<span>' + esc(tr("addProviderEllipsis")) + '</span></button>';
         }
         return html;
       }
@@ -1213,16 +1455,16 @@
           ? entry.supportedEfforts
           : ["low", "medium", "high"];
 
-        var html = '<div class="pop-header">추론 깊이</div>';
+        var html = '<div class="pop-header">' + esc(tr("effortHeader")) + '</div>';
         for (var i = 0; i < efforts.length; i++) {
           var eff = efforts[i];
           var isSelected = eff === currentEffort;
           var isDefault = eff === "medium";
           html += '<button class="pop-item' + (isSelected ? ' selected' : '') + '" type="button" role="option" aria-selected="' + isSelected + '" data-effort="' + esc(eff) + '">';
-          html += '<span>' + esc(EFFORT_LABELS[eff] || eff) + '</span>';
+          html += '<span>' + esc(effortLabel(eff)) + '</span>';
           if (isDefault || isSelected) {
             html += '<span class="pop-item-right">';
-            if (isDefault) html += '<span class="pop-tag">추천</span>';
+            if (isDefault) html += '<span class="pop-tag">' + esc(tr("recommended")) + '</span>';
             if (isSelected) html += CHECK_SVG;
             html += '</span>';
           }
@@ -1242,8 +1484,8 @@
           if (prov.loggedIn) loginPending[prov.id] = false;
           var dotCls = prov.loggedIn ? "ok" : "warn";
           var subText = prov.loggedIn
-            ? (prov.accountLabel || "연결됨")
-            : (prov.installed ? "로그인 필요" : "CLI 미설치");
+            ? (prov.accountLabel || tr("connected"))
+            : (prov.installed ? tr("needLogin") : tr("cliNotInstalled"));
           var subCls = prov.loggedIn ? "ok" : "warn";
           var menuId = "provMenu-" + prov.id;
           var menuBtnId = "provMenuBtn-" + prov.id;
@@ -1256,47 +1498,47 @@
           html += '</div>';
           html += '<div class="prov-actions">';
           if (!prov.loggedIn) {
-            var authLabel = loginPending[prov.id] ? "로그인 중…" : "로그인";
+            var authLabel = loginPending[prov.id] ? tr("loggingIn") : tr("login");
             var authDis = (!prov.installed || loginPending[prov.id]) ? ' disabled' : '';
             html += '<button class="btn" type="button" data-action="login" data-provider="' + esc(prov.id) + '"' + authDis + '>' + authLabel + '</button>';
           }
           html += '<div class="picker-wrap">';
-          html += '<button id="' + esc(menuBtnId) + '" class="icon-menu-btn" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="' + esc(menuId) + '" aria-label="' + esc(prov.name) + ' 옵션" data-action="toggle-menu" data-target="' + esc(menuId) + '">' + MORE_SVG + '</button>';
-          html += '<div id="' + esc(menuId) + '" class="popover menu-pop" role="menu" aria-label="' + esc(prov.name) + ' 옵션">';
+          html += '<button id="' + esc(menuBtnId) + '" class="icon-menu-btn" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="' + esc(menuId) + '" aria-label="' + esc(prov.name) + ' options" data-action="toggle-menu" data-target="' + esc(menuId) + '">' + MORE_SVG + '</button>';
+          html += '<div id="' + esc(menuId) + '" class="popover menu-pop" role="menu" aria-label="' + esc(prov.name) + ' options">';
           if (prov.loggedIn) {
-            html += '<button class="pop-item" type="button" role="menuitem" data-action="login" data-provider="' + esc(prov.id) + '">재인증</button>';
-            html += '<button class="pop-item" type="button" role="menuitem" data-action="logout" data-provider="' + esc(prov.id) + '">로그아웃</button>';
+            html += '<button class="pop-item" type="button" role="menuitem" data-action="login" data-provider="' + esc(prov.id) + '">' + esc(tr("reauth")) + '</button>';
+            html += '<button class="pop-item" type="button" role="menuitem" data-action="logout" data-provider="' + esc(prov.id) + '">' + esc(tr("logout")) + '</button>';
             html += '<div class="pop-sep"></div>';
           }
-          html += '<button class="pop-item danger" type="button" role="menuitem" data-action="remove" data-provider="' + esc(prov.id) + '">제거</button>';
+          html += '<button class="pop-item danger" type="button" role="menuitem" data-action="remove" data-provider="' + esc(prov.id) + '">' + esc(tr("remove")) + '</button>';
           html += '</div></div></div></div>';
         }
 
         if (showLive) {
-          var liveSub = liveOk ? "연결됨" : "키 필요";
+          var liveSub = liveOk ? tr("connected") : tr("keyRequired");
           html += '<div class="prov-row" data-prov-row="gemini_live">';
           html += '<div class="prov-icon" aria-hidden="true">' + cardIconSvg("gemini_live") + '</div>';
           html += '<div class="prov-info">';
-          html += '<div class="prov-name-row"><span class="status-dot ' + (liveOk ? "ok" : "warn") + '" aria-hidden="true"></span><span class="prov-name">Gemini Live 음성 키</span></div>';
+          html += '<div class="prov-name-row"><span class="status-dot ' + (liveOk ? "ok" : "warn") + '" aria-hidden="true"></span><span class="prov-name">' + esc(tr("liveKeyTitle")) + '</span></div>';
           html += '<div class="prov-sub' + (liveOk ? "" : " warn") + '">' + esc(liveSub) + '</div>';
           html += '</div>';
           html += '<div class="prov-actions">';
           if (keyDrawerOpen) {
-            html += '<button class="btn" type="button" data-action="close-key">닫기</button>';
+            html += '<button class="btn" type="button" data-action="close-key">' + esc(tr("close")) + '</button>';
           } else if (liveOk) {
             html += '<div class="picker-wrap">';
-            html += '<button id="provMenuBtn-gemini_live" class="icon-menu-btn" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="provMenu-gemini_live" aria-label="Gemini Live 음성 키 옵션" data-action="toggle-menu" data-target="provMenu-gemini_live">' + MORE_SVG + '</button>';
-            html += '<div id="provMenu-gemini_live" class="popover menu-pop" role="menu" aria-label="Gemini Live 음성 키 옵션">';
-            html += '<button class="pop-item" type="button" role="menuitem" data-action="edit-key">키 변경</button>';
+            html += '<button id="provMenuBtn-gemini_live" class="icon-menu-btn" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="provMenu-gemini_live" aria-label="' + esc(tr("liveKeyTitle")) + '" data-action="toggle-menu" data-target="provMenu-gemini_live">' + MORE_SVG + '</button>';
+            html += '<div id="provMenu-gemini_live" class="popover menu-pop" role="menu" aria-label="' + esc(tr("liveKeyTitle")) + '">';
+            html += '<button class="pop-item" type="button" role="menuitem" data-action="edit-key">' + esc(tr("changeKey")) + '</button>';
             html += '<div class="pop-sep"></div>';
-            html += '<button class="pop-item danger" type="button" role="menuitem" data-action="clear-key">키 삭제</button>';
+            html += '<button class="pop-item danger" type="button" role="menuitem" data-action="clear-key">' + esc(tr("deleteKey")) + '</button>';
             html += '</div></div>';
           } else {
-            html += '<button class="btn" type="button" data-action="edit-key">키 설정</button>';
+            html += '<button class="btn" type="button" data-action="edit-key">' + esc(tr("setKey")) + '</button>';
             html += '<div class="picker-wrap">';
-            html += '<button id="provMenuBtn-gemini_live" class="icon-menu-btn" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="provMenu-gemini_live" aria-label="Gemini Live 음성 키 옵션" data-action="toggle-menu" data-target="provMenu-gemini_live">' + MORE_SVG + '</button>';
-            html += '<div id="provMenu-gemini_live" class="popover menu-pop" role="menu" aria-label="Gemini Live 음성 키 옵션">';
-            html += '<button class="pop-item danger" type="button" role="menuitem" data-action="hide-live">제거</button>';
+            html += '<button id="provMenuBtn-gemini_live" class="icon-menu-btn" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="provMenu-gemini_live" aria-label="' + esc(tr("liveKeyTitle")) + '" data-action="toggle-menu" data-target="provMenu-gemini_live">' + MORE_SVG + '</button>';
+            html += '<div id="provMenu-gemini_live" class="popover menu-pop" role="menu" aria-label="' + esc(tr("liveKeyTitle")) + '">';
+            html += '<button class="pop-item danger" type="button" role="menuitem" data-action="hide-live">' + esc(tr("remove")) + '</button>';
             html += '</div></div>';
           }
           html += '</div></div>';
@@ -1311,9 +1553,9 @@
             : '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 3.2v9.6M3.2 8h9.6" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>';
           html += '<div class="picker-wrap prov-add-wrap">';
           html += '<button id="btnAddProvider" class="prov-add-slot' + (isEmpty ? ' empty' : '') + '" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="addProviderPopover" data-action="toggle-add">';
-          html += plusSvg + '<span>' + (isEmpty ? '프로바이더 추가' : '추가') + '</span>';
+          html += plusSvg + '<span>' + esc(isEmpty ? tr("addProvider") : tr("add")) + '</span>';
           html += '</button>';
-          html += '<div id="addProviderPopover" class="popover add-pop" role="menu" aria-label="프로바이더 추가">' + buildAddProviderPopoverHTML(liveOk) + '</div>';
+          html += '<div id="addProviderPopover" class="popover add-pop" role="menu" aria-label="' + esc(tr("addProvider")) + '">' + buildAddProviderPopoverHTML(liveOk) + '</div>';
           html += '</div>';
         }
         return html;
@@ -1329,7 +1571,7 @@
           html += '<button class="pop-item" type="button" role="menuitem" data-add-provider="' + esc(item.id) + '"' + (disabled ? ' disabled' : '') + '>';
           html += '<span class="pop-item-left">' + miniIconSvg(item.id) + '<span>' + esc(item.name) + '</span></span>';
           if (disabled) {
-            html += '<span class="pop-tag warn">미설치</span>';
+            html += '<span class="pop-tag warn">' + esc(tr("notInstalled")) + '</span>';
           }
           html += '</button>';
         }
@@ -1393,7 +1635,7 @@
 
         if (enabledCli.length === 0) {
           document.getElementById("actionModelIcon").innerHTML = miniIconSvg("off");
-          document.getElementById("actionModelLabel").textContent = "프로바이더 없음";
+          document.getElementById("actionModelLabel").textContent = tr("noProvider");
           document.getElementById("actionWarnIcon").style.display = "inline-flex";
           document.getElementById("actionEffortBtn").style.display = "none";
         } else {
@@ -1401,7 +1643,7 @@
           document.getElementById("actionModelLabel").textContent = activeEntry ? activeEntry.label : (sel.actionModel || "Gemini Helium");
           document.getElementById("actionWarnIcon").style.display = activeProv && !activeProv.loggedIn ? "inline-flex" : "none";
           document.getElementById("actionEffortBtn").style.display = "inline-flex";
-          document.getElementById("actionEffortLabel").textContent = EFFORT_LABELS[sel.actionEffort || "medium"] || "보통";
+          document.getElementById("actionEffortLabel").textContent = effortLabel(sel.actionEffort || "medium");
         }
 
         // Voice row (plain readout or direct link to key drawer)
@@ -1411,8 +1653,8 @@
         document.getElementById("voiceDot").className = "status-dot " + (liveConnected ? "ok" : "warn");
         document.getElementById("voiceText").textContent = "Gemini Live 1";
         document.getElementById("liveSubHint").textContent = liveConnected
-          ? "실시간 음성 연결됨"
-          : "Gemini Live 음성 키를 등록해 주세요";
+          ? tr("voiceConnectedSub")
+          : tr("voiceMissingSub");
 
         // Never clobber open popover or overflow menu DOM mid-scroll / mid-click
         if (forcePopovers || !hasOpenPopover()) {
@@ -1445,7 +1687,7 @@
             renderProviders(false);
           })
           .catch(function () {
-            if (forceRefresh) showToast("코어에 연결할 수 없습니다");
+            if (forceRefresh) showToast(tr("tCoreFail"));
           });
       }
 
@@ -1473,12 +1715,12 @@
               lastProviderJson = JSON.stringify(data);
               providerState = data;
               renderProviders(true);
-              showToast("모델 설정 저장됨");
+              showToast(tr("tModelSaved"));
             } else {
-              showToast("설정 저장 실패");
+              showToast(tr("tSaveFail"));
             }
           })
-          .catch(function () { showToast("설정 저장 실패"); });
+          .catch(function () { showToast(tr("tSaveFail")); });
       }
 
       function addProvider(provider) {
@@ -1492,7 +1734,7 @@
           .then(function (r) { return r.json(); })
           .then(function (data) {
             if (!data || !data.ok) {
-              showToast("프로바이더 추가 실패");
+              showToast(tr("tAddFail"));
               return;
             }
             lastProviderJson = JSON.stringify(data);
@@ -1501,7 +1743,7 @@
               loginPending[provider] = true;
             }
             renderProviders(true);
-            showToast(data.loginMessage || (provName + " 추가됨"));
+            showToast(data.loginMessage || (provName + tr("tAddedSuffix")));
             if (data.loginStarted) {
               setTimeout(function () {
                 loginPending[provider] = false;
@@ -1509,7 +1751,7 @@
               }, 6000);
             }
           })
-          .catch(function () { showToast("프로바이더 추가 실패"); });
+          .catch(function () { showToast(tr("tAddFail")); });
       }
 
       function removeProvider(provider) {
@@ -1523,16 +1765,16 @@
           .then(function (r) { return r.json(); })
           .then(function (data) {
             if (!data || !data.ok) {
-              showToast("프로바이더 제거 실패");
+              showToast(tr("tRemoveFail"));
               return;
             }
             loginPending[provider] = false;
             lastProviderJson = JSON.stringify(data);
             providerState = data;
             renderProviders(true);
-            showToast(provName + " 목록에서 제거됨");
+            showToast(provName + tr("tRemovedSuffix"));
           })
-          .catch(function () { showToast("프로바이더 제거 실패"); });
+          .catch(function () { showToast(tr("tRemoveFail")); });
       }
 
       function startLogin(provider) {
@@ -1548,10 +1790,10 @@
             if (!data || !data.ok) {
               loginPending[provider] = false;
               renderProviders(true);
-              showToast((data && data.message) || "로그인 시작 실패");
+              showToast((data && data.message) || tr("tLoginStartFail"));
               return;
             }
-            showToast(data.message || "브라우저에서 로그인을 완료해 주세요");
+            showToast(data.message || tr("tLoginBrowser"));
             setTimeout(function () {
               loginPending[provider] = false;
               fetchProviders(true);
@@ -1560,7 +1802,7 @@
           .catch(function () {
             loginPending[provider] = false;
             renderProviders(true);
-            showToast("로그인 시작 실패");
+            showToast(tr("tLoginStartFail"));
           });
       }
 
@@ -1572,10 +1814,10 @@
         })
           .then(function (r) { return r.json(); })
           .then(function (data) {
-            showToast((data && data.message) || "로그아웃 완료");
+            showToast((data && data.message) || tr("tLogoutOk"));
             fetchProviders(true);
           })
-          .catch(function () { showToast("로그아웃 실패"); });
+          .catch(function () { showToast(tr("tLogoutFail")); });
       }
 
       function setKeyDrawerOpen(open, focusInput) {
@@ -1594,7 +1836,7 @@
         if (allPermsGranted) {
           expandBtn.style.display = "inline-flex";
           var expanded = userExpandedPerms;
-          expandBtn.textContent = expanded ? "접기" : "자세히";
+          expandBtn.textContent = expanded ? tr("hide") : tr("details");
           expandBtn.setAttribute("aria-expanded", expanded ? "true" : "false");
           permRows.classList.toggle("collapsed", !expanded);
         } else {
@@ -1609,11 +1851,11 @@
         var micOk = s.permMic === "authorized";
         allPermsGranted = axOk && screenOk && micOk;
 
-        setBadge("permSummaryBadge", allPermsGranted, "모두 허용됨", "허용 필요");
-        setBadge("permAxBadge", axOk, "허용됨", "필요");
-        setBadge("permScreenBadge", screenOk, "허용됨", "필요");
-        setBadge("permMicBadge", micOk, "허용됨", s.permMic === "notDetermined" ? "요청 필요" : "필요");
-        document.getElementById("btnPermMic").textContent = s.permMic === "notDetermined" ? "권한 요청" : "설정 열기";
+        setBadge("permSummaryBadge", allPermsGranted, tr("allGranted"), tr("actionNeeded"));
+        setBadge("permAxBadge", axOk, tr("granted"), tr("required"));
+        setBadge("permScreenBadge", screenOk, tr("granted"), tr("required"));
+        setBadge("permMicBadge", micOk, tr("granted"), s.permMic === "notDetermined" ? tr("reqNeeded") : tr("required"));
+        document.getElementById("btnPermMic").textContent = s.permMic === "notDetermined" ? tr("requestPerm") : tr("openSettings");
         document.getElementById("permHelpRow").style.display = allPermsGranted ? "none" : "flex";
         syncPermissionDisclosure();
       }
@@ -1633,10 +1875,13 @@
         render: function (s) {
           if (!s) return;
           currentState = Object.assign({}, currentState, s);
+          if (s.language === "en" || s.language === "ko") {
+            applyLanguage(s.language, s.languagePreference || currentLangPref);
+          }
 
           document.getElementById("liveKeyInput").placeholder = s.liveKeyMask
-            ? "저장됨 · " + s.liveKeyMask
-            : "API 키 붙여넣기 (⌘V)";
+            ? tr("savedMask") + s.liveKeyMask
+            : tr("pasteKey");
           document.getElementById("clearLiveKey").style.display = s.liveKeyMask ? "inline-flex" : "none";
 
           setSwitch("toggleAwake", Boolean(s.keepAwake));
@@ -1645,6 +1890,10 @@
           applyPermissions(s);
           // Update voice row & provider list without clobbering open popovers
           renderProviders(false);
+        },
+        setLanguage: function (lang, pref) {
+          applyLanguage(lang, pref);
+          renderProviders(true);
         },
         renderPermissions: function (s) {
           if (!s) return;
@@ -1744,7 +1993,7 @@
         if (action === "clear-key") {
           closePopovers(false);
           post({ type: "clear_live_key" });
-          showToast("음성 키 삭제됨");
+          showToast(tr("tKeyDeleted"));
           setTimeout(function () { fetchProviders(true); }, 600);
           return;
         }
@@ -1753,7 +2002,7 @@
           liveProviderHidden = true;
           liveProviderManuallyAdded = false;
           setKeyDrawerOpen(false, false);
-          showToast("Gemini Live 음성 키 목록에서 제거됨");
+          showToast(tr("tKeyHidden"));
           return;
         }
       });
@@ -1787,7 +2036,7 @@
 
       document.getElementById("btnRefreshProviders").addEventListener("click", function () {
         fetchProviders(true);
-        showToast("상태 새로고침됨");
+        showToast(tr("tRefreshed"));
       });
 
       document.getElementById("btnGoLiveKey").addEventListener("click", function () {
@@ -1804,7 +2053,7 @@
         var err = document.getElementById("keyError");
         var v = inp.value.trim();
         if (!v) {
-          err.textContent = "API 키를 입력해 주세요.";
+          err.textContent = tr("tKeyEmpty");
           err.classList.add("show");
           inp.focus();
           return;
@@ -1812,21 +2061,30 @@
         err.classList.remove("show");
         inp.value = "";
         post({ type: "save_live_key", value: v });
-        showToast("음성 키 저장됨");
+        showToast(tr("tKeySaved"));
         setTimeout(function () { fetchProviders(true); }, 600);
       });
       document.getElementById("clearLiveKey").addEventListener("click", function () {
         post({ type: "clear_live_key" });
-        showToast("음성 키 삭제됨");
+        showToast(tr("tKeyDeleted"));
         setTimeout(function () { fetchProviders(true); }, 600);
       });
 
+      document.getElementById("languageSelect").addEventListener("change", function () {
+        var val = this.value;
+        var resolved = val === "auto"
+          ? (((navigator.language || "").toLowerCase().indexOf("ko") === 0) ? "ko" : "en")
+          : val;
+        applyLanguage(resolved, val);
+        renderProviders(true);
+        post({ type: "set_language", value: val });
+      });
       document.getElementById("toggleInputLock").addEventListener("click", function () {
         var next = currentState.inputLock === false;
         currentState.inputLock = next;
         setSwitch("toggleInputLock", next);
         post({ type: "toggle", key: "inputLock", value: next });
-        showToast(next ? "작업 중 입력 잠금 켜짐" : "작업 중 입력 잠금 꺼짐");
+        showToast(next ? tr("tLockOn") : tr("tLockOff"));
       });
       document.getElementById("toggleAwake").addEventListener("click", function () {
         post({ type: "toggle", key: "keepAwake", value: !currentState.keepAwake });
@@ -1843,11 +2101,11 @@
           .then(function (r) {
             if (!r.ok) throw new Error("http");
             hybridDomEnabled = next;
-            showToast(next ? "웹 페이지 빠른 인식 켜짐" : "웹 페이지 빠른 인식 꺼짐");
+            showToast(next ? tr("tDomOn") : tr("tDomOff"));
           })
           .catch(function () {
             setSwitch("toggleDom", prev);
-            showToast("설정 변경 실패 (코어 연결 확인)");
+            showToast(tr("tToggleFail"));
           });
       });
 
@@ -1868,6 +2126,7 @@
         post({ type: "relaunch" });
       });
 
+      applyLanguage(currentLang, "auto");
       renderProviders(true);
       fetchProviders(false);
       fetchHealthDom();
