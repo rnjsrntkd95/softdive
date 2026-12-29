@@ -2,6 +2,7 @@
   "name": "softdive",
   "version": "0.1.0",
   "private": true,
+  "license": "MIT",
   "type": "module",
   "scripts": {
     "dev": "bun --watch core/src/index.ts",
@@ -12,6 +13,7 @@
     "typecheck": "tsc --noEmit",
     "test": "bun test",
     "build:mac": "chmod +x macos/build.sh && ./macos/build.sh",
+    "install:mac": "chmod +x macos/install.sh && ./macos/install.sh",
     "setup:cert": "chmod +x macos/setup-local-cert.sh && ./macos/setup-local-cert.sh",
     "postinstall": "bun core/src/setup.ts --quiet",
     "setup": "bun core/src/setup.ts",

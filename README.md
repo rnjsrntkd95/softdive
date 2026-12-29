@@ -18,15 +18,16 @@
 
 | ① 부르기 | ② 실행 | ③ 중요 순간만 확인 |
 | :---: | :---: | :---: |
-| ![음성 호출](docs/images/voice-presence.png) | ![리퀴드 바 실행](docs/images/acting-bar.png) | ![안전 승인](docs/images/approval-card.png) |
-| 말하면 민트 빛과 잔잔한 파동 링으로 바로 반응합니다. | 원이 정중앙에서 리퀴드 바로 늘어나며 알아서 처리합니다. | 결제·삭제 같은 중요한 순간에만 멈추고 먼저 묻습니다. |
+| ![음성 호출](docs/images/voice-presence.png) | ![마이크로 오브 실행](docs/images/acting-bar.png) | ![안전 승인](docs/images/approval-card.png) |
+| 말하면 민트 빛과 잔잔한 파동 링으로 바로 반응하고 아래에 실시간 자막이 표시됩니다. | 작업 중에는 작은 마이크로 오브로 응축되며 현재 단계가 짧은 한국어 캡션으로 표시됩니다. | 결제·삭제 같은 중요한 순간에만 멈추고 먼저 묻습니다. 완료 후에는 빈 유리 오브와 요약이 남습니다. |
 
 ---
 
 ### 왜 Softdive인가요?
 
 - **부담 없이 매일 오래** — 기존 Antigravity · Claude 구독을 그대로 연결해 추가 API 과금 없이 쓸 수 있습니다. 실시간 음성이 필요하면 무료 티어 Gemini Live 키만 선택 등록하세요.
-- **시선을 방해하지 않는 디자인** — 복잡한 채팅창이나 긴 글 없이, 작은 유리 물방울 오브와 리퀴드 바만으로 상태를 보여줍니다.
+- **시선을 방해하지 않는 디자인** — 복잡한 채팅창이나 긴 글 없이, 작은 유리 물방울 오브(실행 중 마이크로 오브, 완료 시 빈 유리 오브)와 짧은 실시간 자막으로 상태를 보여줍니다.
+- **화면 안내 표시 & 멀티 모니터** — 필요한 위치를 화살표·원·사각형으로 화면 위에 직접 표시해 두고(`Esc`, 마우스 이동, 클릭으로 닫기), 듀얼 모니터 환경에서도 디스플레이를 지정해 캡처·조작할 수 있습니다.
 - **긴 작업도 안심하고** — 결제·삭제 같은 중요한 순간에만 멈춰 먼저 묻고, `"승인"` / `"중단"` 한마디 또는 `Esc` 두 번으로 바로 제어할 수 있습니다.
 - **깔끔하게 분리된 로그인 환경** — 개인 AI 설정·스킬을 건드리지 않도록 Softdive 전용 홈에 분리 로그인하며, 음성 키는 macOS 키체인에 안전하게 저장됩니다.
 
@@ -36,23 +37,53 @@
 
 ---
 
+### 요구 사항
+
+- **macOS** (Apple Silicon / Intel)
+- **Xcode Command Line Tools** (`xcode-select --install`)
+- **Bun** (`curl -fsSL https://bun.sh/install | bash`)
+- **Antigravity CLI (`agy`)** 또는 **Claude Code CLI (`claude`)**
+- *(선택)* 실시간 음성 입력용 **Gemini Live API 키**
+
+---
+
 ### 단축키
 
 | 단축키 | 동작 |
 | :--- | :--- |
 | <kbd>⌥</kbd> + <kbd>Space</kbd> | 길게 눌러 말하기 |
-| <kbd>Esc</kbd> × 2 또는 마우스 이동 | 작업 즉시 중단 |
+| <kbd>Esc</kbd> × 2 또는 마우스 이동 | 작업 즉시 중단 (완료 요약/안내 표시는 `Esc`, 클릭, 마우스 이동으로 닫기) |
 | <kbd>⌘</kbd> + <kbd>,</kbd> | 설정창 열기 |
 
 ---
 
-### 시작하기
+### 시작하기 (설치 및 업데이트)
 
 ```bash
+git clone https://github.com/rnjsrntkd95/softdive.git
+cd softdive
 bun install
-bun run build:mac
-open macos/build/Softdive.app
+bun run install:mac
+open /Applications/Softdive.app
 ```
+
+`bun run install:mac`은 다음 과정을 한 번에 처리합니다.
+
+1. `bun run setup:cert` — macOS 로그인 키체인에 로컬 자체 서명 인증서(`Softdive Local Dev`)를 1회 생성합니다. *(저장소에 포함되지 않으며, 최초 1회 키체인 신뢰 등록을 위해 Touch ID 또는 비밀번호 확인이 뜹니다.)*
+2. `bun run build:mac` — Swift 앱 번들을 빌드하고 위 로컬 인증서로 서명합니다. *(macOS 15+ SDK 환경에서는 자동으로 `-target <arch>-apple-macosx14.0`을 적용합니다.)*
+3. `/Applications/Softdive.app`에 설치합니다.
+
+이후 업데이트할 때는 아래 명령만 실행하면 되며, 서명 인증서가 유지되므로 **손쉬운 사용 · 화면 기록 · 마이크 권한이 초기화되지 않습니다.**
+
+```bash
+git pull && bun install && bun run install:mac
+```
+
+앱만 로컬 빌드해 테스트하려면 `bun run build:mac`을 실행하세요.
+
+---
+
+### 프로바이더 로그인
 
 실행 후 <kbd>⌘</kbd>+<kbd>,</kbd> 설정창의 **프로바이더 → `+ 추가`**에서 Antigravity 또는 Claude에 로그인하면 바로 사용할 수 있습니다.
 
@@ -65,4 +96,8 @@ bun run login:agy
 bun run login:claude
 ```
 
-직접 빌드해 자주 업데이트한다면 `bun run setup:cert`를 1회 실행해 두세요. 로컬 macOS 키체인에만 자체 서명 인증서가 생성되며(저장소에 포함되지 않음), 이후 재빌드해도 권한이 초기화되지 않습니다.
+---
+
+### 라이선스
+
+[MIT License](LICENSE)

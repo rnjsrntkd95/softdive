@@ -1998,4 +1998,196 @@ for line in sys.stdin:
     expect(capturedBody.display).toBe(2);
     expect((resp?.result as { isError?: boolean })?.isError).toBe(false);
   });
+
+  test("waits after action and retries post-action screenshot once when frame hash matches initialShot", async () => {
+    const dir = makeTmpDir();
+    const config = loadConfig({
+      mockMode: false,
+      apiKey: "",
+      liveApiKey: "",
+      usageFilePath: join(dir, "usage.json"),
+    });
+    const budget = new BudgetTracker({
+      filePath: join(dir, "usage.json"),
+      warnUsd: 30,
+      limitUsd: 35,
+    });
+
+    let captureCalls = 0;
+    let actionDoneAt = 0;
+    let firstCaptureAt = 0;
+    const sentTurns: Array<{ text: string; imageBase64?: string }> = [];
+    let session!: TaskSession;
+
+    const fakeSession: AcpLiveSession = {
+      sessionId: "retry-1",
+      async sendTurn(input) {
+        sentTurns.push({ text: input.text, imageBase64: input.imageBase64 });
+        if (sentTurns.length === 1) {
+          return '{"actions":[{"action":"click","x":500,"y":500,"intent":"시작 클릭"}]}';
+        }
+        return '{"done":true,"summary":"완료"}';
+      },
+      close() {},
+    };
+
+    session = new TaskSession({
+      config,
+      provider: new MockComputerUseProvider(),
+      budget,
+      postActionSettleMs: 30,
+      postActionRetryMs: 40,
+      getActiveActionSelection: () => ({
+        actionProvider: "antigravity",
+        actionModel: "gemini-helium",
+        actionEffort: "medium",
+        escalationEnabled: false,
+        escalationProvider: "antigravity",
+        escalationModel: "gemini-helium",
+        escalationEffort: "medium",
+      }),
+      runAcpDirectTask: async () => ({
+        session: fakeSession,
+        modelLabel: "AGY · Gemini Helium (Medium)",
+        cleanup: () => {},
+      }),
+      send: (msg) => {
+        if (msg.type === "execute_action") {
+          actionDoneAt = Date.now();
+          queueMicrotask(() =>
+            session.handleShellMessage({
+              type: "action_result",
+              requestId: msg.requestId,
+              ok: true,
+            }),
+          );
+        } else if (msg.type === "capture_screenshot") {
+          captureCalls += 1;
+          const isFirst = captureCalls === 1;
+          if (isFirst) firstCaptureAt = Date.now();
+          queueMicrotask(() =>
+            session.handleShellMessage({
+              type: "screenshot_result",
+              requestId: msg.requestId,
+              base64Jpeg: isFirst ? "START_SCREEN" : "GRID_SCREEN",
+              frameHash: isFirst ? "h-start" : "h-grid",
+              activeApp: "Safari",
+              windowId: "w1",
+              screenWidth: 1000,
+              screenHeight: 1000,
+            }),
+          );
+        }
+      },
+    });
+
+    session.handleShellMessage({
+      type: "pre_capture_frame",
+      base64Jpeg: "START_SCREEN",
+      frameHash: "h-start",
+      activeApp: "Safari",
+      windowId: "w0",
+      screenWidth: 1000,
+      screenHeight: 1000,
+    });
+
+    await session.startTask("retry-task-1", "시작 버튼 클릭");
+
+    expect(captureCalls).toBe(2);
+    expect(firstCaptureAt - actionDoneAt).toBeGreaterThanOrEqual(25);
+    expect(sentTurns[1]!.imageBase64).toBe("GRID_SCREEN");
+  });
+
+  test("does not retry post-action screenshot when first post-action frame already changed", async () => {
+    const dir = makeTmpDir();
+    const config = loadConfig({
+      mockMode: false,
+      apiKey: "",
+      liveApiKey: "",
+      usageFilePath: join(dir, "usage.json"),
+    });
+    const budget = new BudgetTracker({
+      filePath: join(dir, "usage.json"),
+      warnUsd: 30,
+      limitUsd: 35,
+    });
+
+    let captureCalls = 0;
+    const sentTurns: Array<{ text: string; imageBase64?: string }> = [];
+    let session!: TaskSession;
+
+    const fakeSession: AcpLiveSession = {
+      sessionId: "no-retry-1",
+      async sendTurn(input) {
+        sentTurns.push({ text: input.text, imageBase64: input.imageBase64 });
+        if (sentTurns.length === 1) {
+          return '{"actions":[{"action":"click","x":500,"y":500,"intent":"시작 클릭"}]}';
+        }
+        return '{"done":true,"summary":"완료"}';
+      },
+      close() {},
+    };
+
+    session = new TaskSession({
+      config,
+      provider: new MockComputerUseProvider(),
+      budget,
+      postActionSettleMs: 30,
+      postActionRetryMs: 40,
+      getActiveActionSelection: () => ({
+        actionProvider: "antigravity",
+        actionModel: "gemini-helium",
+        actionEffort: "medium",
+        escalationEnabled: false,
+        escalationProvider: "antigravity",
+        escalationModel: "gemini-helium",
+        escalationEffort: "medium",
+      }),
+      runAcpDirectTask: async () => ({
+        session: fakeSession,
+        modelLabel: "AGY · Gemini Helium (Medium)",
+        cleanup: () => {},
+      }),
+      send: (msg) => {
+        if (msg.type === "execute_action") {
+          queueMicrotask(() =>
+            session.handleShellMessage({
+              type: "action_result",
+              requestId: msg.requestId,
+              ok: true,
+            }),
+          );
+        } else if (msg.type === "capture_screenshot") {
+          captureCalls += 1;
+          queueMicrotask(() =>
+            session.handleShellMessage({
+              type: "screenshot_result",
+              requestId: msg.requestId,
+              base64Jpeg: "GRID_SCREEN",
+              frameHash: "h-grid",
+              activeApp: "Safari",
+              windowId: "w1",
+              screenWidth: 1000,
+              screenHeight: 1000,
+            }),
+          );
+        }
+      },
+    });
+
+    session.handleShellMessage({
+      type: "pre_capture_frame",
+      base64Jpeg: "START_SCREEN",
+      frameHash: "h-start",
+      activeApp: "Safari",
+      windowId: "w0",
+      screenWidth: 1000,
+      screenHeight: 1000,
+    });
+
+    await session.startTask("no-retry-task-1", "시작 버튼 클릭");
+
+    expect(captureCalls).toBe(1);
+    expect(sentTurns[1]!.imageBase64).toBe("GRID_SCREEN");
+  });
 });

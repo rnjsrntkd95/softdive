@@ -15,8 +15,15 @@ mkdir -p "${MACOS_DIR}" "${RESOURCES_DIR}"
 echo "[1/4] Compiling Swift menu bar app..."
 MODULE_CACHE="/tmp/softdive-swift-module-cache"
 mkdir -p "${MODULE_CACHE}"
-swiftc -O \
-  -module-cache-path "${MODULE_CACHE}" \
+ARCH="$(uname -m)"
+SDK_VERSION="$(xcrun --show-sdk-version 2>/dev/null || echo "")"
+SDK_MAJOR="${SDK_VERSION%%.*}"
+SWIFT_FLAGS=(-O -module-cache-path "${MODULE_CACHE}")
+if [[ "${SDK_MAJOR}" =~ ^[0-9]+$ ]] && [ "${SDK_MAJOR}" -ge 15 ]; then
+  SWIFT_FLAGS+=(-target "${ARCH}-apple-macosx14.0")
+  echo "    (macOS ${SDK_VERSION} SDK detected -> using -target ${ARCH}-apple-macosx14.0)"
+fi
+swiftc "${SWIFT_FLAGS[@]}" \
   -framework AppKit \
   -framework ApplicationServices \
   -framework AVFoundation \

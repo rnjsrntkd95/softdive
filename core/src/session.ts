@@ -395,9 +395,12 @@ export class TaskSession {
     initialScreenshotBase64?: string;
     signal: AbortSignal;
   }) => Promise<{ summary: string; modelLabel: string }>;
+  private readonly postActionSettleMs: number;
+  private readonly postActionRetryMs: number;
   private externalAbortController: AbortController | null = null;
   private cliMcpState: {
     lastFrameHash: string;
+    lastCapturedFrameHash: string;
     lastDomFp: string;
     unchangedCount: number;
     failedCount: number;
@@ -495,6 +498,8 @@ export class TaskSession {
       initialScreenshotBase64?: string;
       signal: AbortSignal;
     }) => Promise<{ summary: string; modelLabel: string }>;
+    postActionSettleMs?: number;
+    postActionRetryMs?: number;
     onTaskEvent?: (evt: TaskEvent) => void;
   }) {
     this.config = options.config;
@@ -508,6 +513,8 @@ export class TaskSession {
     this.getActiveActionSelection = options.getActiveActionSelection;
     this.runAcpDirectTask = options.runAcpDirectTask;
     this.runExternalTask = options.runExternalTask;
+    this.postActionSettleMs = options.postActionSettleMs ?? 150;
+    this.postActionRetryMs = options.postActionRetryMs ?? 220;
     this.onTaskEvent = options.onTaskEvent;
     this.router = new ModelRouter(
       this.config.defaultModel,
@@ -2982,6 +2989,7 @@ export class TaskSession {
 
     const mcpState: NonNullable<TaskSession["cliMcpState"]> = {
       lastFrameHash: "",
+      lastCapturedFrameHash: "",
       lastDomFp: "",
       unchangedCount: 0,
       failedCount: 0,
@@ -3059,6 +3067,9 @@ export class TaskSession {
             initialShot = null;
           }
         }
+        if (initialShot?.frameHash) {
+          mcpState.lastCapturedFrameHash = initialShot.frameHash;
+        }
 
         const acp = await this.runAcpDirectTask!({
           taskId,
@@ -3128,6 +3139,7 @@ export class TaskSession {
               if (parsed.done) {
                 if (this.pendingSteering.length > 0) {
                   const fresh = await this.captureScreenshot(this.activeDisplay.index, 2_000).catch(() => null);
+                  if (fresh?.frameHash) mcpState.lastCapturedFrameHash = fresh.frameHash;
                   nextImage = fresh?.base64Jpeg || undefined;
                   nextText = `${ann.summary}\n${formatDisplayMeta(fresh?.activeApp)}\n\n${this.drainPendingSteeringNote() ?? ""}`;
                   continue;
@@ -3147,6 +3159,7 @@ export class TaskSession {
               if (this.pendingSteering.length > 0) {
                 const steerNote = this.drainPendingSteeringNote();
                 const fresh = await this.captureScreenshot(this.activeDisplay.index, 2_000).catch(() => null);
+                if (fresh?.frameHash) mcpState.lastCapturedFrameHash = fresh.frameHash;
                 nextImage = fresh?.base64Jpeg || undefined;
                 nextText = `Previous turn finished, but user sent a follow-up steering instruction.\n${formatDisplayMeta(fresh?.activeApp)}\n\n${steerNote ?? ""}`;
                 continue;
@@ -3236,6 +3249,9 @@ export class TaskSession {
           const initialShot =
             cached ??
             (await this.captureScreenshot(undefined, 2_000).catch(() => null));
+          if (initialShot?.frameHash) {
+            mcpState.lastCapturedFrameHash = initialShot.frameHash;
+          }
           if (initialShot?.base64Jpeg) {
             initialScreenshotBase64 = initialShot.base64Jpeg;
             initialScreenMeta = `\n[초기 화면 첨부됨: ${formatDisplayMeta(initialShot.activeApp)}] — 첫 화면이 이미 첨부되어 있으므로 screen_observe 없이 바로 조작할 수 있습니다.`;
@@ -3494,6 +3510,9 @@ export class TaskSession {
           );
         }
         const shot = await this.captureScreenshot(display);
+        if (this.cliMcpState && shot.frameHash) {
+          this.cliMcpState.lastCapturedFrameHash = shot.frameHash;
+        }
         const displayMeta = {
           displayIndex: this.activeDisplay.index,
           originX: this.activeDisplay.originX,
@@ -3540,6 +3559,26 @@ export class TaskSession {
           error: err instanceof Error ? err.message : String(err),
         };
       }
+    });
+  }
+
+  private async waitSettle(ms: number): Promise<void> {
+    if (ms <= 0 || this.aborted || this.pendingSteering.length > 0) return;
+    await new Promise<void>((resolve) => {
+      let settled = false;
+      const finish = () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        clearInterval(poll);
+        resolve();
+      };
+      const timer = setTimeout(finish, ms);
+      const poll = setInterval(() => {
+        if (this.aborted || this.pendingSteering.length > 0) {
+          finish();
+        }
+      }, 25);
     });
   }
 
@@ -3620,6 +3659,9 @@ export class TaskSession {
         }
 
         const postShot = await this.captureScreenshot(target.index);
+            if (this.cliMcpState && postShot.frameHash) {
+              this.cliMcpState.lastCapturedFrameHash = postShot.frameHash;
+            }
             const steeringNote = this.drainPendingSteeringNote();
             return {
               ok: true,
@@ -3669,6 +3711,9 @@ export class TaskSession {
         }
 
         const postShot = await this.captureScreenshot(target.index);
+                if (this.cliMcpState && postShot.frameHash) {
+                  this.cliMcpState.lastCapturedFrameHash = postShot.frameHash;
+                }
                 const steeringNote = this.drainPendingSteeringNote();
                 return {
                   ok: true,
@@ -3708,6 +3753,9 @@ export class TaskSession {
         }
 
         const postShot = await this.captureScreenshot(target.index);
+            if (this.cliMcpState && postShot.frameHash) {
+              this.cliMcpState.lastCapturedFrameHash = postShot.frameHash;
+            }
             const steeringNote = this.drainPendingSteeringNote();
             return {
               ok: true,
@@ -3783,7 +3831,30 @@ export class TaskSession {
           };
         }
 
-        const postShot = await this.captureScreenshot(target.index);
+        const lastAction = doneNotes[doneNotes.length - 1];
+        const shouldSettle =
+          executed > 0 && lastAction !== "wait" && lastAction !== "move";
+        const prevCapturedHash = this.cliMcpState?.lastCapturedFrameHash || "";
+        if (shouldSettle) {
+          await this.waitSettle(this.postActionSettleMs);
+        }
+        let postShot = await this.captureScreenshot(target.index);
+        if (
+          shouldSettle &&
+          prevCapturedHash &&
+          postShot.frameHash === prevCapturedHash &&
+          this.postActionRetryMs > 0 &&
+          !this.aborted &&
+          this.pendingSteering.length === 0
+        ) {
+          await this.waitSettle(this.postActionRetryMs);
+          if (!this.aborted && this.pendingSteering.length === 0) {
+            postShot = await this.captureScreenshot(target.index);
+          }
+        }
+        if (this.cliMcpState && postShot.frameHash) {
+          this.cliMcpState.lastCapturedFrameHash = postShot.frameHash;
+        }
         let recoveryHint = "";
         if (this.cliMcpState && postShot.frameHash) {
           if (this.cliMcpState.lastFrameHash === postShot.frameHash) {
