@@ -21,6 +21,8 @@ final class SettingsWindow: NSObject, WKScriptMessageHandler, WKNavigationDelega
     var onPermissionsRefresh: (() -> Void)?
     var onRelaunchApp: (() -> Void)?
     var onOpenExternalURL: ((String) -> Void)?
+    var onCheckUpdates: (() -> Void)?
+    var onInstallUpdate: (() -> Void)?
 
     override init() {
         super.init()
@@ -185,6 +187,15 @@ final class SettingsWindow: NSObject, WKScriptMessageHandler, WKNavigationDelega
         }
     }
 
+    func selectTab(_ tab: String) {
+        DispatchQueue.main.async {
+            guard self.isLoaded else { return }
+            let safeTab = (tab == "general") ? "general" : "models"
+            let js = "window.SoftdiveSettings && window.SoftdiveSettings.switchTab && window.SoftdiveSettings.switchTab('\(safeTab)');"
+            self.webView.evaluateJavaScript(js, completionHandler: nil)
+        }
+    }
+
     // MARK: - WKNavigationDelegate
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
@@ -241,6 +252,10 @@ final class SettingsWindow: NSObject, WKScriptMessageHandler, WKNavigationDelega
                 if let urlStr = body["url"] as? String {
                     self.onOpenExternalURL?(urlStr)
                 }
+            case "check_updates":
+                self.onCheckUpdates?()
+            case "install_update":
+                self.onInstallUpdate?()
             default:
                 break
             }

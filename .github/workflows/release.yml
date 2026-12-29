@@ -1,0 +1,68 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v0.5.0)"
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: macos-14
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Typecheck & test
+        run: |
+          bun run typecheck
+          bun test
+
+      - name: Determine version
+        id: ver
+        run: |
+          if [ -n "${{ github.event.inputs.tag }}" ]; then
+            TAG="${{ github.event.inputs.tag }}"
+          else
+            TAG="${GITHUB_REF_NAME}"
+          fi
+          echo "tag=${TAG}" >> "${GITHUB_OUTPUT}"
+          echo "version=${TAG#v}" >> "${GITHUB_OUTPUT}"
+
+      - name: Build universal macOS app bundle
+        env:
+          SOFTDIVE_UNIVERSAL: "1"
+          SOFTDIVE_VERSION: ${{ steps.ver.outputs.version }}
+          SOFTDIVE_SIGN_IDENTITY: "-"
+        run: |
+          chmod +x macos/build.sh
+          ./macos/build.sh
+
+      - name: Package zip and SHA-256 checksum
+        run: |
+          ditto -c -k --sequesterRsrc --keepParent macos/build/Softdive.app Softdive-macos-universal.zip
+          shasum -a 256 Softdive-macos-universal.zip > Softdive-macos-universal.zip.sha256
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.ver.outputs.tag }}
+          make_latest: true
+          generate_release_notes: true
+          files: |
+            Softdive-macos-universal.zip
+            Softdive-macos-universal.zip.sha256

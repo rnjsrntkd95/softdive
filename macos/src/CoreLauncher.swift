@@ -82,42 +82,53 @@ final class CoreLauncher {
         return nil
     }
 
-    private func findCoreDirectory() -> URL? {
+    private func findCoreTarget() -> (dir: URL, entry: String)? {
         let fm = FileManager.default
-        var candidates: [URL] = []
+
         if let envDir = ProcessInfo.processInfo.environment["SOFTDIVE_CORE_DIR"], !envDir.isEmpty {
-            candidates.append(URL(fileURLWithPath: envDir))
+            let dir = URL(fileURLWithPath: envDir)
+            if fm.fileExists(atPath: dir.appendingPathComponent("src/index.ts").path) {
+                return (dir, "src/index.ts")
+            }
+            if fm.fileExists(atPath: dir.appendingPathComponent("index.js").path) {
+                return (dir, "index.js")
+            }
         }
+
         let relativeCore = Bundle.main.bundleURL
             .deletingLastPathComponent()
             .deletingLastPathComponent()
             .deletingLastPathComponent()
             .appendingPathComponent("core")
-        candidates.append(relativeCore)
-        candidates.append(URL(fileURLWithPath: "\(NSHomeDirectory())/IdeaProjects/smallstudio/softdive/core"))
+        if fm.fileExists(atPath: relativeCore.appendingPathComponent("src/index.ts").path) {
+            return (relativeCore, "src/index.ts")
+        }
 
-        for dir in candidates {
-            let entry = dir.appendingPathComponent("src/index.ts").path
-            if fm.fileExists(atPath: entry) {
-                return dir
+        if let bundledCore = Bundle.main.resourceURL?.appendingPathComponent("core") {
+            if fm.fileExists(atPath: bundledCore.appendingPathComponent("index.js").path) {
+                return (bundledCore, "index.js")
+            }
+            if fm.fileExists(atPath: bundledCore.appendingPathComponent("src/index.ts").path) {
+                return (bundledCore, "src/index.ts")
             }
         }
+
         return nil
     }
 
     private func spawnCoreProcess() -> Bool {
-        guard let bunPath = findBunExecutable(), let coreDir = findCoreDirectory() else {
+        guard let bunPath = findBunExecutable(), let target = findCoreTarget() else {
             return false
         }
 
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: bunPath)
         if bunPath == "/usr/bin/env" {
-            proc.arguments = ["bun", "run", "src/index.ts"]
+            proc.arguments = ["bun", "run", target.entry]
         } else {
-            proc.arguments = ["run", "src/index.ts"]
+            proc.arguments = ["run", target.entry]
         }
-        proc.currentDirectoryURL = coreDir
+        proc.currentDirectoryURL = target.dir
 
         var env = ProcessInfo.processInfo.environment
         let extraPath = "\(NSHomeDirectory())/.bun/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"

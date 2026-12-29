@@ -19,6 +19,15 @@
 
 ## 설치 및 업데이트
 
+릴리즈 설치 (릴리즈 태그 발행 후):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/rnjsrntkd95/softdive/main/scripts/install-release.sh | bash
+open /Applications/Softdive.app
+```
+
+소스 빌드 설치:
+
 ```bash
 git clone https://github.com/rnjsrntkd95/softdive.git
 cd softdive
@@ -27,9 +36,9 @@ bun run install:mac
 open /Applications/Softdive.app
 ```
 
-`bun run install:mac`은 로그인 키체인에 로컬 서명 인증서를 1회 생성(최초 Touch ID 또는 비밀번호 확인)한 뒤 `/Applications/Softdive.app`에 설치합니다.
+두 방식 모두 로그인 키체인에 로컬 서명 인증서를 1회 생성해 업데이트 후에도 macOS 권한(손쉬운 사용 · 화면 기록 · 마이크)이 유지됩니다.
 
-업데이트 시에는 아래 명령을 실행하면 macOS 권한(손쉬운 사용 · 화면 기록 · 마이크)이 유지됩니다.
+업데이트는 메뉴바의 **업데이트 확인…** 또는 **설정 → 일반**에서 바로 진행하거나, 소스 설치 사용자는 아래 명령을 실행하세요.
 
 ```bash
 git pull && bun install && bun run install:mac

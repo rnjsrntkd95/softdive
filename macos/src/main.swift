@@ -7,6 +7,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusSummaryItem: NSMenuItem!
     private var stopMenuItem: NSMenuItem!
     private var settingsMenuItem: NSMenuItem!
+    private var updateMenuItem: NSMenuItem!
     private var quitMenuItem: NSMenuItem!
 
     private enum PrefKey {
@@ -18,6 +19,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private let coreLauncher = CoreLauncher()
+    private let updateManager = UpdateManager()
+    private var updateCheckTimer: Timer?
     private let overlay = OverlayHUD()
     private let presencePanel = PresencePanel()
     private let settingsWindow = SettingsWindow()
@@ -123,6 +126,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             name: NSApplication.didChangeScreenParametersNotification,
             object: nil
         )
+
+        updateManager.onStateChanged = { [weak self] in
+            self?.syncUpdateUI()
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 4.0) { [weak self] in
+            self?.updateManager.checkForUpdates(userInitiated: false)
+        }
+        updateCheckTimer = Timer.scheduledTimer(withTimeInterval: 86400, repeats: true) { [weak self] _ in
+            self?.updateManager.checkForUpdates(userInitiated: false)
+        }
     }
 
     func applicationDidBecomeActive(_ notification: Notification) {
@@ -138,6 +151,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        updateCheckTimer?.invalidate()
+        updateCheckTimer = nil
         stopHotkeyMonitors()
         audioEngine.stopAll()
         killSwitch.stop()
@@ -196,6 +211,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if settingsMenuItem != nil {
             settingsMenuItem.title = L("Settings...", "설정...")
         }
+        syncUpdateUI()
         if quitMenuItem != nil {
             quitMenuItem.title = L("Quit", "종료")
         }
@@ -298,6 +314,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         settingsMenuItem = NSMenuItem(title: L("Settings...", "설정..."), action: #selector(openSettingsWindow), keyEquivalent: ",")
         settingsMenuItem.target = self
         menu.addItem(settingsMenuItem)
+
+        updateMenuItem = NSMenuItem(title: L("Check for Updates...", "업데이트 확인..."), action: #selector(checkUpdatesFromMenu), keyEquivalent: "")
+        updateMenuItem.target = self
+        menu.addItem(updateMenuItem)
 
         quitMenuItem = NSMenuItem(title: L("Quit", "종료"), action: #selector(quitApp), keyEquivalent: "q")
         quitMenuItem.target = self
@@ -428,6 +448,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         settingsWindow.onOpenPermission = { [weak self] target in
             self?.handlePermissionAction(target)
         }
+        settingsWindow.onCheckUpdates = { [weak self] in
+            self?.updateManager.checkForUpdates(userInitiated: true)
+        }
+        settingsWindow.onInstallUpdate = { [weak self] in
+            self?.updateManager.installUpdate(onBeforeTerminate: {
+                self?.coreLauncher.stopOwnedCoreIfNeeded()
+            })
+        }
     }
 
     private func handlePermissionAction(_ target: String) {
@@ -536,7 +564,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             "languagePreference": uiLanguagePref,
             "permAx": axSensor.isAccessibilityTrusted(prompt: false),
             "permScreen": CGPreflightScreenCaptureAccess(),
-            "permMic": micStr
+            "permMic": micStr,
+            "update": updateManager.stateDict()
         ]
         settingsWindow.render(state: state)
     }
@@ -1677,10 +1706,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    private func syncUpdateUI() {
+        DispatchQueue.main.async {
+            if self.updateMenuItem != nil {
+                if self.updateManager.status == .available, !self.updateManager.latestVersion.isEmpty {
+                    let v = self.updateManager.latestVersion
+                    self.updateMenuItem.title = self.L("Update Available (v\(v))...", "업데이트 가능 (v\(v))...")
+                } else {
+                    self.updateMenuItem.title = self.L("Check for Updates...", "업데이트 확인...")
+                }
+            }
+            if self.settingsWindow.isVisible {
+                self.pushSettingsState()
+            }
+        }
+    }
+
     // MARK: - Menu Selectors
 
     @objc private func openSettingsWindow() {
         settingsWindow.show()
+    }
+
+    @objc private func checkUpdatesFromMenu() {
+        settingsWindow.show()
+        settingsWindow.selectTab("general")
+        let st = updateManager.status
+        if st != .available && st != .downloading && st != .installing {
+            updateManager.checkForUpdates(userInitiated: true)
+        }
     }
 
     @objc private func stopFromMenu() {

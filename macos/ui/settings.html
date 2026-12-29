@@ -943,6 +943,18 @@
               </div>
             </div>
           </div>
+          <div class="card padded" style="margin-top: 8px;">
+            <div class="row" style="padding-top: 2px; padding-bottom: 2px;">
+              <div class="row-label-group">
+                <span class="row-label" data-i18n="updateTitle">소프트웨어 업데이트</span>
+                <span class="row-sub" style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                  <span id="updateStatusText">v0.4.0</span>
+                  <button id="btnReleaseNotes" class="btn-link" type="button" style="display:none; padding:1px 4px; font-size:11px;" data-i18n="releaseNotes">릴리즈 노트 ↗</button>
+                </span>
+              </div>
+              <button id="btnUpdateAction" class="btn btn-subtle" type="button" data-i18n="updateCheck">업데이트 확인</button>
+            </div>
+          </div>
         </div>
       </section>
     </main>
@@ -995,6 +1007,17 @@
           requestPerm: "권한 요청",
           permHelp: "이미 켜져 있는데 반영되지 않으면 목록에서 '-'로 지운 뒤 다시 추가하고 재시작해 주세요.",
           relaunch: "앱 재시작",
+          updateTitle: "소프트웨어 업데이트",
+          updateCheck: "업데이트 확인",
+          updateChecking: "확인 중…",
+          updateNow: "지금 업데이트",
+          updateOpenRelease: "다운로드 열기",
+          updateDownloading: "다운로드 중…",
+          updateInstalling: "설치 중…",
+          updateUpToDate: "최신 버전입니다",
+          updateAvailablePrefix: "업데이트 가능",
+          updateErrorPrefix: "확인 실패",
+          releaseNotes: "릴리즈 노트 ↗",
           scSpeak: "말하기",
           scStop: "중단",
           effortHeader: "추론 깊이",
@@ -1089,6 +1112,17 @@
           requestPerm: "Request",
           permHelp: "If already enabled but not detected, remove it with '-' and add it back, then relaunch.",
           relaunch: "Relaunch App",
+          updateTitle: "Software Updates",
+          updateCheck: "Check",
+          updateChecking: "Checking…",
+          updateNow: "Update Now",
+          updateOpenRelease: "Open Release",
+          updateDownloading: "Downloading…",
+          updateInstalling: "Installing…",
+          updateUpToDate: "Up to date",
+          updateAvailablePrefix: "Update available",
+          updateErrorPrefix: "Check failed",
+          releaseNotes: "Release notes ↗",
           scSpeak: "Speak",
           scStop: "Stop",
           effortHeader: "Reasoning Effort",
@@ -1168,6 +1202,7 @@
           ? tr("savedMask") + currentState.liveKeyMask
           : tr("pasteKey");
         applyPermissions(currentState);
+        applyUpdateState(currentState.update);
       }
       function effortLabel(eff) {
         return (I18N[currentLang].efforts && I18N[currentLang].efforts[eff]) || eff;
@@ -1860,6 +1895,54 @@
         syncPermissionDisclosure();
       }
 
+      function applyUpdateState(u) {
+        var statusEl = document.getElementById("updateStatusText");
+        var notesBtn = document.getElementById("btnReleaseNotes");
+        var actionBtn = document.getElementById("btnUpdateAction");
+        if (!statusEl || !actionBtn || !notesBtn) return;
+
+        var info = u || { status: "idle", currentVersion: "0.4.0", latestVersion: "", releaseUrl: "", hasAsset: false, errorMessage: "" };
+        var cur = "v" + (info.currentVersion || "0.4.0");
+        var latest = info.latestVersion ? ("v" + info.latestVersion) : "";
+
+        notesBtn.style.display = info.releaseUrl ? "inline-flex" : "none";
+        notesBtn.setAttribute("data-url", info.releaseUrl || "");
+
+        actionBtn.disabled = false;
+        actionBtn.className = "btn btn-subtle";
+
+        if (info.status === "checking") {
+          statusEl.textContent = cur + " · " + tr("updateChecking");
+          actionBtn.textContent = tr("updateChecking");
+          actionBtn.disabled = true;
+        } else if (info.status === "downloading") {
+          statusEl.textContent = cur + (latest ? " → " + latest : "") + " · " + tr("updateDownloading");
+          actionBtn.textContent = tr("updateDownloading");
+          actionBtn.disabled = true;
+        } else if (info.status === "installing") {
+          statusEl.textContent = cur + (latest ? " → " + latest : "") + " · " + tr("updateInstalling");
+          actionBtn.textContent = tr("updateInstalling");
+          actionBtn.disabled = true;
+        } else if (info.status === "available") {
+          statusEl.textContent = cur + " → " + latest + " · " + tr("updateAvailablePrefix");
+          if (info.hasAsset) {
+            actionBtn.className = "btn btn-primary";
+            actionBtn.textContent = tr("updateNow");
+          } else {
+            actionBtn.textContent = tr("updateOpenRelease");
+          }
+        } else if (info.status === "up_to_date") {
+          statusEl.textContent = cur + " · " + tr("updateUpToDate");
+          actionBtn.textContent = tr("updateCheck");
+        } else if (info.status === "error") {
+          statusEl.textContent = cur + " · " + tr("updateErrorPrefix") + (info.errorMessage ? ": " + info.errorMessage : "");
+          actionBtn.textContent = tr("updateCheck");
+        } else {
+          statusEl.textContent = cur;
+          actionBtn.textContent = tr("updateCheck");
+        }
+      }
+
       function switchTab(tab) {
         var isModels = tab === "models";
         document.getElementById("tabBtnModels").classList.toggle("active", isModels);
@@ -1888,6 +1971,7 @@
           setSwitch("toggleInputLock", s.inputLock !== false);
 
           applyPermissions(s);
+          applyUpdateState(s.update);
           // Update voice row & provider list without clobbering open popovers
           renderProviders(false);
         },
@@ -2124,6 +2208,22 @@
       });
       document.getElementById("btnRelaunch").addEventListener("click", function () {
         post({ type: "relaunch" });
+      });
+      document.getElementById("btnReleaseNotes").addEventListener("click", function () {
+        var u = this.getAttribute("data-url");
+        if (u) post({ type: "open_url", url: u });
+      });
+      document.getElementById("btnUpdateAction").addEventListener("click", function () {
+        var info = currentState.update || {};
+        if (info.status === "available") {
+          if (info.hasAsset) {
+            post({ type: "install_update" });
+          } else if (info.releaseUrl) {
+            post({ type: "open_url", url: info.releaseUrl });
+          }
+          return;
+        }
+        post({ type: "check_updates" });
       });
 
       applyLanguage(currentLang, "auto");

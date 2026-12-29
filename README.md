@@ -19,6 +19,15 @@
 
 ## Install
 
+Prebuilt release (recommended once a release tag is published):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/rnjsrntkd95/softdive/main/scripts/install-release.sh | bash
+open /Applications/Softdive.app
+```
+
+From source:
+
 ```bash
 git clone https://github.com/rnjsrntkd95/softdive.git
 cd softdive
@@ -27,9 +36,9 @@ bun run install:mac
 open /Applications/Softdive.app
 ```
 
-`bun run install:mac` creates a one-time local code-signing cert in your login keychain (macOS asks once via Touch ID or password), builds `Softdive.app`, and installs it to `/Applications`.
+Both installers set up a one-time local code-signing cert in your login keychain so macOS permissions stay intact across updates.
 
-Update later without losing macOS permissions:
+To update later, use **Check for Updates…** in the menu bar or **Settings → General**, or run:
 
 ```bash
 git pull && bun install && bun run install:mac

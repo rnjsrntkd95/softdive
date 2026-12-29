@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { KeepAwakeGuard } from "./awake.ts";
 import { BudgetTracker } from "./budget.ts";
@@ -55,7 +56,9 @@ export function startSoftdiveServer(
   });
   const benchPath = resolve(import.meta.dir, "../../tools/precision-bench.html");
   const voicePath = resolve(import.meta.dir, "../../tools/voice-console.html");
-  const mcpBridgePath = resolve(import.meta.dir, "./mcp-bridge.ts");
+  const mcpBridgeTs = resolve(import.meta.dir, "./mcp-bridge.ts");
+  const mcpBridgeJs = resolve(import.meta.dir, "./mcp-bridge.js");
+  const mcpBridgePath = existsSync(mcpBridgeTs) ? mcpBridgeTs : mcpBridgeJs;
 
   const providerManager = new ProviderManager({
     mockMode: config.mockMode,
