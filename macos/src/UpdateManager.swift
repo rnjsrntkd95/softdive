@@ -159,9 +159,9 @@ final class UpdateManager {
         URLSession.shared.dataTask(with: req) { [weak self] data, response, error in
             guard let self = self else { return }
 
-            if let error = error {
+            if error != nil {
                 if userInitiated {
-                    self.updateState(status: .error, errorMessage: error.localizedDescription)
+                    self.updateState(status: .error, errorMessage: "try_again")
                 } else {
                     self.updateState(status: .idle, errorMessage: "")
                 }
@@ -170,7 +170,7 @@ final class UpdateManager {
 
             guard let http = response as? HTTPURLResponse else {
                 if userInitiated {
-                    self.updateState(status: .error, errorMessage: "Invalid server response")
+                    self.updateState(status: .error, errorMessage: "try_again")
                 } else {
                     self.updateState(status: .idle, errorMessage: "")
                 }
@@ -192,7 +192,7 @@ final class UpdateManager {
 
             guard http.statusCode == 200 else {
                 if userInitiated {
-                    self.updateState(status: .error, errorMessage: "GitHub HTTP \(http.statusCode)")
+                    self.updateState(status: .error, errorMessage: "try_again")
                 } else {
                     self.updateState(status: .idle, errorMessage: "")
                 }
@@ -323,19 +323,19 @@ final class UpdateManager {
         URLSession.shared.downloadTask(with: req) { [weak self] tempFileUrl, response, error in
             guard let self = self else { return }
 
-            if let error = error {
+            if error != nil {
                 try? fm.removeItem(at: tempDir)
-                self.updateState(status: .error, errorMessage: error.localizedDescription)
+                self.updateState(status: .error, errorMessage: "try_again")
                 return
             }
             if let http = response as? HTTPURLResponse, http.statusCode != 200 {
                 try? fm.removeItem(at: tempDir)
-                self.updateState(status: .error, errorMessage: "Download HTTP \(http.statusCode)")
+                self.updateState(status: .error, errorMessage: "try_again")
                 return
             }
             guard let tempFileUrl = tempFileUrl else {
                 try? fm.removeItem(at: tempDir)
-                self.updateState(status: .error, errorMessage: "Empty download")
+                self.updateState(status: .error, errorMessage: "try_again")
                 return
             }
 
@@ -373,17 +373,17 @@ final class UpdateManager {
         req.setValue("Softdive/\(currentVersion)", forHTTPHeaderField: "User-Agent")
 
         URLSession.shared.dataTask(with: req) { data, response, error in
-            if let error = error {
-                completion(false, "Checksum fetch failed: \(error.localizedDescription)")
+            if error != nil {
+                completion(false, "try_again")
                 return
             }
             if let http = response as? HTTPURLResponse, http.statusCode != 200 {
-                completion(false, "Checksum HTTP \(http.statusCode)")
+                completion(false, "try_again")
                 return
             }
             guard let data = data,
                   let text = String(data: data, encoding: .utf8) else {
-                completion(false, "Invalid checksum file")
+                completion(false, "checksum_mismatch")
                 return
             }
             let expected = text
@@ -392,13 +392,13 @@ final class UpdateManager {
                 .first
                 .map { String($0).lowercased() } ?? ""
             guard expected.count == 64 else {
-                completion(false, "Malformed SHA-256 checksum")
+                completion(false, "checksum_mismatch")
                 return
             }
 
             let actualRes = UpdateManager.runCommand("/usr/bin/shasum", ["-a", "256", zipPath])
             guard actualRes.exitCode == 0 else {
-                completion(false, "Failed to compute SHA-256")
+                completion(false, "checksum_mismatch")
                 return
             }
             let actual = actualRes.stdout
@@ -409,7 +409,7 @@ final class UpdateManager {
             if actual == expected {
                 completion(true, nil)
             } else {
-                completion(false, "SHA-256 checksum mismatch")
+                completion(false, "checksum_mismatch")
             }
         }.resume()
     }

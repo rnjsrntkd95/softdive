@@ -1254,6 +1254,8 @@
           updateUpToDate: "최신 버전입니다",
           updateAvailablePrefix: "업데이트 가능",
           updateErrorPrefix: "확인 실패",
+          updateTryAgain: "잠시 후 다시 시도해 주세요",
+          updateChecksumFail: "파일 검증 실패 · 잠시 후 다시 시도해 주세요",
           releaseNotes: "릴리즈 노트 ↗",
           obTitle: "시작 설정",
           obStep1Title: "macOS 권한 허용",
@@ -1370,6 +1372,8 @@
           updateUpToDate: "Up to date",
           updateAvailablePrefix: "Update available",
           updateErrorPrefix: "Check failed",
+          updateTryAgain: "Please try again in a moment",
+          updateChecksumFail: "Verification failed · try again shortly",
           releaseNotes: "Release notes ↗",
           obTitle: "Getting Started",
           obStep1Title: "Allow macOS Permissions",
@@ -2274,7 +2278,13 @@
           statusEl.textContent = cur + " · " + tr("updateUpToDate");
           actionBtn.textContent = tr("updateCheck");
         } else if (info.status === "error") {
-          statusEl.textContent = cur + " · " + tr("updateErrorPrefix") + (info.errorMessage ? ": " + info.errorMessage : "");
+          if (!info.errorMessage || info.errorMessage === "try_again") {
+            statusEl.textContent = cur + " · " + tr("updateTryAgain");
+          } else if (info.errorMessage === "checksum_mismatch") {
+            statusEl.textContent = cur + " · " + tr("updateChecksumFail");
+          } else {
+            statusEl.textContent = cur + " · " + tr("updateErrorPrefix") + ": " + info.errorMessage;
+          }
           actionBtn.textContent = tr("updateCheck");
         } else {
           statusEl.textContent = cur;
