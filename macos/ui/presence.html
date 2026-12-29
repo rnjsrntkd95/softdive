@@ -24,16 +24,16 @@
       display: flex;
       justify-content: center;
       align-items: flex-start;
-      padding-top: 10px;
+      padding-top: 0;
       box-sizing: border-box;
       pointer-events: none;
     }
 
-    /* Wordless Liquid Glass Sphere Assembly */
+    /* Wordless Liquid Glass Sphere Assembly (fixed 80px height => center y=40px in ALL states) */
     .orb-wrap {
       position: relative;
       width: 112px;
-      height: 96px;
+      height: 80px;
       display: flex;
       align-items: center;
       justify-content: center;
@@ -227,11 +227,7 @@
                   transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
     }
 
-    /* Condensed 28x28 Liquid Glass Micro-Orb (same radial material, zero jump into approval) */
-    .orb-wrap.acting {
-      height: 36px;
-    }
-
+    /* Condensed 28x28 Liquid Glass Micro-Orb (same center y=40px across all states) */
     .orb-wrap.acting .orb {
       width: 28px;
       height: 28px;
@@ -247,7 +243,6 @@
     }
 
     .orb-wrap.acting.approval-pinned {
-      height: 36px;
       transform: scale(1) translateY(0);
     }
 
@@ -265,7 +260,7 @@
     }
 
     .approval-card.with-bar {
-      top: 52px;
+      top: 66px;
     }
 
     /* Unified macOS Frosted Liquid Glass Approval Card */
@@ -467,7 +462,7 @@
     /* Frosted Liquid Glass live caption pill under orb / micro-orb / result */
     .caption-pill {
       position: absolute;
-      top: 52px;
+      top: 66px;
       max-width: 364px;
       padding: 6px 12px;
       box-sizing: border-box;
@@ -498,11 +493,11 @@
     }
 
     .caption-pill.under-orb {
-      top: 108px;
+      top: 88px;
     }
 
     .caption-pill.under-empty-orb {
-      top: 94px;
+      top: 77px;
     }
 
     .caption-pill.visible {
@@ -944,8 +939,8 @@
           ring1.style.transform = "scale(1.16)";
           ring2.style.opacity = "0";
         } else {
-          var r1Scale = 1.06 + energy * 0.36 + pulse * 0.09;
-          var r2Scale = 1.14 + energy * 0.46 + (1 - pulse) * 0.10;
+          var r1Scale = 1.04 + energy * 0.28 + pulse * 0.06;
+          var r2Scale = 1.12 + energy * 0.28 + (1 - pulse) * 0.06;
           ring1.style.opacity = (0.48 + energy * 0.44).toFixed(3);
           ring1.style.transform = "scale(" + r1Scale.toFixed(3) + ")";
           ring2.style.opacity = (0.28 + energy * 0.36).toFixed(3);
