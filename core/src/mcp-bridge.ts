@@ -110,7 +110,7 @@ export const SOFTDIVE_MCP_TOOLS = [
   {
     name: "browser_dom_act",
     description:
-      "Inspect or operate the active ego lite browser page via structured DOM text (zero screenshots, fastest and lowest quota usage).",
+      "Inspect or operate the active app via structured text (ego lite web DOM, or macOS Accessibility UI tree in Chrome, Safari, and native apps). Supports clicking/filling by `ref` (@e1/@a1) or `matchText` with zero screenshots.",
     inputSchema: {
       type: "object",
       properties: {

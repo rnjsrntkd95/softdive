@@ -65,6 +65,7 @@ struct CoreMessage: Decodable {
     let y: Double?
     let width: Double?
     let height: Double?
+    let maxElements: Int?
     let intent: String?
     let shapes: [OverlayShape]?
     // execute_action
@@ -133,6 +134,28 @@ struct AXInspectResultPayload: Encodable {
     let title: String
     let label: String
     let windowId: String
+    let available: Bool
+}
+
+struct AXTreeElementPayload: Encodable {
+    let ref: String
+    let role: String
+    let title: String
+    let value: String?
+    let x: Double
+    let y: Double
+    let width: Double
+    let height: Double
+    let enabled: Bool?
+}
+
+struct AXTreeResultPayload: Encodable {
+    let type = "ax_tree_result"
+    let requestId: String
+    let appName: String
+    let windowTitle: String
+    let windowId: String
+    let elements: [AXTreeElementPayload]
     let available: Bool
 }
 

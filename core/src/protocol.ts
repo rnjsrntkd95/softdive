@@ -73,6 +73,18 @@ export interface AXElementInfo {
   available: boolean;
 }
 
+export interface AXTreeElement {
+  ref: string;
+  role: string;
+  title: string;
+  value?: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  enabled?: boolean;
+}
+
 // Shell -> Core messages
 export type ShellToCoreMessage =
   | {
@@ -123,6 +135,15 @@ export type ShellToCoreMessage =
       available: boolean;
     }
   | {
+      type: "ax_tree_result";
+      requestId: string;
+      appName: string;
+      windowTitle: string;
+      windowId: string;
+      elements: AXTreeElement[];
+      available: boolean;
+    }
+  | {
       type: "action_result";
       requestId: string;
       ok: boolean;
@@ -164,6 +185,11 @@ export type CoreToShellMessage =
       requestId: string;
       x: number;
       y: number;
+    }
+  | {
+      type: "ax_tree";
+      requestId: string;
+      maxElements?: number;
     }
   | {
       type: "overlay_show";

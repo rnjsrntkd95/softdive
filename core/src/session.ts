@@ -33,6 +33,7 @@ import {
 import { ensurePngBase64 } from "./image.ts";
 import type {
   AXElementInfo,
+  AXTreeElement,
   ActionParams,
   ActionType,
   CoreToShellMessage,
@@ -469,6 +470,17 @@ export class TaskSession {
     string,
     PendingRequest<Extract<ShellToCoreMessage, { type: "ax_inspect_result" }>>
   >();
+  private pendingAXTree = new Map<
+    string,
+    PendingRequest<Extract<ShellToCoreMessage, { type: "ax_tree_result" }>>
+  >();
+  private lastAxTree: {
+    appName: string;
+    windowTitle: string;
+    windowId: string;
+    elements: AXTreeElement[];
+    capturedAt: number;
+  } | null = null;
   private pendingActions = new Map<
     string,
     PendingRequest<Extract<ShellToCoreMessage, { type: "action_result" }>>
@@ -851,6 +863,9 @@ export class TaskSession {
       case "ax_inspect_result":
         this.resolvePending(this.pendingAX, msg.requestId, msg);
         break;
+      case "ax_tree_result":
+        this.resolvePending(this.pendingAXTree, msg.requestId, msg);
+        break;
       case "action_result":
         this.resolvePending(this.pendingActions, msg.requestId, msg);
         break;
@@ -923,6 +938,7 @@ export class TaskSession {
     const err = new Error(`Replaced by new task: ${reason}`);
     this.rejectAll(this.pendingScreenshots, err);
     this.rejectAll(this.pendingAX, err);
+    this.rejectAll(this.pendingAXTree, err);
     this.rejectAll(this.pendingActions, err);
     this.rejectAll(this.pendingApprovals, err);
     this.send({ type: "overlay_clear" });
@@ -941,6 +957,7 @@ export class TaskSession {
     const err = new Error(`Aborted by kill switch: ${reason}`);
     this.rejectAll(this.pendingScreenshots, err);
     this.rejectAll(this.pendingAX, err);
+    this.rejectAll(this.pendingAXTree, err);
     this.rejectAll(this.pendingActions, err);
     this.rejectAll(this.pendingApprovals, err);
 
@@ -1096,6 +1113,116 @@ export class TaskSession {
       windowId: res.windowId,
       available: res.available,
     };
+  }
+
+  private async captureAxTree(
+    maxElements = 90,
+    timeoutMs = 1_500,
+  ): Promise<{
+    appName: string;
+    windowTitle: string;
+    windowId: string;
+    elements: AXTreeElement[];
+    available: boolean;
+  }> {
+    try {
+      const requestId = this.nextRequestId("axtree");
+      const promise = this.waitForResponse(
+        this.pendingAXTree,
+        requestId,
+        timeoutMs,
+        "ax_tree_result",
+      );
+      this.send({ type: "ax_tree", requestId, maxElements });
+      const res = await promise;
+      if (res.available) {
+        this.lastAxTree = {
+          appName: res.appName,
+          windowTitle: res.windowTitle,
+          windowId: res.windowId,
+          elements: res.elements,
+          capturedAt: Date.now(),
+        };
+      }
+      return {
+        appName: res.appName,
+        windowTitle: res.windowTitle,
+        windowId: res.windowId,
+        elements: res.elements,
+        available: res.available,
+      };
+    } catch {
+      return {
+        appName: "",
+        windowTitle: "",
+        windowId: "",
+        elements: [],
+        available: false,
+      };
+    }
+  }
+
+  private formatAxTreeForPrompt(tree: {
+    appName: string;
+    windowTitle: string;
+    elements: AXTreeElement[];
+  }): string {
+    const header = tree.windowTitle
+      ? `[UI Tree] ${tree.appName} — ${tree.windowTitle}`
+      : `[UI Tree] ${tree.appName}`;
+    const lines: string[] = [header, `## Interactive Elements (${tree.elements.length})`];
+    for (const el of tree.elements) {
+      const parts: string[] = [`${el.ref} ${el.role}`];
+      if (el.title) parts.push(`"${el.title}"`);
+      if (el.value) parts.push(`val="${el.value}"`);
+      if (el.enabled === false) parts.push("(disabled)");
+      parts.push(`(${Math.round(el.x)}, ${Math.round(el.y)})`);
+      lines.push(parts.join(" "));
+    }
+    return lines.join("\n");
+  }
+
+  private resolveAxTreeElement(
+    action: DomAction,
+    elements: AXTreeElement[],
+  ): AXTreeElement | undefined {
+    if (action.ref) {
+      const byRef = elements.find((e) => e.ref === action.ref);
+      if (byRef) return byRef;
+    }
+    const rawQuery = (action.matchText ?? "").trim().toLowerCase();
+    if (!rawQuery) return undefined;
+    const roleFilter = (action.matchRole ?? "any").toLowerCase();
+    const roleMatches = (role: string): boolean => {
+      if (!roleFilter || roleFilter === "any") return true;
+      if (roleFilter === "input" || roleFilter === "search") {
+        return role === "textfield" || role === "secure_textfield" || role === "textarea";
+      }
+      if (roleFilter === "button") {
+        return role === "button" || role === "tab" || role === "menuitem";
+      }
+      if (roleFilter === "link") return role === "link";
+      if (roleFilter === "select") return role === "select" || role === "checkbox" || role === "radio";
+      return true;
+    };
+    const pool = elements.filter((e) => roleMatches(e.role));
+    const exact = pool.find((e) => e.title.trim().toLowerCase() === rawQuery);
+    if (exact) return exact;
+    return pool.find((e) => e.title.toLowerCase().includes(rawQuery));
+  }
+
+  private isBrowserAppName(appName: string): boolean {
+    const low = appName.toLowerCase();
+    return (
+      low.includes("chrome") ||
+      low.includes("safari") ||
+      low.includes("brave") ||
+      low.includes("arc") ||
+      low.includes("edge") ||
+      low.includes("firefox") ||
+      low.includes("whale") ||
+      low.includes("vivaldi")
+    );
   }
 
   private async requestApproval(
@@ -3614,27 +3741,41 @@ export class TaskSession {
           ...(this.knownDisplays.length > 0 ? { displays: this.knownDisplays } : {}),
         };
         let domText: string | undefined;
-        if (
-          this.isHybridDomEnabled() &&
-          this.domBridge &&
-          (await this.domBridge.isAvailable(shot.activeApp))
-        ) {
-          try {
-            const snap = await this.domBridge.captureSnapshot({ allowAutoCreate: false });
-            domText = formatDomSnapshotForPrompt(snap);
-            if (preferDom && !snap.hasInteractiveCanvas) {
-              return {
-                ok: true,
-                activeApp: shot.activeApp,
-                screenWidth: shot.screenWidth,
-                screenHeight: shot.screenHeight,
-                ...displayMeta,
-                domText,
-                steeringNote: this.drainPendingSteeringNote(),
-              };
+        if (this.isHybridDomEnabled()) {
+          if (this.domBridge && (await this.domBridge.isAvailable(shot.activeApp))) {
+            try {
+              const snap = await this.domBridge.captureSnapshot({ allowAutoCreate: false });
+              domText = formatDomSnapshotForPrompt(snap);
+              if (preferDom && !snap.hasInteractiveCanvas) {
+                return {
+                  ok: true,
+                  activeApp: shot.activeApp,
+                  screenWidth: shot.screenWidth,
+                  screenHeight: shot.screenHeight,
+                  ...displayMeta,
+                  domText,
+                  steeringNote: this.drainPendingSteeringNote(),
+                };
+              }
+            } catch {
+              // Fall back to screenshot cleanly
             }
-          } catch {
-            // Fall back to screenshot cleanly
+          } else {
+            const axTree = await this.captureAxTree(90, 1_500);
+            if (axTree.available && axTree.elements.length > 0) {
+              domText = this.formatAxTreeForPrompt(axTree);
+              if (preferDom && axTree.elements.length >= 3) {
+                return {
+                  ok: true,
+                  activeApp: shot.activeApp,
+                  screenWidth: shot.screenWidth,
+                  screenHeight: shot.screenHeight,
+                  ...displayMeta,
+                  domText,
+                  steeringNote: this.drainPendingSteeringNote(),
+                };
+              }
+            }
           }
         }
         return {
@@ -4017,6 +4158,256 @@ export class TaskSession {
     });
   }
 
+  private async executeAxDomAct(opts: {
+    mode: "snapshot" | "act";
+    actions?: DomAction[];
+    risk?: string;
+    riskReason?: string;
+  }): Promise<{
+    ok: boolean;
+    error?: string;
+    summary?: string;
+    collectedText?: string;
+    domText?: string;
+    steeringNote?: string;
+  }> {
+    if (opts.mode === "snapshot") {
+      if (this.activeTaskId !== null && !this.aborted) {
+        this.emitStatus(
+          "running",
+          this.router.getCurrentModel(),
+          this.cliMcpState?.executedActions.length ?? 0,
+          this.t("Reading UI tree", "화면 요소 읽는 중"),
+        );
+      }
+      const tree = await this.captureAxTree(90, 1_500);
+      if (!tree.available) {
+        return {
+          ok: false,
+          error: "Accessibility UI tree is unavailable; use screen_observe and screen_act instead.",
+        };
+      }
+      if (this.domBridge && tree.appName && (await this.domBridge.isAvailable(tree.appName))) {
+        const snap = await this.domBridge.captureSnapshot({ allowAutoCreate: false });
+        return {
+          ok: true,
+          summary: `DOM snapshot: ${snap.title || snap.url}`,
+          domText: formatDomSnapshotForPrompt(snap),
+          steeringNote: this.drainPendingSteeringNote(),
+        };
+      }
+      return {
+        ok: true,
+        summary: `AX UI tree: ${tree.appName}${tree.windowTitle ? ` — ${tree.windowTitle}` : ""} (${tree.elements.length} elements)`,
+        domText: this.formatAxTreeForPrompt(tree),
+        steeringNote: this.drainPendingSteeringNote(),
+      };
+    }
+
+    const actions = opts.actions ?? [];
+    if (this.pendingSteering.length > 0) {
+      const tree = await this.captureAxTree(90, 1_500);
+      return {
+        ok: true,
+        summary: "Skipped stale UI action batch for new user instruction",
+        domText: tree.available ? this.formatAxTreeForPrompt(tree) : undefined,
+        steeringNote: this.drainPendingSteeringNote(),
+      };
+    }
+
+    let tree =
+      this.lastAxTree && Date.now() - this.lastAxTree.capturedAt < 10_000
+        ? { ...this.lastAxTree, available: true }
+        : await this.captureAxTree(90, 1_500);
+
+    if (!tree.available) {
+      return {
+        ok: false,
+        error: "Accessibility UI tree is unavailable; use screen_observe and screen_act instead.",
+      };
+    }
+
+    const hasSecureFill = actions.some((a) => {
+      if (a.op !== "fill") return false;
+      const target = this.resolveAxTreeElement(a, tree.elements);
+      return target?.role === "secure_textfield";
+    });
+    if (opts.risk === "irreversible" || hasSecureFill) {
+      const reason =
+        opts.riskReason?.trim() ||
+        (hasSecureFill
+          ? this.t("Confirm password/credential input", "비밀번호·인증 정보 입력 확인")
+          : this.t("Confirm sensitive UI action", "민감 화면 작업 확인"));
+      this.emitStatus("waiting_approval", this.router.getCurrentModel(), 0, reason);
+      const approved = await this.requestApproval(
+        actions[0]?.intent || this.t("UI action", "화면 조작"),
+        reason,
+        `ax_act (${actions.length})`,
+      );
+      if (!approved) {
+        if (this.cliMcpState?.steeredApproval || this.pendingSteering.length > 0) {
+          if (this.cliMcpState) this.cliMcpState.steeredApproval = false;
+          const fresh = await this.captureAxTree(90, 1_500);
+          return {
+            ok: true,
+            summary: "Previous UI approval cancelled by new user instruction",
+            domText: fresh.available ? this.formatAxTreeForPrompt(fresh) : undefined,
+            steeringNote: this.drainPendingSteeringNote(),
+          };
+        }
+        return {
+          ok: false,
+          error: `User denied action (${reason})`,
+        };
+      }
+      if (!this.aborted && this.pendingSteering.length === 0) {
+        this.emitStatus(
+          "running",
+          this.router.getCurrentModel(),
+          0,
+          this.t("Approved — continuing", "승인됨 - 계속 진행 중"),
+        );
+      }
+    }
+
+    let executed = 0;
+    let failureError: string | undefined;
+    for (let i = 0; i < actions.length; i++) {
+      if (this.aborted) {
+        failureError = `Aborted (${this.abortReason ?? "menu_stop"})`;
+        break;
+      }
+      if (this.pendingSteering.length > 0) {
+        break;
+      }
+      const act = actions[i]!;
+      const label = act.intent?.trim();
+      if (this.activeTaskId !== null && !this.aborted) {
+        this.emitStatus(
+          "running",
+          this.router.getCurrentModel(),
+          executed,
+          label ? truncateInline(label, 44) : this.t("Acting on UI element", "요소 조작 중"),
+        );
+      }
+
+      if (act.op === "wait") {
+        const ms = Math.max(50, Math.min(5000, Math.round(Number(act.durationMs) || 500)));
+        const r = await this.executeAction("wait", { durationMs: ms, intent: act.intent });
+        if (!r.ok) {
+          failureError = r.error || "wait_failed";
+          break;
+        }
+        executed += 1;
+        continue;
+      }
+
+      if (act.op === "press") {
+        const key = (act.key ?? "Return").trim() || "Return";
+        const r = await this.executeAction("key_combo", { keys: key, intent: act.intent });
+        if (!r.ok) {
+          failureError = r.error || "press_failed";
+          break;
+        }
+        executed += 1;
+        continue;
+      }
+
+      if (act.op === "scroll") {
+        const dir = act.direction === "up" ? "up" : "down";
+        const mag = typeof act.amount === "number" && act.amount > 0 ? act.amount : 360;
+        const r = await this.executeAction("scroll", { direction: dir, magnitude: mag, intent: act.intent });
+        if (!r.ok) {
+          failureError = r.error || "scroll_failed";
+          break;
+        }
+        executed += 1;
+        continue;
+      }
+
+      if (act.op === "goto" && act.url) {
+        if (!this.isBrowserAppName(tree.appName)) {
+          failureError = `goto is only supported in browser apps (active: ${tree.appName})`;
+          break;
+        }
+        const focusRes = await this.executeAction("key_combo", { keys: "cmd+l", intent: act.intent });
+        if (!focusRes.ok) {
+          failureError = focusRes.error || "focus_address_bar_failed";
+          break;
+        }
+        const navRes = await this.executeAction("type", {
+          text: act.url,
+          clearBeforeTyping: true,
+          pressEnter: true,
+          intent: act.intent,
+        });
+        if (!navRes.ok) {
+          failureError = navRes.error || "navigate_failed";
+          break;
+        }
+        executed += 1;
+        continue;
+      }
+
+      if (act.op === "click" || act.op === "fill") {
+        const el = this.resolveAxTreeElement(act, tree.elements);
+        if (!el) {
+          failureError = `Element not found in AX UI tree (ref=${act.ref ?? ""}, matchText=${act.matchText ?? ""}). Take a fresh snapshot or use screen_observe/screen_act.`;
+          break;
+        }
+        this.send({
+          type: "overlay_show",
+          x: el.x,
+          y: el.y,
+          width: Math.max(24, Math.min(240, el.width || 36)),
+          height: Math.max(20, Math.min(120, el.height || 36)),
+          intent: act.intent || el.title || act.op,
+          model: this.router.getCurrentModel(),
+          step: i + 1,
+        });
+        if (act.op === "click") {
+          const r = await this.executeAction("click", { x: el.x, y: el.y, intent: act.intent });
+          if (!r.ok) {
+            failureError = r.error || "click_failed";
+            break;
+          }
+        } else {
+          const r = await this.executeAction("type", {
+            x: el.x,
+            y: el.y,
+            text: act.value ?? "",
+            clearBeforeTyping: true,
+            pressEnter: false,
+            intent: act.intent,
+          });
+          if (!r.ok) {
+            failureError = r.error || "fill_failed";
+            break;
+          }
+        }
+        executed += 1;
+        continue;
+      }
+
+      failureError = `Unsupported op '${act.op}' in AX UI mode; use screen_act or ego lite for '${act.op}'.`;
+      break;
+    }
+
+    if (executed > 0 && !this.aborted && this.pendingSteering.length === 0) {
+      await this.waitSettle(this.postActionSettleMs);
+    }
+    const postTree = await this.captureAxTree(90, 1_500);
+    return {
+      ok: !failureError,
+      error: failureError,
+      summary: failureError
+        ? `AX partial ${executed}/${actions.length}: ${failureError}`
+        : `AX executed ${executed}/${actions.length}`,
+      domText: postTree.available ? this.formatAxTreeForPrompt(postTree) : undefined,
+      steeringNote: this.drainPendingSteeringNote(),
+    };
+  }
+
   public async mcpDomAct(opts: {
     mode?: "snapshot" | "act";
     actions?: DomAction[];
@@ -4030,14 +4421,32 @@ export class TaskSession {
     domText?: string;
     steeringNote?: string;
   }> {
-    if (!this.domBridge) {
-      return { ok: false, error: "DOM bridge is not available" };
+    if (!this.isHybridDomEnabled()) {
+      return {
+        ok: false,
+        error: "Fast UI recognition is disabled in Settings; use screen_observe and screen_act instead.",
+      };
     }
     return this.trackMcpOp(async () => {
       try {
         const mode = opts.mode === "act" && Array.isArray(opts.actions) && opts.actions.length > 0
           ? "act"
           : "snapshot";
+
+        const knownApp = this.lastShot?.activeApp || this.lastAxTree?.appName || "";
+        const useEgoDom = Boolean(
+          this.domBridge && knownApp && (await this.domBridge.isAvailable(knownApp)),
+        );
+
+        if (!useEgoDom) {
+          return await this.executeAxDomAct({
+            mode,
+            actions: opts.actions,
+            risk: opts.risk,
+            riskReason: opts.riskReason,
+          });
+        }
+
         if (mode === "snapshot") {
           if (this.activeTaskId !== null && !this.aborted) {
             this.emitStatus(

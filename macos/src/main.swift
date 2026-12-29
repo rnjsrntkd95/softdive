@@ -910,6 +910,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 available: res.available
             ))
 
+        case "ax_tree":
+            guard let reqId = msg.requestId else { return }
+            axSensor.captureTreeSnapshot(maxElements: msg.maxElements ?? 90) { [weak self] res in
+                guard let self = self else { return }
+                self.bridge.send(AXTreeResultPayload(
+                    requestId: reqId,
+                    appName: res.appName,
+                    windowTitle: res.windowTitle,
+                    windowId: res.windowId,
+                    elements: res.elements,
+                    available: res.available
+                ))
+            }
+
         case "overlay_show":
             overlay.showTarget(
                 x: msg.x ?? 0,

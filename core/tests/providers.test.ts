@@ -2593,4 +2593,171 @@ for line in sys.stdin:
     await session.startTask("wait-duration-task", "Wait briefly");
     expect(seenDurations).toEqual([150, 50, 5000, 500]);
   });
+
+  test("mcpDomAct enforces hybridDomEnabled toggle and routes ego vs Chrome/native AX tree", async () => {
+    const dir = makeTmpDir();
+    const config = loadConfig({
+      mockMode: false,
+      apiKey: "",
+      liveApiKey: "",
+      usageFilePath: join(dir, "usage.json"),
+    });
+    const budget = new BudgetTracker({
+      filePath: join(dir, "usage.json"),
+      warnUsd: 30,
+      limitUsd: 35,
+    });
+
+    let hybridEnabled = false;
+    let activeApp = "Google Chrome";
+    let domBridgeCalls = 0;
+    let axTreeCalls = 0;
+    let approvalCalls = 0;
+    const executedActions: Array<{ action: string; x?: number; y?: number; text?: string }> = [];
+
+    const fakeDomBridge = {
+      async isAvailable(app: string) {
+        return app.toLowerCase().includes("ego");
+      },
+      async captureSnapshot() {
+        domBridgeCalls += 1;
+        return {
+          url: "https://example.com",
+          title: "Ego Page",
+          textSummary: "Hello ego",
+          elements: [],
+          hasInteractiveCanvas: false,
+        };
+      },
+      async executeBatch(actions: Array<{ op: string; intent: string }>) {
+        domBridgeCalls += 1;
+        return {
+          ok: true,
+          executed: actions.length,
+          total: actions.length,
+          snapshot: {
+            url: "https://example.com",
+            title: "Ego Page",
+            textSummary: "Updated ego",
+            elements: [],
+            hasInteractiveCanvas: false,
+          },
+        };
+      },
+    };
+
+    let session!: TaskSession;
+    session = new TaskSession({
+      config,
+      provider: new MockComputerUseProvider(),
+      budget,
+      domBridge: fakeDomBridge,
+      isHybridDomEnabled: () => hybridEnabled,
+      postActionSettleMs: 5,
+      send: (msg) => {
+        if (msg.type === "capture_screenshot") {
+          queueMicrotask(() =>
+            session.handleShellMessage({
+              type: "screenshot_result",
+              requestId: msg.requestId,
+              base64Jpeg: "AAAA",
+              frameHash: "h1",
+              activeApp,
+              windowId: "w1",
+              screenWidth: 1440,
+              screenHeight: 900,
+            }),
+          );
+        } else if (msg.type === "ax_tree") {
+          axTreeCalls += 1;
+          queueMicrotask(() =>
+            session.handleShellMessage({
+              type: "ax_tree_result",
+              requestId: msg.requestId,
+              appName: activeApp,
+              windowTitle: "Sign In",
+              windowId: "w1",
+              available: true,
+              elements: [
+                { ref: "@a1", role: "button", title: "검색", x: 320, y: 180, width: 64, height: 32, enabled: true },
+                { ref: "@a2", role: "secure_textfield", title: "비밀번호", x: 400, y: 260, width: 200, height: 36, enabled: true },
+                { ref: "@a3", role: "link", title: "홈", x: 100, y: 80, width: 40, height: 24, enabled: true },
+              ],
+            }),
+          );
+        } else if (msg.type === "execute_action") {
+          executedActions.push({
+            action: msg.action,
+            x: msg.params.x,
+            y: msg.params.y,
+            text: msg.params.text,
+          });
+          queueMicrotask(() =>
+            session.handleShellMessage({
+              type: "action_result",
+              requestId: msg.requestId,
+              ok: true,
+            }),
+          );
+        } else if (msg.type === "request_approval") {
+          approvalCalls += 1;
+          queueMicrotask(() =>
+            session.handleShellMessage({
+              type: "approval_response",
+              requestId: msg.requestId,
+              approved: false,
+            }),
+          );
+        }
+      },
+    });
+
+    // 1. Disabled toggle blocks mcpDomAct and skips AX tree on mcpObserveScreen
+    const blocked = await session.mcpDomAct({ mode: "snapshot" });
+    expect(blocked.ok).toBe(false);
+    expect(domBridgeCalls).toBe(0);
+    expect(axTreeCalls).toBe(0);
+
+    const obsDisabled = await session.mcpObserveScreen(false);
+    expect(obsDisabled.ok).toBe(true);
+    expect(obsDisabled.domText).toBeUndefined();
+    expect(axTreeCalls).toBe(0);
+
+    // 2. Enabled on Google Chrome attaches [UI Tree] and NEVER calls ego domBridge
+    hybridEnabled = true;
+    const obsChrome = await session.mcpObserveScreen(false);
+    expect(obsChrome.ok).toBe(true);
+    expect(obsChrome.domText).toContain("[UI Tree] Google Chrome");
+    expect(obsChrome.domText).toContain('@a1 button "검색" (320, 180)');
+    expect(domBridgeCalls).toBe(0);
+    expect(axTreeCalls).toBe(1);
+
+    // 3. Name/ref-based click in Chrome hits exact AX element coordinates
+    const axClick = await session.mcpDomAct({
+      mode: "act",
+      actions: [{ op: "click", matchText: "검색", matchRole: "button", intent: "검색 클릭" }],
+    });
+    expect(axClick.ok).toBe(true);
+    expect(axClick.summary).toContain("AX executed 1/1");
+    expect(domBridgeCalls).toBe(0);
+    expect(executedActions[0]).toEqual({ action: "click", x: 320, y: 180, text: undefined });
+
+    // 4. Filling a secure_textfield in AX mode triggers Safety Guard approval
+    const secureFill = await session.mcpDomAct({
+      mode: "act",
+      actions: [{ op: "fill", ref: "@a2", value: "secret123", intent: "비밀번호 입력" }],
+    });
+    expect(approvalCalls).toBe(1);
+    expect(secureFill.ok).toBe(false);
+    expect(executedActions.length).toBe(1);
+
+    // 5. On ego lite, mcpDomAct routes to ego domBridge
+    activeApp = "ego lite";
+    await session.mcpObserveScreen(false);
+    const prevDomCalls = domBridgeCalls;
+    const egoAct = await session.mcpDomAct({ mode: "snapshot" });
+    expect(egoAct.ok).toBe(true);
+    expect(egoAct.domText).toContain("[DOM Snapshot] Ego Page");
+    expect(domBridgeCalls).toBeGreaterThan(prevDomCalls);
+  });
 });
