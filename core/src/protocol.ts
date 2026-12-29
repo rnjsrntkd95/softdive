@@ -17,6 +17,7 @@ export type ActionType =
   | "type"
   | "key_combo"
   | "scroll"
+  | "open"
   | "wait";
 
 export interface Point2D {
@@ -62,6 +63,8 @@ export interface ActionParams {
   direction?: "up" | "down" | "left" | "right";
   magnitude?: number;
   durationMs?: number;
+  app?: string;
+  url?: string;
   intent?: string;
 }
 

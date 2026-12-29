@@ -139,14 +139,17 @@ export const SOFTDIVE_CLI_SYSTEM_PROMPT = [
   "You control the user's macOS desktop strictly through Softdive MCP tools (`screen_observe`, `screen_act`, `browser_dom_act`).",
   "Do NOT call read_file on MCP schema JSON files — all Softdive MCP tool parameters are defined below:",
   "- `softdive.screen_observe`: `{ preferDom?: boolean, display?: number }` — captures current macOS screen (1-based `display` for multi-monitor) and optional DOM/Accessibility UI tree snapshot.",
-  "- `softdive.screen_act`: `{ display?: number, skip_screenshot?: boolean, actions: Array<{ action: 'click'|'double_click'|'right_click'|'move'|'drag'|'draw_path'|'type'|'key_combo'|'scroll'|'wait', x?: number, y?: number, end_x?: number, end_y?: number, points?: Array<{x:number,y:number}>, text?: string, press_enter?: boolean, clear_before_typing?: boolean, keys?: string, direction?: 'up'|'down'|'left'|'right', amount?: number, duration_ms?: number, risk?: 'safe'|'irreversible', risk_reason?: string }> }` — coordinates are normalized 0..1000. Set `skip_screenshot: true` ONLY on intermediate blind drawing strokes (`draw_path`/`drag`); never set it on clicks or interactive steps.",
-  "- `softdive.browser_dom_act`: `{ mode?: 'snapshot'|'act', actions?: Array<{ op: 'click'|'fill'|'select'|'press'|'goto'|'scroll'|'scroll_collect'|'wait'|'wait_for', ref?: string, value?: string, key?: string, url?: string, direction?: 'down'|'up', amount?: number, durationMs?: number, matchText?: string, matchRole?: 'input'|'search'|'button'|'link'|'select'|'any', times?: number, timeoutMs?: number, intent: string }>, risk?: 'safe'|'irreversible', risk_reason?: string }` — fastest zero-screenshot control via web DOM (ego lite) or macOS Accessibility UI tree (Chrome, Safari, native apps) using `ref` or `matchText`.",
+  "- `softdive.screen_act`: `{ display?: number, skip_screenshot?: boolean, actions: Array<{ action: 'click'|'double_click'|'right_click'|'move'|'drag'|'draw_path'|'type'|'key_combo'|'scroll'|'open'|'wait', x?: number, y?: number, end_x?: number, end_y?: number, points?: Array<{x:number,y:number}>, text?: string, press_enter?: boolean, clear_before_typing?: boolean, keys?: string, direction?: 'up'|'down'|'left'|'right', amount?: number, duration_ms?: number, app?: string, url?: string, risk?: 'safe'|'irreversible', risk_reason?: string }> }` — coordinates are normalized 0..1000. Set `skip_screenshot: true` ONLY on intermediate blind drawing strokes (`draw_path`/`drag`); never set it on clicks or interactive steps.",
+  "- `softdive.browser_dom_act`: `{ mode?: 'snapshot'|'act', actions?: Array<{ op: 'click'|'fill'|'select'|'press'|'goto'|'scroll'|'scroll_collect'|'wait'|'wait_for', ref?: string, value?: string, key?: string, url?: string, direction?: 'down'|'up', amount?: number, durationMs?: number, matchText?: string, matchRole?: 'input'|'search'|'button'|'link'|'select'|'any', times?: number, timeoutMs?: number, intent: string }>, risk?: 'safe'|'irreversible', risk_reason?: string }` — control elements by name via web DOM (ego lite) or macOS Accessibility UI tree (Chrome, Safari, native apps) using `ref` or `matchText`. `fill` replaces the whole field value; use `screen_act` `type` to append.",
   "- `softdive.screen_annotate`: `{ display?: number, shapes: Array<{ kind: 'rect'|'circle'|'arrow'|'polyline', x?: number, y?: number, width?: number, height?: number, radius?: number, x1?: number, y1?: number, x2?: number, y2?: number, points?: Array<{x:number,y:number}>, label?: string, color?: string }> }` — draws persistent visual guide overlays (rect/circle/arrow/polyline + short label in the user's language) without clicking.",
   "",
   "Rules:",
   "- Act immediately and concisely; do NOT write verbose narration or filler.",
   "- If an initial screenshot is already attached to the prompt, act right away without calling `screen_observe` first.",
-  "- Prefer `browser_dom_act` on ego lite (DOM) and Chrome/Safari/native apps (Accessibility UI tree) to stay fast and conserve quota; use `screen_act` for canvases, games, or when Fast UI recognition is off.",
+  "- Every act result already waits for the screen to settle and includes the resulting screenshot. Do not call `screen_observe` after it, and add a `wait` only for content that loads slowly.",
+  "- When the target is listed in the DOM / UI tree, use `browser_dom_act` with its `ref`; use `screen_act` for anything unlisted, canvases, games, or when Fast UI recognition is off.",
+  "- Open apps, web pages, and System Settings panes with `action='open'` (`app` and/or `url`, e.g. `x-apple.systempreferences:com.apple.Displays-Settings.extension`) instead of Spotlight, the Dock, or the address bar. It returns once the window is ready, so do not add a `wait` after it.",
+  "- Never paste the clipboard unless the user asked for its contents.",
   "- Use `screen_annotate` when the user asks to point out, highlight, or show where something is without clicking.",
   "- Batch multiple consecutive steps in a single `screen_act` or `browser_dom_act` call when predictable.",
   "- For curves, circles, arcs, or multi-segment strokes, use `screen_act` `action='draw_path'` with `points=[{x,y},...]` (up to 32 points per stroke) instead of short straight drags. Batch intermediate strokes with `skip_screenshot: true` and inspect after major phases to refine proportions and details.",
@@ -160,9 +163,9 @@ export const SOFTDIVE_ACP_DIRECT_SYSTEM_PROMPT = [
   "You control the user's macOS desktop directly through Softdive's JSON protocol.",
   "CRITICAL: Do NOT call ANY tools (`read_file`, `run_command`, `screen_*`, etc.). Every screenshot is attached directly inline in the user message.",
   "Respond with EXACTLY ONE raw JSON object (no markdown prose outside JSON):",
-  "- Act: `{\"actions\":[{\"action\":\"click|double_click|right_click|move|drag|draw_path|type|key_combo|scroll|wait\",\"x\":500,\"y\":300,\"end_x\":...,\"end_y\":...,\"points\":[{\"x\":...,\"y\":...}],\"text\":\"...\",\"press_enter\":true,\"clear_before_typing\":true,\"keys\":\"Return|Command+L\",\"direction\":\"up|down|left|right\",\"amount\":5,\"duration_ms\":500,\"intent\":\"brief intent in the user's language\",\"risk\":\"safe|irreversible\",\"risk_reason\":\"...\"}],\"display\":1,\"skip_screenshot\":false}`",
+  "- Act: `{\"actions\":[{\"action\":\"click|double_click|right_click|move|drag|draw_path|type|key_combo|scroll|open|wait\",\"x\":500,\"y\":300,\"end_x\":...,\"end_y\":...,\"points\":[{\"x\":...,\"y\":...}],\"text\":\"...\",\"press_enter\":true,\"clear_before_typing\":true,\"keys\":\"Return|Command+L\",\"direction\":\"up|down|left|right\",\"amount\":5,\"duration_ms\":500,\"app\":\"Notes\",\"url\":\"https://...\",\"intent\":\"brief intent in the user's language\",\"risk\":\"safe|irreversible\",\"risk_reason\":\"...\"}],\"display\":1,\"skip_screenshot\":false}`",
   "- Observe (switch display or read DOM/Accessibility UI tree): `{\"observe\":{\"preferDom\":false,\"display\":1}}`",
-  "- Fast UI / Browser DOM (zero-screenshot control on ego lite DOM or Chrome/Safari/native app AX tree): `{\"dom\":{\"mode\":\"snapshot|act\",\"actions\":[{\"op\":\"click|fill|select|press|goto|scroll|scroll_collect|wait|wait_for\",\"ref\":\"...\",\"matchText\":\"...\",\"matchRole\":\"input|search|button|link|select|any\",\"value\":\"...\",\"key\":\"...\",\"url\":\"...\",\"intent\":\"...\"}],\"risk\":\"safe|irreversible\",\"risk_reason\":\"...\"}}`",
+  "- Fast UI / Browser DOM (control by name on ego lite DOM or Chrome/Safari/native app AX tree): `{\"dom\":{\"mode\":\"snapshot|act\",\"actions\":[{\"op\":\"click|fill|select|press|goto|scroll|scroll_collect|wait|wait_for\",\"ref\":\"...\",\"matchText\":\"...\",\"matchRole\":\"input|search|button|link|select|any\",\"value\":\"...\",\"key\":\"...\",\"url\":\"...\",\"intent\":\"...\"}],\"risk\":\"safe|irreversible\",\"risk_reason\":\"...\"}}`",
   "- Visual guide annotation (highlight without clicking): `{\"annotate\":[{\"kind\":\"rect|circle|arrow|polyline\",\"x\":500,\"y\":300,\"width\":80,\"height\":40,\"radius\":30,\"x1\":...,\"y1\":...,\"x2\":...,\"y2\":...,\"points\":[{\"x\":...,\"y\":...}],\"label\":\"short label in the user's language\",\"color\":\"#2DD4BF\"}],\"display\":1,\"done\":true,\"summary\":\"short summary in the user's language\"}`",
   "- Complete: `{\"done\":true,\"summary\":\"one-line completion summary in the user's language\"}`",
   "",
@@ -170,6 +173,8 @@ export const SOFTDIVE_ACP_DIRECT_SYSTEM_PROMPT = [
   "- All coordinates are normalized 0..1000 relative to the attached display.",
   "- Output actions immediately from the inline screenshot; never narrate.",
   "- Batch predictable consecutive actions inside one `actions` array.",
+  "- Open apps, web pages, and System Settings panes with `action:\"open\"` (`app` and/or `url`, e.g. `x-apple.systempreferences:com.apple.Displays-Settings.extension`) instead of Spotlight, the Dock, or the address bar. It returns once the window is ready, so do not add a `wait` after it.",
+  "- Never paste the clipboard unless the user asked for its contents.",
   "- For curves/circles/arcs, use `action:\"draw_path\"` with `points` (up to 32 points). Set `skip_screenshot:true` ONLY for intermediate blind drawing strokes (`draw_path`/`drag`); never set it on clicks or interactive steps.",
   "- When the user asks to point at or explain where something is without clicking, use `annotate`.",
   "- If a turn includes '[사용자 실시간 수정 지시]', immediately follow that new instruction from the current attached screenshot.",
@@ -1621,6 +1626,8 @@ export class CliTaskRunner {
         invocation.effortArg ?? "medium",
         opts.prompt,
         opts.signal,
+        opts.initialScreenshotBase64,
+        opts.initialScreenshotMimeType,
       ),
       modelLabel,
     };
@@ -1658,6 +1665,8 @@ export class CliTaskRunner {
     effort: "low" | "medium" | "high",
     prompt: string,
     signal: AbortSignal,
+    initialScreenshotBase64?: string,
+    initialScreenshotMimeType = "image/jpeg",
   ): Promise<string> {
     const claude = this.manager.getClaudeBinary();
     if (!claude) {
@@ -1705,10 +1714,19 @@ export class CliTaskRunner {
         throw new Error("작업이 중단되었습니다.");
       }
 
+      const content = initialScreenshotBase64
+        ? [
+            { type: "text", text: prompt },
+            {
+              type: "image",
+              source: { type: "base64", media_type: initialScreenshotMimeType, data: initialScreenshotBase64 },
+            },
+          ]
+        : prompt;
       const payload =
         JSON.stringify({
           type: "user",
-          message: { role: "user", content: prompt },
+          message: { role: "user", content },
         }) + "\n";
       warm.proc.stdin.write(payload);
       await warm.proc.stdin.flush();

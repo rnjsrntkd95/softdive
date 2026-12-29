@@ -48,6 +48,7 @@ SWIFT_SOURCES=(
   src/AXSensor.swift
   src/ScreenSensor.swift
   src/KillSwitch.swift
+  src/AppOpener.swift
   src/InputDriver.swift
   src/AudioEngine.swift
   src/CoreLauncher.swift

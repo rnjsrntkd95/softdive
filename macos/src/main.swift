@@ -30,7 +30,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private lazy var killSwitch = KillSwitch { [weak self] reason in
         self?.handleKillSwitch(reason: reason)
     }
-    private lazy var inputDriver = InputDriver(killSwitch: killSwitch)
+    private lazy var inputDriver = InputDriver(killSwitch: killSwitch, appOpener: AppOpener(axSensor: axSensor))
     private let bridge = CoreBridge(urlString: "ws://127.0.0.1:4789")
     private let voiceBridge = VoiceBridge(urlString: "ws://127.0.0.1:4789/live")
 

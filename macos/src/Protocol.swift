@@ -43,6 +43,8 @@ struct ActionParams: Codable {
     let direction: String?
     let magnitude: Double?
     let durationMs: Int?
+    let app: String?
+    let url: String?
     let intent: String?
 }
 

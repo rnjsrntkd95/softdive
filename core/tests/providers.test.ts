@@ -651,6 +651,18 @@ describe("CLI steering, recent task context, and serialized queue", () => {
                 screenHeight: 900,
               }),
             );
+          } else if (msg.type === "ax_tree") {
+            queueMicrotask(() =>
+              session.handleShellMessage({
+                type: "ax_tree_result",
+                requestId: msg.requestId,
+                appName: "Finder",
+                windowTitle: "",
+                windowId: "w1",
+                elements: [],
+                available: false,
+              }),
+            );
           } else if (msg.type === "request_approval") {
             activeApprovalResolver = (approved: boolean) => {
               session.handleShellMessage({
@@ -2728,7 +2740,7 @@ for line in sys.stdin:
     const obsChrome = await session.mcpObserveScreen(false);
     expect(obsChrome.ok).toBe(true);
     expect(obsChrome.domText).toContain("[UI Tree] Google Chrome");
-    expect(obsChrome.domText).toContain('@a1 button "검색" (320, 180)');
+    expect(obsChrome.domText).toContain('@a1 button "검색" (222, 200)');
     expect(domBridgeCalls).toBe(0);
     expect(axTreeCalls).toBe(1);
 

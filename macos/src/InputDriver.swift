@@ -7,15 +7,19 @@ final class InputDriver {
 
     private let killSwitch: KillSwitch
     private let queue = DispatchQueue(label: "com.smallstudio.softdive.input", qos: .userInteractive)
+    private let appOpener: AppOpener
     private var abortFlag = false
 
-    private func postAgentEvent(_ event: CGEvent) {
+    // Events inherit modifiers left over from an earlier shortcut, which turns typing into shortcuts and clicks into Cmd+clicks.
+    private func postAgentEvent(_ event: CGEvent, flags: CGEventFlags = []) {
+        event.flags = flags
         event.setIntegerValueField(.eventSourceUserData, value: InputDriver.agentEventTag)
         event.post(tap: .cghidEventTap)
     }
 
-    init(killSwitch: KillSwitch) {
+    init(killSwitch: KillSwitch, appOpener: AppOpener) {
         self.killSwitch = killSwitch
+        self.appOpener = appOpener
     }
 
     func resetAbort() {
@@ -121,6 +125,10 @@ final class InputDriver {
                 let mag = Int32(max(10, min(1200, p?.magnitude ?? 300)))
                 self.scroll(direction: dir, magnitude: mag)
                 completion(true, nil)
+
+            case "open":
+                let failure = self.appOpener.open(app: p?.app, url: p?.url, isAborted: { self.abortFlag })
+                completion(failure == nil, failure)
 
             case "wait":
                 let ms = max(50, min(5000, p?.durationMs ?? 500))
@@ -263,33 +271,28 @@ final class InputDriver {
         }
     }
 
-    private func typeUnicode(_ text: String) {
-        let utf16 = Array(text.utf16)
-        let chunkSize = 16
-        var idx = 0
-        while idx < utf16.count {
-            if abortFlag { return }
-            let end = min(utf16.count, idx + chunkSize)
-            var slice = Array(utf16[idx..<end])
-            let count = slice.count
-            if let down = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: true) {
-                slice.withUnsafeMutableBufferPointer { buf in
-                    if let base = buf.baseAddress {
-                        down.keyboardSetUnicodeString(stringLength: count, unicodeString: base)
-                    }
-                }
-                postAgentEvent(down)
+    static func typingChunks(of text: String, maxUnits: Int = 16) -> [String] {
+        text.reduce(into: [String]()) { chunks, character in
+            if let last = chunks.last, last.utf16.count + character.utf16.count <= maxUnits {
+                chunks[chunks.count - 1].append(character)
+            } else {
+                chunks.append(String(character))
             }
-            if let up = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: false) {
-                slice.withUnsafeMutableBufferPointer { buf in
-                    if let base = buf.baseAddress {
-                        up.keyboardSetUnicodeString(stringLength: count, unicodeString: base)
-                    }
+        }
+    }
+
+    private func typeUnicode(_ text: String) {
+        for chunk in InputDriver.typingChunks(of: text) {
+            if abortFlag { return }
+            var units = Array(chunk.utf16)
+            for keyDown in [true, false] {
+                guard let event = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: keyDown) else { continue }
+                units.withUnsafeMutableBufferPointer { buf in
+                    event.keyboardSetUnicodeString(stringLength: buf.count, unicodeString: buf.baseAddress)
                 }
-                postAgentEvent(up)
+                postAgentEvent(event)
             }
             usleep(12_000)
-            idx = end
         }
     }
 
@@ -327,14 +330,20 @@ final class InputDriver {
 
     private func sendVirtualKey(_ keyCode: CGKeyCode, flags: CGEventFlags) {
         if let down = CGEvent(keyboardEventSource: nil, virtualKey: keyCode, keyDown: true) {
-            down.flags = flags
-            postAgentEvent(down)
+            postAgentEvent(down, flags: flags)
         }
         usleep(15_000)
         if let up = CGEvent(keyboardEventSource: nil, virtualKey: keyCode, keyDown: false) {
-            up.flags = flags
-            postAgentEvent(up)
+            postAgentEvent(up, flags: flags)
         }
+        if !flags.isEmpty { releaseModifiers() }
+    }
+
+    private func releaseModifiers() {
+        let commandKey: CGKeyCode = 55
+        guard let event = CGEvent(keyboardEventSource: nil, virtualKey: commandKey, keyDown: false) else { return }
+        event.type = .flagsChanged
+        postAgentEvent(event)
     }
 
     private let keyCodeMap: [String: CGKeyCode] = [

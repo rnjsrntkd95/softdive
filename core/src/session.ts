@@ -1,5 +1,11 @@
 import type { Content, Part } from "@google/genai";
 import type { KeepAwakeGuard } from "./awake.ts";
+import {
+  axTreeFingerprint,
+  findAxTarget,
+  withoutStackedMenuItems,
+  type AxTargetResult,
+} from "./ax-target.ts";
 import { BudgetTracker } from "./budget.ts";
 import {
   computeDomFingerprint,
@@ -87,6 +93,7 @@ const RAW_ACTION_NAMES = new Set([
   "type",
   "key_combo",
   "scroll",
+  "open",
   "wait",
 ]);
 
@@ -119,6 +126,8 @@ function describeMcpActionCaption(
       return en ? "Scrolling" : "스크롤 중";
     case "move":
       return en ? "Moving cursor" : "커서 이동 중";
+    case "open":
+      return en ? "Opening" : "여는 중";
     case "wait":
       return en ? "Waiting" : "잠시 대기 중";
     default:
@@ -377,6 +386,28 @@ export function normalizeShellKeyCombo(raw: string): string {
     .join("+");
 }
 
+interface AxTree {
+  appName: string;
+  windowTitle: string;
+  elements: AXTreeElement[];
+  available: boolean;
+}
+
+interface DomActResponse {
+  ok: boolean;
+  error?: string;
+  summary?: string;
+  collectedText?: string;
+  domText?: string;
+  base64Jpeg?: string;
+  steeringNote?: string;
+}
+
+const AX_TREE_MAX_ELEMENTS = 150;
+// The title changes before the new page has drawn its content.
+const NEW_PAGE_STABLE_MS = 500;
+const SCREEN_CHANGING_OPS = new Set<DomAction["op"]>(["click", "select", "press", "goto"]);
+
 export class TaskSession {
   private readonly config: SoftdiveConfig;
   private readonly provider: ComputerUseProvider;
@@ -474,13 +505,7 @@ export class TaskSession {
     string,
     PendingRequest<Extract<ShellToCoreMessage, { type: "ax_tree_result" }>>
   >();
-  private lastAxTree: {
-    appName: string;
-    windowTitle: string;
-    windowId: string;
-    elements: AXTreeElement[];
-    capturedAt: number;
-  } | null = null;
+  private shownAxTree: AxTree | null = null;
   private pendingActions = new Map<
     string,
     PendingRequest<Extract<ShellToCoreMessage, { type: "action_result" }>>
@@ -1115,100 +1140,86 @@ export class TaskSession {
     };
   }
 
-  private async captureAxTree(
-    maxElements = 90,
-    timeoutMs = 1_500,
-  ): Promise<{
-    appName: string;
-    windowTitle: string;
-    windowId: string;
-    elements: AXTreeElement[];
-    available: boolean;
-  }> {
+  private async captureAxTree(maxElements = AX_TREE_MAX_ELEMENTS): Promise<AxTree> {
     try {
       const requestId = this.nextRequestId("axtree");
-      const promise = this.waitForResponse(
-        this.pendingAXTree,
-        requestId,
-        timeoutMs,
-        "ax_tree_result",
-      );
+      const promise = this.waitForResponse(this.pendingAXTree, requestId, 1_500, "ax_tree_result");
       this.send({ type: "ax_tree", requestId, maxElements });
-      const res = await promise;
-      if (res.available) {
-        this.lastAxTree = {
-          appName: res.appName,
-          windowTitle: res.windowTitle,
-          windowId: res.windowId,
-          elements: res.elements,
-          capturedAt: Date.now(),
-        };
-      }
-      return {
-        appName: res.appName,
-        windowTitle: res.windowTitle,
-        windowId: res.windowId,
-        elements: res.elements,
-        available: res.available,
-      };
+      const { appName, windowTitle, elements, available } = await promise;
+      return { appName, windowTitle, elements: withoutStackedMenuItems(elements), available };
     } catch {
-      return {
-        appName: "",
-        windowTitle: "",
-        windowId: "",
-        elements: [],
-        available: false,
-      };
+      return { appName: "", windowTitle: "", elements: [], available: false };
     }
   }
 
-  private formatAxTreeForPrompt(tree: {
-    appName: string;
-    windowTitle: string;
-    elements: AXTreeElement[];
-  }): string {
+  private async frontmostAppName(): Promise<string> {
+    const probe = await this.captureAxTree(1);
+    return probe.appName || this.lastShot?.activeApp || "";
+  }
+
+  private async waitForUiToSettle(
+    before: AxTree | null,
+    expectNewTitle: boolean,
+    maxMs?: number,
+  ): Promise<AxTree> {
+    const startedAt = Date.now();
+    let previous = "";
+    let stableSince = startedAt;
+    while (true) {
+      await this.waitSettle(this.postActionSettleMs);
+      const tree = await this.captureAxTree();
+      const now = Date.now();
+      const fingerprint = axTreeFingerprint(tree.windowTitle, tree.elements);
+      if (fingerprint !== previous) {
+        previous = fingerprint;
+        stableSince = now;
+      }
+      const isNewPage = before !== null && tree.windowTitle !== before.windowTitle;
+      const isWaitingForPage = expectNewTitle && before !== null && !isNewPage;
+      const stableMs = now - stableSince;
+      const isSettled = isNewPage ? stableMs >= NEW_PAGE_STABLE_MS : stableMs > 0;
+      const limitMs = maxMs ?? (expectNewTitle || isNewPage ? 3_000 : 900);
+      if (!tree.available || (isSettled && !isWaitingForPage) || now - startedAt >= limitMs) return tree;
+      if (this.aborted || this.pendingSteering.length > 0) return tree;
+    }
+  }
+
+  private presentAxTree(tree: AxTree): string {
+    this.shownAxTree = tree;
+    const { originX, originY, width, height } = this.activeDisplay;
     const header = tree.windowTitle
       ? `[UI Tree] ${tree.appName} — ${tree.windowTitle}`
       : `[UI Tree] ${tree.appName}`;
-    const lines: string[] = [header, `## Interactive Elements (${tree.elements.length})`];
+    const lines = [header, `## Interactive Elements (${tree.elements.length}), positions in 0..1000`];
     for (const el of tree.elements) {
       const parts: string[] = [`${el.ref} ${el.role}`];
       if (el.title) parts.push(`"${el.title}"`);
       if (el.value) parts.push(`val="${el.value}"`);
       if (el.enabled === false) parts.push("(disabled)");
-      parts.push(`(${Math.round(el.x)}, ${Math.round(el.y)})`);
+      const nx = Math.round(((el.x - originX) / width) * 1000);
+      const ny = Math.round(((el.y - originY) / height) * 1000);
+      if (nx >= 0 && nx <= 1000 && ny >= 0 && ny <= 1000) parts.push(`(${nx}, ${ny})`);
       lines.push(parts.join(" "));
+    }
+    if (tree.elements.length >= AX_TREE_MAX_ELEMENTS) {
+      lines.push("(list truncated; anything missing here may still be visible on screen)");
     }
     return lines.join("\n");
   }
 
-  private resolveAxTreeElement(
-    action: DomAction,
-    elements: AXTreeElement[],
-  ): AXTreeElement | undefined {
-    if (action.ref) {
-      const byRef = elements.find((e) => e.ref === action.ref);
-      if (byRef) return byRef;
+  private async locateAxTarget(action: DomAction, timeoutMs: number): Promise<AxTargetResult> {
+    const deadline = Date.now() + timeoutMs;
+    while (true) {
+      const tree = await this.captureAxTree();
+      if (this.shownAxTree && action.ref && tree.available && tree.appName !== this.shownAxTree.appName) {
+        return { kind: "missing", reason: `front app changed to ${tree.appName}` };
+      }
+      const result = findAxTarget(action, this.shownAxTree?.elements ?? [], tree.elements);
+      if (result.kind !== "missing" || Date.now() >= deadline || this.aborted || this.pendingSteering.length > 0) {
+        return result;
+      }
+      await this.waitSettle(120);
     }
-    const rawQuery = (action.matchText ?? "").trim().toLowerCase();
-    if (!rawQuery) return undefined;
-    const roleFilter = (action.matchRole ?? "any").toLowerCase();
-    const roleMatches = (role: string): boolean => {
-      if (!roleFilter || roleFilter === "any") return true;
-      if (roleFilter === "input" || roleFilter === "search") {
-        return role === "textfield" || role === "secure_textfield" || role === "textarea";
-      }
-      if (roleFilter === "button") {
-        return role === "button" || role === "tab" || role === "menuitem";
-      }
-      if (roleFilter === "link") return role === "link";
-      if (roleFilter === "select") return role === "select" || role === "checkbox" || role === "radio";
-      return true;
-    };
-    const pool = elements.filter((e) => roleMatches(e.role));
-    const exact = pool.find((e) => e.title.trim().toLowerCase() === rawQuery);
-    if (exact) return exact;
-    return pool.find((e) => e.title.toLowerCase().includes(rawQuery));
   }
 
   private isBrowserAppName(appName: string): boolean {
@@ -1464,6 +1475,16 @@ export class TaskSession {
             intent,
           },
           hasCoords,
+        };
+      case "open":
+        return {
+          action: "open",
+          params: {
+            app: typeof args.app === "string" ? args.app : undefined,
+            url: typeof args.url === "string" ? args.url : undefined,
+            intent,
+          },
+          hasCoords: false,
         };
       case "wait":
       case "wait_5_seconds":
@@ -3429,7 +3450,7 @@ export class TaskSession {
                 emitStopped();
                 return;
               }
-              nextImage = undefined;
+              nextImage = res.base64Jpeg;
               const parts: string[] = [];
               if (!res.ok && res.error) parts.push(`ERROR: ${res.error}`);
               if (res.summary) parts.push(res.summary);
@@ -3456,17 +3477,22 @@ export class TaskSession {
       } else {
         let initialScreenshotBase64: string | undefined;
         let initialScreenMeta = "";
-        if (selection.actionProvider === "antigravity") {
-          const cached = this.consumePreCapturedScreenshot(2_500);
-          const initialShot =
-            cached ??
-            (await this.captureScreenshot(undefined, 2_000).catch(() => null));
-          if (initialShot?.frameHash) {
-            mcpState.lastCapturedFrameHash = initialShot.frameHash;
-          }
-          if (initialShot?.base64Jpeg) {
-            initialScreenshotBase64 = initialShot.base64Jpeg;
-            initialScreenMeta = `\n[초기 화면 첨부됨: ${formatDisplayMeta(initialShot.activeApp)}] — 첫 화면이 이미 첨부되어 있으므로 screen_observe 없이 바로 조작할 수 있습니다.`;
+        const initialShot =
+          this.consumePreCapturedScreenshot(2_500) ??
+          (await this.captureScreenshot(undefined, 2_000).catch(() => null));
+        if (initialShot?.frameHash) {
+          mcpState.lastCapturedFrameHash = initialShot.frameHash;
+        }
+        if (initialShot?.base64Jpeg) {
+          initialScreenshotBase64 = initialShot.base64Jpeg;
+          initialScreenMeta = `\n[초기 화면 첨부됨: ${formatDisplayMeta(initialShot.activeApp)}] — 첫 화면이 이미 첨부되어 있으므로 screen_observe 없이 바로 조작할 수 있습니다.`;
+          if (!this.isHybridDomEnabled()) {
+            initialScreenMeta += "\n[빠른 UI 인식 꺼짐] browser_dom_act 는 사용할 수 없습니다. screen_act 만 사용하세요.";
+          } else if (!(await this.domBridge?.isAvailable(initialShot.activeApp))) {
+            const tree = await this.captureAxTree();
+            if (tree.available && tree.elements.length > 0) {
+              initialScreenMeta += `\n${this.presentAxTree(tree)}`;
+            }
           }
         }
 
@@ -3761,9 +3787,9 @@ export class TaskSession {
               // Fall back to screenshot cleanly
             }
           } else {
-            const axTree = await this.captureAxTree(90, 1_500);
+            const axTree = await this.captureAxTree();
             if (axTree.available && axTree.elements.length > 0) {
-              domText = this.formatAxTreeForPrompt(axTree);
+              domText = this.presentAxTree(axTree);
               if (preferDom && axTree.elements.length >= 3) {
                 return {
                   ok: true,
@@ -3859,6 +3885,8 @@ export class TaskSession {
             await this.captureScreenshot(display);
           }
         }
+        const opensUrl = rawActions.some((a) => a.action === "open" && a.url);
+        const beforeOpen = opensUrl && this.isHybridDomEnabled() ? await this.captureAxTree() : null;
         const target = { ...this.activeDisplay };
         const width = target.width > 0 ? target.width : this.screenWidth;
         const height = target.height > 0 ? target.height : this.screenHeight;
@@ -3948,7 +3976,10 @@ export class TaskSession {
             mapped.action,
             item,
             undefined,
-            { protectedDomains: this.config.protectedDomains },
+            {
+              currentUrl: typeof item.url === "string" ? item.url : undefined,
+              protectedDomains: this.config.protectedDomains,
+            },
           );
           if (safety.requiresApproval) {
             const reason = safety.reason ?? this.t("Confirm sensitive action", "민감 작업 확인");
@@ -4084,10 +4115,14 @@ export class TaskSession {
         const shouldSettle =
           executed > 0 && lastAction !== "wait" && lastAction !== "move";
         const prevCapturedHash = this.cliMcpState?.lastCapturedFrameHash || "";
-        if (shouldSettle) {
+        const openedWindow = doneNotes.includes("open");
+        if (lastAction === "open" && this.isHybridDomEnabled()) {
+          await this.waitForUiToSettle(beforeOpen, opensUrl);
+        } else if (shouldSettle) {
           await this.waitSettle(this.postActionSettleMs);
         }
-        let postShot = await this.captureScreenshot(target.index);
+        const postDisplay = openedWindow ? undefined : target.index;
+        let postShot = await this.captureScreenshot(postDisplay);
         if (
           shouldSettle &&
           prevCapturedHash &&
@@ -4098,7 +4133,7 @@ export class TaskSession {
         ) {
           await this.waitSettle(this.postActionRetryMs);
           if (!this.aborted && this.pendingSteering.length === 0) {
-            postShot = await this.captureScreenshot(target.index);
+            postShot = await this.captureScreenshot(postDisplay);
           }
         }
         if (this.cliMcpState && postShot.frameHash) {
@@ -4114,7 +4149,7 @@ export class TaskSession {
               executed,
               this.t("Checking screen after your input", "사용자 조작 후 화면 확인 중"),
             );
-            postShot = await this.captureScreenshot(target.index);
+            postShot = await this.captureScreenshot(postDisplay);
             if (this.cliMcpState && postShot.frameHash) {
               this.cliMcpState.lastCapturedFrameHash = postShot.frameHash;
             }
@@ -4163,74 +4198,33 @@ export class TaskSession {
     actions?: DomAction[];
     risk?: string;
     riskReason?: string;
-  }): Promise<{
-    ok: boolean;
-    error?: string;
-    summary?: string;
-    collectedText?: string;
-    domText?: string;
-    steeringNote?: string;
-  }> {
+  }): Promise<DomActResponse> {
+    const before = await this.captureAxTree();
+    if (!before.available) {
+      return {
+        ok: false,
+        error: "Accessibility UI tree is unavailable; use screen_observe and screen_act instead.",
+      };
+    }
     if (opts.mode === "snapshot") {
-      if (this.activeTaskId !== null && !this.aborted) {
-        this.emitStatus(
-          "running",
-          this.router.getCurrentModel(),
-          this.cliMcpState?.executedActions.length ?? 0,
-          this.t("Reading UI tree", "화면 요소 읽는 중"),
-        );
-      }
-      const tree = await this.captureAxTree(90, 1_500);
-      if (!tree.available) {
-        return {
-          ok: false,
-          error: "Accessibility UI tree is unavailable; use screen_observe and screen_act instead.",
-        };
-      }
-      if (this.domBridge && tree.appName && (await this.domBridge.isAvailable(tree.appName))) {
-        const snap = await this.domBridge.captureSnapshot({ allowAutoCreate: false });
-        return {
-          ok: true,
-          summary: `DOM snapshot: ${snap.title || snap.url}`,
-          domText: formatDomSnapshotForPrompt(snap),
-          steeringNote: this.drainPendingSteeringNote(),
-        };
-      }
+      this.emitRunningStatus(this.t("Reading UI tree", "화면 요소 읽는 중"));
       return {
         ok: true,
-        summary: `AX UI tree: ${tree.appName}${tree.windowTitle ? ` — ${tree.windowTitle}` : ""} (${tree.elements.length} elements)`,
-        domText: this.formatAxTreeForPrompt(tree),
+        summary: `AX UI tree: ${before.appName}${before.windowTitle ? ` — ${before.windowTitle}` : ""} (${before.elements.length} elements)`,
+        domText: this.presentAxTree(before),
         steeringNote: this.drainPendingSteeringNote(),
       };
     }
 
     const actions = opts.actions ?? [];
     if (this.pendingSteering.length > 0) {
-      const tree = await this.captureAxTree(90, 1_500);
-      return {
-        ok: true,
-        summary: "Skipped stale UI action batch for new user instruction",
-        domText: tree.available ? this.formatAxTreeForPrompt(tree) : undefined,
-        steeringNote: this.drainPendingSteeringNote(),
-      };
-    }
-
-    let tree =
-      this.lastAxTree && Date.now() - this.lastAxTree.capturedAt < 10_000
-        ? { ...this.lastAxTree, available: true }
-        : await this.captureAxTree(90, 1_500);
-
-    if (!tree.available) {
-      return {
-        ok: false,
-        error: "Accessibility UI tree is unavailable; use screen_observe and screen_act instead.",
-      };
+      return this.presentFreshAxState("Skipped stale UI action batch for new user instruction");
     }
 
     const hasSecureFill = actions.some((a) => {
       if (a.op !== "fill") return false;
-      const target = this.resolveAxTreeElement(a, tree.elements);
-      return target?.role === "secure_textfield";
+      const target = findAxTarget(a, this.shownAxTree?.elements ?? [], before.elements);
+      return target.kind === "found" && target.element.role === "secure_textfield";
     });
     if (opts.risk === "irreversible" || hasSecureFill) {
       const reason =
@@ -4247,113 +4241,146 @@ export class TaskSession {
       if (!approved) {
         if (this.cliMcpState?.steeredApproval || this.pendingSteering.length > 0) {
           if (this.cliMcpState) this.cliMcpState.steeredApproval = false;
-          const fresh = await this.captureAxTree(90, 1_500);
-          return {
-            ok: true,
-            summary: "Previous UI approval cancelled by new user instruction",
-            domText: fresh.available ? this.formatAxTreeForPrompt(fresh) : undefined,
-            steeringNote: this.drainPendingSteeringNote(),
-          };
+          return this.presentFreshAxState("Previous UI approval cancelled by new user instruction");
         }
-        return {
-          ok: false,
-          error: `User denied action (${reason})`,
-        };
+        return { ok: false, error: `User denied action (${reason})` };
       }
-      if (!this.aborted && this.pendingSteering.length === 0) {
-        this.emitStatus(
-          "running",
-          this.router.getCurrentModel(),
-          0,
-          this.t("Approved — continuing", "승인됨 - 계속 진행 중"),
-        );
-      }
+      this.emitRunningStatus(this.t("Approved — continuing", "승인됨 - 계속 진행 중"));
     }
 
     let executed = 0;
-    let failureError: string | undefined;
-    for (let i = 0; i < actions.length; i++) {
+    let failure: string | undefined;
+    for (const [i, act] of actions.entries()) {
+      if (this.userYieldOccurredSinceLastCapture || Date.now() < this.userYieldUntil) {
+        await this.waitForUserInputYield();
+        if (!this.aborted) {
+          this.userYieldOccurredSinceLastCapture = false;
+          return this.presentFreshAxState(
+            `Executed ${executed}/${actions.length} before user took control; inspect this fresh state and continue remaining work without undoing user changes.`,
+          );
+        }
+      }
       if (this.aborted) {
-        failureError = `Aborted (${this.abortReason ?? "menu_stop"})`;
+        failure = `Aborted (${this.abortReason ?? "menu_stop"})`;
         break;
       }
-      if (this.pendingSteering.length > 0) {
-        break;
+      if (this.pendingSteering.length > 0) break;
+      this.emitRunningStatus(
+        act.intent?.trim() ? truncateInline(act.intent.trim(), 44) : this.t("Acting on UI element", "요소 조작 중"),
+      );
+      if (i > 0 && SCREEN_CHANGING_OPS.has(actions[i - 1]!.op)) {
+        await this.waitSettle(Math.min(80, this.postActionSettleMs));
       }
-      const act = actions[i]!;
-      const label = act.intent?.trim();
-      if (this.activeTaskId !== null && !this.aborted) {
-        this.emitStatus(
-          "running",
-          this.router.getCurrentModel(),
-          executed,
-          label ? truncateInline(label, 44) : this.t("Acting on UI element", "요소 조작 중"),
+      failure = await this.runAxAction(act, before, i + 1, hasSecureFill || opts.risk === "irreversible");
+      if (failure) break;
+      executed += 1;
+      this.cliMcpState?.executedActions.push(act.intent || act.op);
+    }
+
+    const lastOp = actions[executed - 1]?.op;
+    let settled: AxTree | undefined;
+    if (lastOp && SCREEN_CHANGING_OPS.has(lastOp)) {
+      settled = await this.waitForUiToSettle(before, lastOp === "goto");
+    } else if (lastOp && lastOp !== "wait" && lastOp !== "wait_for") {
+      await this.waitSettle(this.postActionSettleMs);
+    }
+    const fresh = await this.presentFreshAxState(
+      failure ? `AX partial ${executed}/${actions.length}: ${failure}` : `AX executed ${executed}/${actions.length}`,
+      failure ? undefined : settled,
+    );
+    return { ...fresh, ok: !failure, error: failure };
+  }
+
+  private async presentFreshAxState(summary: string, settled?: AxTree): Promise<DomActResponse> {
+    const shot = await this.captureScreenshot();
+    if (this.cliMcpState && shot.frameHash) this.cliMcpState.lastCapturedFrameHash = shot.frameHash;
+    const tree = settled ?? (await this.captureAxTree());
+    return {
+      ok: true,
+      summary,
+      domText: tree.available ? this.presentAxTree(tree) : undefined,
+      base64Jpeg: shot.base64Jpeg || undefined,
+      steeringNote: this.drainPendingSteeringNote(),
+    };
+  }
+
+  private emitRunningStatus(message: string): void {
+    if (this.activeTaskId === null || this.aborted || this.pendingSteering.length > 0) return;
+    this.emitStatus(
+      "running",
+      this.router.getCurrentModel(),
+      this.cliMcpState?.executedActions.length ?? 0,
+      message,
+    );
+  }
+
+  private async waitForMenuOption(title: string): Promise<AXTreeElement | undefined> {
+    const deadline = Date.now() + 900;
+    while (Date.now() < deadline && !this.aborted) {
+      await this.waitSettle(Math.min(100, this.postActionSettleMs));
+      const { elements } = await this.captureAxTree();
+      const options = elements.filter((el) => el.role === "menuitem" && el.title.trim() === title);
+      if (options.length === 1) return options[0];
+    }
+    return undefined;
+  }
+
+  // A closing menu swallows the next click or keystroke.
+  private async waitForMenuToClose(item: AXTreeElement): Promise<void> {
+    const deadline = Date.now() + 900;
+    while (Date.now() < deadline && !this.aborted) {
+      await this.waitSettle(Math.min(100, this.postActionSettleMs));
+      const { elements } = await this.captureAxTree();
+      if (!elements.some((el) => el.role === "menuitem" && el.x === item.x && el.y === item.y)) return;
+    }
+  }
+
+  private async runAxAction(
+    act: DomAction,
+    before: AxTree,
+    step: number,
+    isApproved: boolean,
+  ): Promise<string | undefined> {
+    const run = async (action: ActionType, params: ActionParams): Promise<string | undefined> => {
+      const res = await this.executeAction(action, { ...params, intent: act.intent });
+      return res.ok ? undefined : res.error || `${action}_failed`;
+    };
+
+    switch (act.op) {
+      case "wait": {
+        const durationMs = Math.max(50, Math.min(5_000, Math.round(Number(act.durationMs) || 500)));
+        await this.waitForUiToSettle(before, true, durationMs);
+        return undefined;
+      }
+      case "press":
+        return run("key_combo", { keys: normalizeShellKeyCombo(act.key?.trim() || "Return") });
+      case "goto": {
+        if (!act.url) return "goto requires url";
+        if (!this.isBrowserAppName(before.appName)) {
+          return `goto is only supported in browser apps (active: ${before.appName})`;
+        }
+        return (
+          (await run("key_combo", { keys: "cmd+l" })) ??
+          (await run("type", { text: act.url, clearBeforeTyping: true, pressEnter: true }))
         );
       }
-
-      if (act.op === "wait") {
-        const ms = Math.max(50, Math.min(5000, Math.round(Number(act.durationMs) || 500)));
-        const r = await this.executeAction("wait", { durationMs: ms, intent: act.intent });
-        if (!r.ok) {
-          failureError = r.error || "wait_failed";
-          break;
-        }
-        executed += 1;
-        continue;
+      case "wait_for": {
+        const target = await this.locateAxTarget(act, Math.max(200, Math.min(10_000, act.timeoutMs ?? 5_000)));
+        return target.kind === "missing" ? `wait_for timed out: ${target.reason}` : undefined;
       }
-
-      if (act.op === "press") {
-        const key = (act.key ?? "Return").trim() || "Return";
-        const r = await this.executeAction("key_combo", { keys: key, intent: act.intent });
-        if (!r.ok) {
-          failureError = r.error || "press_failed";
-          break;
-        }
-        executed += 1;
-        continue;
+      case "scroll": {
+        const magnitude = typeof act.amount === "number" && act.amount > 0 ? act.amount : 360;
+        return run("scroll", { direction: act.direction === "up" ? "up" : "down", magnitude });
       }
-
-      if (act.op === "scroll") {
-        const dir = act.direction === "up" ? "up" : "down";
-        const mag = typeof act.amount === "number" && act.amount > 0 ? act.amount : 360;
-        const r = await this.executeAction("scroll", { direction: dir, magnitude: mag, intent: act.intent });
-        if (!r.ok) {
-          failureError = r.error || "scroll_failed";
-          break;
+      case "click":
+      case "fill": {
+        const target = await this.locateAxTarget(act, 600);
+        if (target.kind !== "found") {
+          return `${target.reason}. Pick from the fresh UI tree or use screen_act.`;
         }
-        executed += 1;
-        continue;
-      }
-
-      if (act.op === "goto" && act.url) {
-        if (!this.isBrowserAppName(tree.appName)) {
-          failureError = `goto is only supported in browser apps (active: ${tree.appName})`;
-          break;
-        }
-        const focusRes = await this.executeAction("key_combo", { keys: "cmd+l", intent: act.intent });
-        if (!focusRes.ok) {
-          failureError = focusRes.error || "focus_address_bar_failed";
-          break;
-        }
-        const navRes = await this.executeAction("type", {
-          text: act.url,
-          clearBeforeTyping: true,
-          pressEnter: true,
-          intent: act.intent,
-        });
-        if (!navRes.ok) {
-          failureError = navRes.error || "navigate_failed";
-          break;
-        }
-        executed += 1;
-        continue;
-      }
-
-      if (act.op === "click" || act.op === "fill") {
-        const el = this.resolveAxTreeElement(act, tree.elements);
-        if (!el) {
-          failureError = `Element not found in AX UI tree (ref=${act.ref ?? ""}, matchText=${act.matchText ?? ""}). Take a fresh snapshot or use screen_observe/screen_act.`;
-          break;
+        const el = target.element;
+        if (act.op === "fill" && el.role === "secure_textfield" && !isApproved) {
+          return `${el.ref} is a password field; send this fill in its own call so the user can approve it`;
         }
         this.send({
           type: "overlay_show",
@@ -4363,49 +4390,33 @@ export class TaskSession {
           height: Math.max(20, Math.min(120, el.height || 36)),
           intent: act.intent || el.title || act.op,
           model: this.router.getCurrentModel(),
-          step: i + 1,
+          step,
         });
         if (act.op === "click") {
-          const r = await this.executeAction("click", { x: el.x, y: el.y, intent: act.intent });
-          if (!r.ok) {
-            failureError = r.error || "click_failed";
-            break;
-          }
-        } else {
-          const r = await this.executeAction("type", {
-            x: el.x,
-            y: el.y,
-            text: act.value ?? "",
-            clearBeforeTyping: true,
-            pressEnter: false,
-            intent: act.intent,
-          });
-          if (!r.ok) {
-            failureError = r.error || "fill_failed";
-            break;
-          }
+          const failure = await run("click", { x: el.x, y: el.y });
+          if (el.role === "menuitem") await this.waitForMenuToClose(el);
+          return failure;
         }
-        executed += 1;
-        continue;
+        return run("type", { x: el.x, y: el.y, text: act.value ?? "", clearBeforeTyping: true, pressEnter: false });
       }
-
-      failureError = `Unsupported op '${act.op}' in AX UI mode; use screen_act or ego lite for '${act.op}'.`;
-      break;
+      case "select": {
+        const target = await this.locateAxTarget(act, 600);
+        if (target.kind !== "found") {
+          return `${target.reason}. Pick from the fresh UI tree or use screen_act.`;
+        }
+        const wanted = act.value?.trim() ?? "";
+        if (target.element.value?.trim() === wanted) return undefined;
+        const failure = await run("click", { x: target.element.x, y: target.element.y });
+        if (failure) return failure;
+        const option = await this.waitForMenuOption(wanted);
+        if (!option) return `the list is open; choose "${wanted}" on the attached screen, then continue`;
+        const optionFailure = await run("click", { x: option.x, y: option.y });
+        await this.waitForMenuToClose(option);
+        return optionFailure;
+      }
+      default:
+        return `Unsupported op '${act.op}' in AX UI mode; use screen_act instead.`;
     }
-
-    if (executed > 0 && !this.aborted && this.pendingSteering.length === 0) {
-      await this.waitSettle(this.postActionSettleMs);
-    }
-    const postTree = await this.captureAxTree(90, 1_500);
-    return {
-      ok: !failureError,
-      error: failureError,
-      summary: failureError
-        ? `AX partial ${executed}/${actions.length}: ${failureError}`
-        : `AX executed ${executed}/${actions.length}`,
-      domText: postTree.available ? this.formatAxTreeForPrompt(postTree) : undefined,
-      steeringNote: this.drainPendingSteeringNote(),
-    };
   }
 
   public async mcpDomAct(opts: {
@@ -4413,14 +4424,7 @@ export class TaskSession {
     actions?: DomAction[];
     risk?: string;
     riskReason?: string;
-  }): Promise<{
-    ok: boolean;
-    error?: string;
-    summary?: string;
-    collectedText?: string;
-    domText?: string;
-    steeringNote?: string;
-  }> {
+  }): Promise<DomActResponse> {
     if (!this.isHybridDomEnabled()) {
       return {
         ok: false,
@@ -4433,17 +4437,21 @@ export class TaskSession {
           ? "act"
           : "snapshot";
 
-        const knownApp = this.lastShot?.activeApp || this.lastAxTree?.appName || "";
         const useEgoDom = Boolean(
-          this.domBridge && knownApp && (await this.domBridge.isAvailable(knownApp)),
+          this.domBridge && (await this.domBridge.isAvailable(await this.frontmostAppName())),
         );
+        const guard = (opts.actions ?? [])
+          .map((a) => evaluateActionSafety(a.op, { value: a.value, key: a.key }))
+          .find((safety) => safety.requiresApproval);
+        const risk = guard ? "irreversible" : opts.risk;
+        const riskReason = opts.riskReason?.trim() || guard?.reason;
 
         if (!useEgoDom) {
           return await this.executeAxDomAct({
             mode,
             actions: opts.actions,
-            risk: opts.risk,
-            riskReason: opts.riskReason,
+            risk,
+            riskReason,
           });
         }
 
@@ -4473,8 +4481,8 @@ export class TaskSession {
             steeringNote: this.drainPendingSteeringNote(),
           };
         }
-        if (opts.risk === "irreversible") {
-          const reason = opts.riskReason?.trim() || this.t("Confirm sensitive browser action", "민감 브라우저 작업 확인");
+        if (risk === "irreversible") {
+          const reason = riskReason || this.t("Confirm sensitive browser action", "민감 브라우저 작업 확인");
           this.emitStatus("waiting_approval", this.router.getCurrentModel(), 0, reason);
           const approved = await this.requestApproval(
             opts.actions![0]?.intent || "브라우저 작업",
