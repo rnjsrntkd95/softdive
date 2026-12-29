@@ -2,6 +2,7 @@ import type { Content, Part } from "@google/genai";
 import type { KeepAwakeGuard } from "./awake.ts";
 import {
   axTreeFingerprint,
+  displayHoldingMost,
   findAxTarget,
   withoutStackedMenuItems,
   type AxTargetResult,
@@ -390,6 +391,7 @@ interface AxTree {
   appName: string;
   windowTitle: string;
   elements: AXTreeElement[];
+  truncated: boolean;
   available: boolean;
 }
 
@@ -1071,7 +1073,7 @@ export class TaskSession {
     return res;
   }
 
-  private async captureScreenshot(display?: number, timeoutMs = 15_000) {
+  private async captureScreenshot(display?: number | "focused_window", timeoutMs = 15_000) {
     const requestId = this.nextRequestId("shot");
     const promise = this.waitForResponse(
       this.pendingScreenshots,
@@ -1083,6 +1085,7 @@ export class TaskSession {
       type: "capture_screenshot",
       requestId,
       ...(typeof display === "number" ? { display } : {}),
+      ...(display === "focused_window" ? { followFocusedWindow: true } : {}),
     });
     const res = await promise;
     this.updateScreenInfo(res.screenWidth, res.screenHeight);
@@ -1145,16 +1148,16 @@ export class TaskSession {
       const requestId = this.nextRequestId("axtree");
       const promise = this.waitForResponse(this.pendingAXTree, requestId, 1_500, "ax_tree_result");
       this.send({ type: "ax_tree", requestId, maxElements });
-      const { appName, windowTitle, elements, available } = await promise;
-      return { appName, windowTitle, elements: withoutStackedMenuItems(elements), available };
+      const { appName, windowTitle, elements, truncated, available } = await promise;
+      return { appName, windowTitle, elements: withoutStackedMenuItems(elements), truncated, available };
     } catch {
-      return { appName: "", windowTitle: "", elements: [], available: false };
+      return { appName: "", windowTitle: "", elements: [], truncated: false, available: false };
     }
   }
 
   private async frontmostAppName(): Promise<string> {
-    const probe = await this.captureAxTree(1);
-    return probe.appName || this.lastShot?.activeApp || "";
+    const { appName } = await this.captureAxTree(0);
+    return appName || this.lastShot?.activeApp || "";
   }
 
   private async waitForUiToSettle(
@@ -1187,9 +1190,14 @@ export class TaskSession {
   private presentAxTree(tree: AxTree): string {
     this.shownAxTree = tree;
     const { originX, originY, width, height } = this.activeDisplay;
-    const header = tree.windowTitle
+    const title = tree.windowTitle
       ? `[UI Tree] ${tree.appName} — ${tree.windowTitle}`
       : `[UI Tree] ${tree.appName}`;
+    const home = displayHoldingMost(tree.elements, this.knownDisplays);
+    const isElsewhere = home !== undefined && home.index !== this.activeDisplay.index;
+    const header = isElsewhere
+      ? `${title} (this window is on display ${home.index}, not on the attached display ${this.activeDisplay.index})`
+      : title;
     const lines = [header, `## Interactive Elements (${tree.elements.length}), positions in 0..1000`];
     for (const el of tree.elements) {
       const parts: string[] = [`${el.ref} ${el.role}`];
@@ -1201,7 +1209,7 @@ export class TaskSession {
       if (nx >= 0 && nx <= 1000 && ny >= 0 && ny <= 1000) parts.push(`(${nx}, ${ny})`);
       lines.push(parts.join(" "));
     }
-    if (tree.elements.length >= AX_TREE_MAX_ELEMENTS) {
+    if (tree.truncated) {
       lines.push("(list truncated; anything missing here may still be visible on screen)");
     }
     return lines.join("\n");
@@ -3756,7 +3764,10 @@ export class TaskSession {
               : this.t("Checking screen", "화면 확인 중"),
           );
         }
-        const shot = await this.captureScreenshot(display);
+        const hasWorkingDisplay = Boolean(this.cliMcpState?.lastCapturedFrameHash);
+        const shot = await this.captureScreenshot(
+          display ?? (hasWorkingDisplay ? this.activeDisplay.index : undefined),
+        );
         if (this.cliMcpState && shot.frameHash) {
           this.cliMcpState.lastCapturedFrameHash = shot.frameHash;
         }
@@ -4121,7 +4132,7 @@ export class TaskSession {
         } else if (shouldSettle) {
           await this.waitSettle(this.postActionSettleMs);
         }
-        const postDisplay = openedWindow ? undefined : target.index;
+        const postDisplay = openedWindow ? "focused_window" : target.index;
         let postShot = await this.captureScreenshot(postDisplay);
         if (
           shouldSettle &&
@@ -4292,7 +4303,7 @@ export class TaskSession {
   }
 
   private async presentFreshAxState(summary: string, settled?: AxTree): Promise<DomActResponse> {
-    const shot = await this.captureScreenshot();
+    const shot = await this.captureScreenshot("focused_window");
     if (this.cliMcpState && shot.frameHash) this.cliMcpState.lastCapturedFrameHash = shot.frameHash;
     const tree = settled ?? (await this.captureAxTree());
     return {
@@ -4441,7 +4452,12 @@ export class TaskSession {
           this.domBridge && (await this.domBridge.isAvailable(await this.frontmostAppName())),
         );
         const guard = (opts.actions ?? [])
-          .map((a) => evaluateActionSafety(a.op, { value: a.value, key: a.key }))
+          .map((a) =>
+            evaluateActionSafety(a.op, { value: a.value, key: a.key }, undefined, {
+              currentUrl: a.url,
+              protectedDomains: this.config.protectedDomains,
+            }),
+          )
           .find((safety) => safety.requiresApproval);
         const risk = guard ? "irreversible" : opts.risk;
         const riskReason = opts.riskReason?.trim() || guard?.reason;

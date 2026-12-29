@@ -56,7 +56,11 @@ final class AppOpener {
             NSWorkspace.shared.openApplication(at: appURL, configuration: config, completionHandler: handler)
         }
 
-        guard done.wait(timeout: .now() + 10) == .success else { return "open_timed_out" }
+        let deadline = Date().addingTimeInterval(10)
+        while done.wait(timeout: .now() + 0.1) == .timedOut {
+            if isAborted() { return "aborted_by_kill_switch" }
+            if Date() >= deadline { return "open_timed_out" }
+        }
         if let failure = failure { return "open_failed: \(failure.localizedDescription)" }
         if let app = opened { waitUntilReady(app, isAborted: isAborted) }
         return isAborted() ? "aborted_by_kill_switch" : nil

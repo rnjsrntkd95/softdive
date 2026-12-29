@@ -5,12 +5,12 @@ import { join } from "node:path";
 import { findAxTarget } from "../src/ax-target.ts";
 import { BudgetTracker } from "../src/budget.ts";
 import { loadConfig } from "../src/config.ts";
-import type { AXTreeElement, CoreToShellMessage } from "../src/protocol.ts";
+import type { AXTreeElement, CoreToShellMessage, DisplayInfo } from "../src/protocol.ts";
 import { MockComputerUseProvider } from "../src/gemini.ts";
 import { TaskSession } from "../src/session.ts";
 
 const el = (ref: string, role: string, title: string, x: number, y: number): AXTreeElement => ({
-  ref, role, title, x, y, width: 40, height: 20,
+  ref, role, title, x, y, left: x - 20, top: y - 10, width: 40, height: 20,
 });
 
 describe("findAxTarget", () => {
@@ -45,6 +45,14 @@ describe("findAxTarget", () => {
     expect(findAxTarget({ matchText: "저장", matchRole: "link" }, [], current)).toEqual({ kind: "found", element: current[2]! });
     expect(findAxTarget({ matchText: "없음" }, [], current).kind).toBe("missing");
   });
+
+  test("refuses two separate links with one name when the first is clicked off its center", () => {
+    const wide = { ...el("@a1", "link", "더보기", 60, 50), left: 0, top: 30, width: 600, height: 40 };
+    const separate = el("@a2", "link", "더보기", -150, 50);
+    const nested = el("@a3", "link", "더보기", 500, 50);
+    expect(findAxTarget({ matchText: "더보기" }, [], [wide, separate]).kind).toBe("ambiguous");
+    expect(findAxTarget({ matchText: "더보기" }, [], [wide, nested])).toEqual({ kind: "found", element: wide });
+  });
 });
 
 function makeSession(world: {
@@ -54,12 +62,15 @@ function makeSession(world: {
   approve?: boolean;
   onAction?: (action: string, params: Record<string, unknown>) => void;
   display?: { width: number; height: number; originX: number; originY: number };
+  displays?: DisplayInfo[];
+  focusedDisplay?: number;
+  truncated?: boolean;
 }) {
   const dir = mkdtempSync(join(tmpdir(), "softdive-ax-"));
   const config = loadConfig({ mockMode: false, apiKey: "", liveApiKey: "", usageFilePath: join(dir, "usage.json"), protectedDomains: ["bank.example"] });
   const actions: Array<{ action: string; params: Record<string, unknown> }> = [];
   const approvals: string[] = [];
-  const captures: Array<number | undefined> = [];
+  const captures: Array<number | "focused_window" | undefined> = [];
   const display = world.display ?? { width: 1000, height: 1000, originX: 0, originY: 0 };
   const reply = (msg: Parameters<TaskSession["handleShellMessage"]>[0]) =>
     queueMicrotask(() => session.handleShellMessage(msg));
@@ -72,16 +83,18 @@ function makeSession(world: {
     postActionRetryMs: 5,
     send: (msg: CoreToShellMessage) => {
       if (msg.type === "capture_screenshot") {
-        captures.push(msg.display);
+        captures.push(msg.followFocusedWindow ? "focused_window" : msg.display);
+        const index = msg.display ?? (msg.followFocusedWindow ? world.focusedDisplay : undefined) ?? 1;
+        const shown = world.displays?.find((d) => d.index === index) ?? display;
         reply({
           type: "screenshot_result", requestId: msg.requestId, base64Jpeg: "AAAA", frameHash: "h",
-          activeApp: world.app, windowId: "w", screenWidth: display.width, screenHeight: display.height,
-          displayIndex: 1, originX: display.originX, originY: display.originY,
+          activeApp: world.app, windowId: "w", screenWidth: shown.width, screenHeight: shown.height,
+          displayIndex: index, originX: shown.originX, originY: shown.originY, displays: world.displays,
         });
       } else if (msg.type === "ax_tree") {
         reply({
           type: "ax_tree_result", requestId: msg.requestId, appName: world.app, windowTitle: world.title ?? "t", windowId: "w",
-          available: true, elements: world.elements.slice(0, msg.maxElements),
+          available: true, truncated: world.truncated ?? false, elements: world.elements.slice(0, msg.maxElements),
         });
       } else if (msg.type === "execute_action") {
         actions.push({ action: msg.action, params: { ...msg.params } });
@@ -104,6 +117,44 @@ describe("click by name in a session", () => {
       display: { width: 2000, height: 1200, originX: 2000, originY: 0 },
     });
     expect((await session.mcpObserveScreen()).domText).toContain('@a1 button "공유" (500, 500)');
+  });
+
+  test("says so when the listed window is not on the attached display, and follows it after acting", async () => {
+    const { session, captures } = makeSession({
+      app: "Notes",
+      elements: [el("@a1", "button", "공유", 2500, 500)],
+      displays: [
+        { index: 1, width: 1000, height: 1000, originX: 0, originY: 0, isMain: true },
+        { index: 2, width: 1000, height: 1000, originX: 2000, originY: 0, isMain: false },
+      ],
+      focusedDisplay: 2,
+    });
+    const before = await session.mcpObserveScreen(false, 1);
+    expect(before.domText).toContain("this window is on display 2, not on the attached display 1");
+    expect(before.domText).not.toContain("(500, 500)");
+
+    const after = await session.mcpDomAct({ mode: "act", actions: [{ op: "click", ref: "@a1", intent: "x" }] });
+    expect(captures.at(-1)).toBe("focused_window");
+    expect(after.domText).toContain('@a1 button "공유" (500, 500)');
+    expect(after.domText).not.toContain("this window is on display");
+  });
+
+  test("tells the model when the list was cut short, whatever its length", async () => {
+    const world = { app: "Notes", elements: [el("@a1", "button", "공유", 10, 10)], truncated: true };
+    const { session } = makeSession(world);
+    expect((await session.mcpObserveScreen()).domText).toContain("list truncated");
+    world.truncated = false;
+    expect((await session.mcpObserveScreen()).domText).not.toContain("list truncated");
+  });
+
+  test("asks before going to a protected domain, with or without a scheme", async () => {
+    const { session, actions, approvals } = makeSession({ app: "Google Chrome", elements: [] });
+    for (const url of ["https://pay.bank.example/transfer", "bank.example", "bank.example:443/login"]) {
+      const res = await session.mcpDomAct({ mode: "act", actions: [{ op: "goto", url, intent: "x" }] });
+      expect(res.ok).toBe(false);
+    }
+    expect(approvals.length).toBe(3);
+    expect(actions).toEqual([]);
   });
 
   test("waits for a menu opened earlier in the same batch", async () => {
@@ -240,7 +291,24 @@ describe("open action", () => {
     const res = await session.mcpExecuteActionBatch([{ action: "open", app: "Notes" }], 1);
     expect(res.ok).toBe(true);
     expect(actions[0]).toMatchObject({ action: "open", params: { app: "Notes" } });
-    expect(captures.at(-1)).toBeUndefined();
+    expect(captures.at(-1)).toBe("focused_window");
+  });
+
+  test("later looks in the same task stay on the display being worked on", async () => {
+    const { session, captures } = makeSession({
+      app: "Notes",
+      elements: [],
+      displays: [
+        { index: 1, width: 1000, height: 1000, originX: 0, originY: 0, isMain: true },
+        { index: 2, width: 1000, height: 1000, originX: 1000, originY: 0, isMain: false },
+      ],
+      focusedDisplay: 2,
+    });
+    Object.assign(session, { cliMcpState: { executedActions: [], failedCount: 0, unchangedCount: 0 } });
+    await session.mcpObserveScreen();
+    await session.mcpExecuteActionBatch([{ action: "open", app: "Notes" }]);
+    await session.mcpObserveScreen();
+    expect([captures[0], captures[1], captures.at(-1)]).toEqual([undefined, "focused_window", 2]);
   });
 
   test("asks before opening a protected domain", async () => {

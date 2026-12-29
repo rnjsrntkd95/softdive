@@ -452,7 +452,7 @@ export async function handleMcpRequest(
         if (data.summary) parts.push(data.summary);
         if (data.collectedText) parts.push(`[collected]\n${data.collectedText}`);
         if (data.domText) parts.push(data.domText);
-        if (!data.ok && data.error) parts.unshift(data.error);
+        if (!data.ok && data.error) parts.unshift(`ERROR: ${data.error}`);
         if (data.steeringNote) parts.push(data.steeringNote);
         const content: McpContentItem[] = [
           { type: "text", text: parts.join("\n\n") || (data.ok ? "ok" : "error") },

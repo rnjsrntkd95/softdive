@@ -62,6 +62,7 @@ struct CoreMessage: Decodable {
     let requestId: String?
     let taskId: String?
     let display: Int?
+    let followFocusedWindow: Bool?
     // coords / overlay
     let x: Double?
     let y: Double?
@@ -146,6 +147,8 @@ struct AXTreeElementPayload: Encodable {
     let value: String?
     let x: Double
     let y: Double
+    let left: Double
+    let top: Double
     let width: Double
     let height: Double
     let enabled: Bool?
@@ -158,6 +161,7 @@ struct AXTreeResultPayload: Encodable {
     let windowTitle: String
     let windowId: String
     let elements: [AXTreeElementPayload]
+    let truncated: Bool
     let available: Bool
 }
 

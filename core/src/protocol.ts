@@ -81,8 +81,11 @@ export interface AXTreeElement {
   role: string;
   title: string;
   value?: string;
+  /** Point to click; not always the center of the frame. */
   x: number;
   y: number;
+  left: number;
+  top: number;
   width: number;
   height: number;
   enabled?: boolean;
@@ -144,6 +147,7 @@ export type ShellToCoreMessage =
       windowTitle: string;
       windowId: string;
       elements: AXTreeElement[];
+      truncated: boolean;
       available: boolean;
     }
   | {
@@ -182,6 +186,7 @@ export type CoreToShellMessage =
       type: "capture_screenshot";
       requestId: string;
       display?: number;
+      followFocusedWindow?: boolean;
     }
   | {
       type: "ax_inspect";

@@ -20,6 +20,7 @@ struct AXTreeSnapshotResult {
     let windowTitle: String
     let windowId: String
     let elements: [AXTreeElementPayload]
+    let truncated: Bool
     let available: Bool
 }
 
@@ -77,11 +78,15 @@ final class AXSensor {
         axQueue.async {
             guard self.isAccessibilityTrusted(prompt: false),
                   let app = NSWorkspace.shared.frontmostApplication else {
-                completion(AXTreeSnapshotResult(appName: "", windowTitle: "", windowId: "", elements: [], available: false))
+                completion(AXTreeSnapshotResult(appName: "", windowTitle: "", windowId: "", elements: [], truncated: false, available: false))
                 return
             }
 
             let appName = app.localizedName ?? app.bundleIdentifier ?? "Unknown"
+            guard maxElements > 0 else {
+                completion(AXTreeSnapshotResult(appName: appName, windowTitle: "", windowId: "", elements: [], truncated: false, available: true))
+                return
+            }
             let pid = app.processIdentifier
             let appEl = AXUIElementCreateApplication(pid)
 
@@ -98,7 +103,7 @@ final class AXSensor {
             let windowId = "\(pid):\(windowTitle)"
             let winRect = self.copyFrame(rootEl)
 
-            let cap = max(1, min(300, maxElements))
+            let cap = min(300, maxElements)
             let maxVisited = 4_000
             let maxDepth = 60
             let deadline = CFAbsoluteTimeGetCurrent() + 0.4
@@ -155,6 +160,8 @@ final class AXSensor {
                                         value: valStr,
                                         x: Double(round(point.x)),
                                         y: Double(round(point.y)),
+                                        left: Double(round(frame.minX)),
+                                        top: Double(round(frame.minY)),
                                         width: Double(round(frame.width)),
                                         height: Double(round(frame.height)),
                                         enabled: enabled
@@ -182,6 +189,7 @@ final class AXSensor {
                 windowTitle: windowTitle,
                 windowId: windowId,
                 elements: results,
+                truncated: qHead < queue.count,
                 available: true
             ))
         }

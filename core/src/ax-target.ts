@@ -1,5 +1,5 @@
 import type { DomAction, DomMatchRole } from "./dom.ts";
-import type { AXTreeElement } from "./protocol.ts";
+import type { AXTreeElement, DisplayInfo } from "./protocol.ts";
 
 const SAME_SPOT_TOLERANCE = 8;
 
@@ -46,7 +46,10 @@ function relocate(
       Math.abs(el.x - known.x) <= SAME_SPOT_TOLERANCE && Math.abs(el.y - known.y) <= SAME_SPOT_TOLERANCE,
   );
   if (sameSpot && twinsNow.length === twinsShown.length) return { kind: "found", element: sameSpot };
-  return { kind: "ambiguous", reason: `${label} moved and ${twinsNow.length} elements share that name` };
+  return {
+    kind: "ambiguous",
+    reason: `${label} can no longer be told apart by name (${twinsShown.length} listed before, ${twinsNow.length} now)`,
+  };
 }
 
 function findByText(
@@ -83,8 +86,20 @@ export function withoutStackedMenuItems(elements: AXTreeElement[]): AXTreeElemen
 
 function mergeNested(elements: AXTreeElement[]): AXTreeElement[] {
   const contains = (outer: AXTreeElement, inner: AXTreeElement) =>
-    Math.abs(inner.x - outer.x) <= outer.width / 2 && Math.abs(inner.y - outer.y) <= outer.height / 2;
+    inner.x >= outer.left &&
+    inner.x <= outer.left + outer.width &&
+    inner.y >= outer.top &&
+    inner.y <= outer.top + outer.height;
   return elements.filter((el, i) => !elements.slice(0, i).some((prev) => contains(prev, el)));
+}
+
+export function displayHoldingMost(elements: AXTreeElement[], displays: DisplayInfo[]): DisplayInfo | undefined {
+  const countOn = (d: DisplayInfo) =>
+    elements.filter(
+      (el) => el.x >= d.originX && el.x < d.originX + d.width && el.y >= d.originY && el.y < d.originY + d.height,
+    ).length;
+  const [most] = displays.map((display) => ({ display, count: countOn(display) })).sort((a, b) => b.count - a.count);
+  return most && most.count > 0 ? most.display : undefined;
 }
 
 export function axTreeFingerprint(windowTitle: string, elements: AXTreeElement[]): string {

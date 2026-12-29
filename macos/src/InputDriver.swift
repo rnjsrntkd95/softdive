@@ -336,14 +336,20 @@ final class InputDriver {
         if let up = CGEvent(keyboardEventSource: nil, virtualKey: keyCode, keyDown: false) {
             postAgentEvent(up, flags: flags)
         }
-        if !flags.isEmpty { releaseModifiers() }
+        if !flags.isEmpty { release(flags) }
     }
 
-    private func releaseModifiers() {
-        let commandKey: CGKeyCode = 55
-        guard let event = CGEvent(keyboardEventSource: nil, virtualKey: commandKey, keyDown: false) else { return }
-        event.type = .flagsChanged
-        postAgentEvent(event)
+    private func release(_ modifiers: CGEventFlags) {
+        let keyCodes: [(flag: CGEventFlags, keyCode: CGKeyCode)] = [
+            (.maskCommand, 55), (.maskShift, 56), (.maskAlternate, 58), (.maskControl, 59),
+        ]
+        var held = modifiers
+        for (flag, keyCode) in keyCodes where held.contains(flag) {
+            held.remove(flag)
+            guard let event = CGEvent(keyboardEventSource: nil, virtualKey: keyCode, keyDown: false) else { continue }
+            event.type = .flagsChanged
+            postAgentEvent(event, flags: held)
+        }
     }
 
     private let keyCodeMap: [String: CGKeyCode] = [

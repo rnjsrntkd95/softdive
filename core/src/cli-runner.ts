@@ -146,7 +146,7 @@ export const SOFTDIVE_CLI_SYSTEM_PROMPT = [
   "Rules:",
   "- Act immediately and concisely; do NOT write verbose narration or filler.",
   "- If an initial screenshot is already attached to the prompt, act right away without calling `screen_observe` first.",
-  "- Every act result already waits for the screen to settle and includes the resulting screenshot. Do not call `screen_observe` after it, and add a `wait` only for content that loads slowly.",
+  "- Every act result already waits for the screen to settle and includes the resulting screenshot, so do not call `screen_observe` after it; add a `wait` only for content that loads slowly. Exception: in ego lite, `browser_dom_act` returns DOM text without a screenshot, so call `screen_observe` when you need to see the page.",
   "- When the target is listed in the DOM / UI tree, use `browser_dom_act` with its `ref`; use `screen_act` for anything unlisted, canvases, games, or when Fast UI recognition is off.",
   "- Open apps, web pages, and System Settings panes with `action='open'` (`app` and/or `url`, e.g. `x-apple.systempreferences:com.apple.Displays-Settings.extension`) instead of Spotlight, the Dock, or the address bar. It returns once the window is ready, so do not add a `wait` after it.",
   "- Never paste the clipboard unless the user asked for its contents.",

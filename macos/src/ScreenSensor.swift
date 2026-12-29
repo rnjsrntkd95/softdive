@@ -79,9 +79,10 @@ final class ScreenSensor {
         return displayIDs[clamped - 1]
     }
 
-    private func workingDisplayIndex(in displays: [DisplayInfo]) -> Int {
+    private func defaultDisplayIndex(in displays: [DisplayInfo], followFocusedWindow: Bool) -> Int {
         guard displays.count > 1 else { return displays.first?.index ?? 1 }
-        let windowCenter = axSensor.focusedWindowFrame().map { CGPoint(x: $0.midX, y: $0.midY) }
+        let windowFrame = followFocusedWindow ? axSensor.focusedWindowFrame() : nil
+        let windowCenter = windowFrame.map { CGPoint(x: $0.midX, y: $0.midY) }
         for point in [windowCenter, CGEvent(source: nil)?.location].compactMap({ $0 }) {
             for d in displays {
                 let rect = CGRect(
@@ -98,10 +99,15 @@ final class ScreenSensor {
         return displays.first(where: { $0.isMain })?.index ?? 1
     }
 
-    func capture(displayIndex: Int? = nil, completion: @escaping (CapturedFrame?) -> Void) {
+    func capture(
+        displayIndex: Int? = nil,
+        followFocusedWindow: Bool = false,
+        completion: @escaping (CapturedFrame?) -> Void
+    ) {
         queue.async {
             let displays = self.listDisplays()
-            let requested = displayIndex ?? self.workingDisplayIndex(in: displays)
+            let requested = displayIndex
+                ?? self.defaultDisplayIndex(in: displays, followFocusedWindow: followFocusedWindow)
             let clamped = max(1, min(displays.count, requested))
             let target = displays.first(where: { $0.index == clamped }) ?? displays[0]
 

@@ -863,7 +863,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         case "capture_screenshot":
             guard let reqId = msg.requestId else { return }
-            screenSensor.capture(displayIndex: msg.display) { [weak self] frame in
+            screenSensor.capture(displayIndex: msg.display, followFocusedWindow: msg.followFocusedWindow ?? false) { [weak self] frame in
                 guard let self = self else { return }
                 if let f = frame {
                     self.bridge.send(ScreenshotResultPayload(
@@ -920,6 +920,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     windowTitle: res.windowTitle,
                     windowId: res.windowId,
                     elements: res.elements,
+                    truncated: res.truncated,
                     available: res.available
                 ))
             }
