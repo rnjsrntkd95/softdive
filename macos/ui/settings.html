@@ -732,6 +732,173 @@
     }
     .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
 
+    @keyframes cardPulse {
+      0% { box-shadow: 0 0 0 0 rgba(13, 148, 136, 0.42), 0 1px 2px rgba(15, 23, 42, 0.04); }
+      60% { box-shadow: 0 0 0 4px rgba(13, 148, 136, 0.14), 0 1px 2px rgba(15, 23, 42, 0.04); }
+      100% { box-shadow: 0 0 0 0 rgba(13, 148, 136, 0), 0 1px 2px rgba(15, 23, 42, 0.04); }
+    }
+    .card.card-highlight {
+      animation: cardPulse 1.1s ease-out;
+      border-color: rgba(13, 148, 136, 0.45);
+    }
+
+    /* First-run onboarding checklist */
+    .onboarding-card {
+      display: none;
+      flex-direction: column;
+      gap: 6px;
+      padding: 10px 12px;
+      border-radius: 11px;
+      background: linear-gradient(180deg, rgba(255, 255, 255, 0.94), rgba(248, 252, 251, 0.90));
+      border: 1px solid rgba(13, 148, 136, 0.24);
+      box-shadow: 0 1px 3px rgba(15, 23, 42, 0.05);
+    }
+    .onboarding-card.show {
+      display: flex;
+    }
+    .ob-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .ob-title-wrap {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .ob-title {
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+      color: #0F172A;
+    }
+    .ob-count {
+      display: inline-flex;
+      align-items: center;
+      height: 18px;
+      padding: 0 6px;
+      border-radius: 9999px;
+      background: rgba(13, 148, 136, 0.11);
+      color: #0F766E;
+      font-size: 10.5px;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+    }
+    .ob-progress {
+      display: flex;
+      align-items: center;
+      gap: 3px;
+      width: 66px;
+    }
+    .ob-seg {
+      flex: 1;
+      height: 4px;
+      border-radius: 9999px;
+      background: rgba(15, 23, 42, 0.10);
+      transition: background 180ms ease;
+    }
+    .ob-seg.done {
+      background: #0D9488;
+    }
+    .ob-list {
+      display: flex;
+      flex-direction: column;
+    }
+    .ob-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 6px 0;
+      border-top: 1px solid rgba(15, 23, 42, 0.06);
+    }
+    .ob-item:first-child {
+      border-top: none;
+      padding-top: 2px;
+    }
+    .ob-item:last-child {
+      padding-bottom: 1px;
+    }
+    .ob-left {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      min-width: 0;
+      flex: 1;
+    }
+    .ob-badge {
+      width: 19px;
+      height: 19px;
+      border-radius: 9999px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      font-size: 10.5px;
+      font-weight: 700;
+      color: #64748B;
+      background: rgba(15, 23, 42, 0.05);
+      border: 1px solid rgba(15, 23, 42, 0.12);
+    }
+    .ob-badge.active {
+      color: #0F766E;
+      background: rgba(13, 148, 136, 0.10);
+      border-color: rgba(13, 148, 136, 0.42);
+    }
+    .ob-badge.done {
+      color: #FFFFFF;
+      background: #10B981;
+      border-color: #10B981;
+    }
+    .ob-badge svg {
+      width: 11px;
+      height: 11px;
+    }
+    .ob-copy {
+      display: flex;
+      flex-direction: column;
+      gap: 1px;
+      min-width: 0;
+    }
+    .ob-item-title {
+      font-size: 12px;
+      font-weight: 600;
+      color: #0F172A;
+      line-height: 1.25;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .ob-item.done .ob-item-title {
+      color: #64748B;
+      font-weight: 500;
+    }
+    .ob-item-sub {
+      font-size: 11px;
+      color: #64748B;
+      line-height: 1.25;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .ob-item.done .ob-item-sub {
+      color: #94A3B8;
+    }
+    .ob-btn {
+      height: 24px;
+      padding: 0 9px;
+      font-size: 11.5px;
+      flex-shrink: 0;
+    }
+    .ob-done-tag {
+      font-size: 11px;
+      font-weight: 600;
+      color: #059669;
+      flex-shrink: 0;
+      padding-right: 2px;
+    }
+
     @media (prefers-reduced-motion: reduce) {
       *, *::before, *::after {
         transition-duration: 0.01ms !important;
@@ -769,6 +936,55 @@
         <span id="connText">연결 대기</span>
       </div>
     </header>
+
+    <section id="onboardingCard" class="onboarding-card" aria-label="시작 설정">
+      <div class="ob-head">
+        <div class="ob-title-wrap">
+          <span class="ob-title" data-i18n="obTitle">시작 설정</span>
+          <span id="obCount" class="ob-count">0/3</span>
+        </div>
+        <div class="ob-progress" aria-hidden="true">
+          <span id="obSeg1" class="ob-seg"></span>
+          <span id="obSeg2" class="ob-seg"></span>
+          <span id="obSeg3" class="ob-seg"></span>
+        </div>
+      </div>
+      <div class="ob-list">
+        <div id="obStepPerms" class="ob-item">
+          <div class="ob-left">
+            <span id="obBadge1" class="ob-badge">1</span>
+            <div class="ob-copy">
+              <span class="ob-item-title" data-i18n="obStep1Title">macOS 권한 허용</span>
+              <span id="obStep1Sub" class="ob-item-sub">손쉬운 사용 · 화면 기록 · 마이크</span>
+            </div>
+          </div>
+          <button id="obBtnPerms" class="btn btn-subtle ob-btn" type="button" data-i18n="obActionPerms">권한 열기</button>
+          <span id="obDone1" class="ob-done-tag" style="display:none;" data-i18n="obDone">완료</span>
+        </div>
+        <div id="obStepProvider" class="ob-item">
+          <div class="ob-left">
+            <span id="obBadge2" class="ob-badge">2</span>
+            <div class="ob-copy">
+              <span class="ob-item-title" data-i18n="obStep2Title">AI 프로바이더 연결</span>
+              <span id="obStep2Sub" class="ob-item-sub" data-i18n="obStep2Sub">Antigravity 또는 Claude 로그인</span>
+            </div>
+          </div>
+          <button id="obBtnProvider" class="btn btn-subtle ob-btn" type="button" data-i18n="obActionProvider">연결하기</button>
+          <span id="obDone2" class="ob-done-tag" style="display:none;" data-i18n="obDone">완료</span>
+        </div>
+        <div id="obStepVoice" class="ob-item">
+          <div class="ob-left">
+            <span id="obBadge3" class="ob-badge">3</span>
+            <div class="ob-copy">
+              <span class="ob-item-title" data-i18n="obStep3Title">Gemini Live 음성 키 등록</span>
+              <span id="obStep3Sub" class="ob-item-sub" data-i18n="obStep3Sub">무료 티어 키 지원</span>
+            </div>
+          </div>
+          <button id="obBtnVoice" class="btn btn-subtle ob-btn" type="button" data-i18n="obActionVoice">키 등록</button>
+          <span id="obDone3" class="ob-done-tag" style="display:none;" data-i18n="obDone">완료</span>
+        </div>
+      </div>
+    </section>
 
     <div class="tabs" role="tablist" aria-label="설정 탭">
       <button id="tabBtnModels" class="tab-btn active" type="button" role="tab" aria-selected="true" aria-controls="tabModels" data-i18n="tabModels">모델</button>
@@ -842,7 +1058,7 @@
               <span data-i18n="refresh">새로고침</span>
             </button>
           </div>
-          <div class="card">
+          <div id="providersCard" class="card">
             <div id="providerList"></div>
 
             <div id="keyDrawer" class="key-drawer">
@@ -907,7 +1123,7 @@
           <div class="section-head">
             <h2 class="section-label" data-i18n="secSystem">시스템</h2>
           </div>
-          <div class="card padded">
+          <div id="permCard" class="card padded">
             <div class="perm-head">
               <span class="card-title" data-i18n="permTitle">macOS 권한</span>
               <div class="perm-head-right">
@@ -1018,6 +1234,17 @@
           updateAvailablePrefix: "업데이트 가능",
           updateErrorPrefix: "확인 실패",
           releaseNotes: "릴리즈 노트 ↗",
+          obTitle: "시작 설정",
+          obStep1Title: "macOS 권한 허용",
+          obStep2Title: "AI 프로바이더 연결",
+          obStep2Sub: "Antigravity 또는 Claude 로그인",
+          obStep3Title: "Gemini Live 음성 키 등록",
+          obStep3Sub: "무료 티어 키 지원",
+          obStep1AllDone: "모든 권한 허용됨",
+          obActionPerms: "권한 열기",
+          obActionProvider: "연결하기",
+          obActionVoice: "키 등록",
+          obDone: "완료",
           scSpeak: "말하기",
           scStop: "중단",
           effortHeader: "추론 깊이",
@@ -1123,6 +1350,17 @@
           updateAvailablePrefix: "Update available",
           updateErrorPrefix: "Check failed",
           releaseNotes: "Release notes ↗",
+          obTitle: "Getting Started",
+          obStep1Title: "Allow macOS Permissions",
+          obStep2Title: "Connect AI Provider",
+          obStep2Sub: "Sign in to Antigravity or Claude",
+          obStep3Title: "Add Gemini Live Voice Key",
+          obStep3Sub: "Free tier key supported",
+          obStep1AllDone: "All permissions granted",
+          obActionPerms: "Open",
+          obActionProvider: "Connect",
+          obActionVoice: "Add key",
+          obDone: "Done",
           scSpeak: "Speak",
           scStop: "Stop",
           effortHeader: "Reasoning Effort",
@@ -1203,6 +1441,7 @@
           : tr("pasteKey");
         applyPermissions(currentState);
         applyUpdateState(currentState.update);
+        renderOnboarding();
       }
       function effortLabel(eff) {
         return (I18N[currentLang].efforts && I18N[currentLang].efforts[eff]) || eff;
@@ -1708,6 +1947,7 @@
         }
 
         syncHeaderPill();
+        renderOnboarding();
       }
 
       function fetchProviders(forceRefresh) {
@@ -1893,6 +2133,84 @@
         document.getElementById("btnPermMic").textContent = s.permMic === "notDetermined" ? tr("requestPerm") : tr("openSettings");
         document.getElementById("permHelpRow").style.display = allPermsGranted ? "none" : "flex";
         syncPermissionDisclosure();
+        renderOnboarding();
+      }
+
+      var OB_CHECK_SVG = '<svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3.2 8.4l3.1 3.1 6.5-6.8" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+
+      function pulseCard(el) {
+        if (!el) return;
+        el.classList.remove("card-highlight");
+        void el.offsetWidth;
+        el.classList.add("card-highlight");
+        setTimeout(function () { el.classList.remove("card-highlight"); }, 1150);
+      }
+
+      function renderOnboarding() {
+        var card = document.getElementById("onboardingCard");
+        if (!card) return;
+
+        var permsDone = Boolean(allPermsGranted);
+        var provList = Array.isArray(providerState.providers) ? providerState.providers : [];
+        var providerDone = false;
+        for (var i = 0; i < provList.length; i++) {
+          if (provList[i] && provList[i].loggedIn) {
+            providerDone = true;
+            break;
+          }
+        }
+        var voiceDone = isLiveKeyConnected();
+
+        var doneCount = (permsDone ? 1 : 0) + (providerDone ? 1 : 0) + (voiceDone ? 1 : 0);
+        if (doneCount === 3) {
+          card.classList.remove("show");
+          return;
+        }
+        card.classList.add("show");
+        document.getElementById("obCount").textContent = doneCount + "/3";
+        card.setAttribute("aria-label", tr("obTitle") + " " + doneCount + "/3");
+
+        for (var s = 1; s <= 3; s++) {
+          var seg = document.getElementById("obSeg" + s);
+          if (seg) seg.classList.toggle("done", s <= doneCount);
+        }
+
+        // Dynamic missing permission list for Step 1
+        var missingPerms = [];
+        if (!currentState.permAx) missingPerms.push(tr("permAx"));
+        if (!currentState.permScreen) missingPerms.push(tr("permScreen"));
+        if (currentState.permMic !== "authorized") missingPerms.push(tr("permMic"));
+        document.getElementById("obStep1Sub").textContent = permsDone
+          ? tr("obStep1AllDone")
+          : missingPerms.join(" · ");
+
+        var firstIncomplete = !permsDone ? 1 : (!providerDone ? 2 : 3);
+        var steps = [
+          { num: 1, done: permsDone, rowId: "obStepPerms", badgeId: "obBadge1", btnId: "obBtnPerms", doneId: "obDone1" },
+          { num: 2, done: providerDone, rowId: "obStepProvider", badgeId: "obBadge2", btnId: "obBtnProvider", doneId: "obDone2" },
+          { num: 3, done: voiceDone, rowId: "obStepVoice", badgeId: "obBadge3", btnId: "obBtnVoice", doneId: "obDone3" }
+        ];
+        for (var j = 0; j < steps.length; j++) {
+          var st = steps[j];
+          var rowEl = document.getElementById(st.rowId);
+          var badgeEl = document.getElementById(st.badgeId);
+          var btnEl = document.getElementById(st.btnId);
+          var doneEl = document.getElementById(st.doneId);
+          rowEl.classList.toggle("done", st.done);
+          if (st.done) {
+            badgeEl.className = "ob-badge done";
+            badgeEl.innerHTML = OB_CHECK_SVG;
+            btnEl.style.display = "none";
+            doneEl.style.display = "inline-flex";
+          } else {
+            var isActive = (st.num === firstIncomplete);
+            badgeEl.className = "ob-badge" + (isActive ? " active" : "");
+            badgeEl.textContent = String(st.num);
+            btnEl.style.display = "inline-flex";
+            btnEl.className = "btn ob-btn " + (isActive ? "btn-primary" : "btn-subtle");
+            doneEl.style.display = "none";
+          }
+        }
       }
 
       function applyUpdateState(u) {
@@ -1970,8 +2288,8 @@
           setSwitch("toggleAwake", Boolean(s.keepAwake));
           setSwitch("toggleInputLock", s.inputLock !== false);
 
-          applyPermissions(s);
-          applyUpdateState(s.update);
+          applyPermissions(currentState);
+          applyUpdateState(currentState.update);
           // Update voice row & provider list without clobbering open popovers
           renderProviders(false);
         },
@@ -1981,7 +2299,8 @@
         },
         renderPermissions: function (s) {
           if (!s) return;
-          applyPermissions(s);
+          currentState = Object.assign({}, currentState, s);
+          applyPermissions(currentState);
         },
         setProviders: function (data) {
           if (data) {
@@ -2202,6 +2521,35 @@
       });
       document.getElementById("btnPermScreen").addEventListener("click", function () {
         post({ type: "permission", target: "screen" });
+      });
+      document.getElementById("obBtnPerms").addEventListener("click", function () {
+        switchTab("general");
+        userExpandedPerms = true;
+        syncPermissionDisclosure();
+        var permCard = document.getElementById("permCard");
+        if (permCard) {
+          permCard.scrollIntoView({ behavior: "smooth", block: "nearest" });
+          pulseCard(permCard);
+        }
+      });
+      document.getElementById("obBtnProvider").addEventListener("click", function () {
+        switchTab("models");
+        var provCard = document.getElementById("providersCard");
+        if (provCard) {
+          provCard.scrollIntoView({ behavior: "smooth", block: "nearest" });
+          pulseCard(provCard);
+        }
+      });
+      document.getElementById("obBtnVoice").addEventListener("click", function () {
+        switchTab("models");
+        liveProviderManuallyAdded = true;
+        liveProviderHidden = false;
+        setKeyDrawerOpen(true, true);
+        var drawer = document.getElementById("keyDrawer");
+        if (drawer) {
+          drawer.scrollIntoView({ behavior: "smooth", block: "nearest" });
+        }
+        pulseCard(document.getElementById("providersCard"));
       });
       document.getElementById("btnPermMic").addEventListener("click", function () {
         post({ type: "permission", target: "microphone" });

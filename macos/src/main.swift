@@ -1556,6 +1556,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
                 if let am = snap.actionModel {
                     if am.contains("helium") { self.activeModelLabel = "Helium" }
+                    else if am.contains("hydrogen") { self.activeModelLabel = "Hydrogen" }
                     else if am.contains("carbon") { self.activeModelLabel = "Carbon" }
                     else if am.contains("neon") { self.activeModelLabel = "Neon" }
                     else if am.contains("sonnet") { self.activeModelLabel = "Sonnet" }
@@ -1567,7 +1568,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 if let wu = snap.warnUsd { self.currentWarnUsd = wu }
                 if let lu = snap.limitUsd { self.currentLimitUsd = lu }
                 self.syncAllUI()
-                if !self.hasSeparateLiveKey && !self.hasApiKey && self.cachedLiveKeyMask.isEmpty && !self.didAutoPromptSettings {
+                let permsGranted = self.axSensor.isAccessibilityTrusted(prompt: false)
+                    && CGPreflightScreenCaptureAccess()
+                    && (AudioEngine.microphoneAuthorizationStatus() == .authorized)
+                let voiceReady = self.hasSeparateLiveKey || self.hasApiKey || !self.cachedLiveKeyMask.isEmpty
+                if (!voiceReady || !permsGranted) && !self.didAutoPromptSettings {
                     self.didAutoPromptSettings = true
                     self.settingsWindow.show()
                 }
