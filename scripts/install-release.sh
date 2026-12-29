@@ -2,16 +2,28 @@
 set -euo pipefail
 
 REPO="${SOFTDIVE_UPDATE_REPO:-rnjsrntkd95/softdive}"
-DEST_APP="/Applications/Softdive.app"
 ASSET_NAME="Softdive-macos-universal.zip"
+
+if [ -n "${SOFTDIVE_INSTALL_DIR:-}" ]; then
+  INSTALL_DIR="${SOFTDIVE_INSTALL_DIR}"
+  mkdir -p "${INSTALL_DIR}"
+elif [ -w "/Applications" ]; then
+  INSTALL_DIR="/Applications"
+else
+  INSTALL_DIR="${HOME}/Applications"
+  mkdir -p "${INSTALL_DIR}"
+  echo "Note: /Applications is not writable; installing to '${INSTALL_DIR}' instead."
+fi
+
+if [ ! -w "${INSTALL_DIR}" ]; then
+  echo "Error: '${INSTALL_DIR}' is not writable. Please check permissions or set SOFTDIVE_INSTALL_DIR." >&2
+  exit 1
+fi
+
+DEST_APP="${INSTALL_DIR}/Softdive.app"
 
 if ! command -v bun >/dev/null 2>&1; then
   echo "Note: bun is not installed. Please install Bun before launching Softdive (https://bun.sh)." >&2
-fi
-
-if [ ! -w "/Applications" ]; then
-  echo "Error: /Applications is not writable. Please check permissions and retry." >&2
-  exit 1
 fi
 
 TMP_DIR="$(mktemp -d)"

@@ -448,14 +448,22 @@ final class UpdateManager {
 
             let targetAppPath: String
             let currentParent = Bundle.main.bundleURL.deletingLastPathComponent().path
+            let userApps = NSHomeDirectory() + "/Applications"
             if fm.isWritableFile(atPath: currentParent) {
                 targetAppPath = currentAppPath
             } else if fm.isWritableFile(atPath: "/Applications") {
                 targetAppPath = "/Applications/Softdive.app"
             } else {
-                try? fm.removeItem(at: tempDir)
-                self.updateState(status: .error, errorMessage: "Destination folder is not writable")
-                return
+                if !fm.fileExists(atPath: userApps) {
+                    try? fm.createDirectory(atPath: userApps, withIntermediateDirectories: true, attributes: nil)
+                }
+                if fm.isWritableFile(atPath: userApps) {
+                    targetAppPath = userApps + "/Softdive.app"
+                } else {
+                    try? fm.removeItem(at: tempDir)
+                    self.updateState(status: .error, errorMessage: "Destination folder is not writable")
+                    return
+                }
             }
 
             let script = [
