@@ -2190,4 +2190,203 @@ for line in sys.stdin:
     expect(captureCalls).toBe(1);
     expect(sentTurns[1]!.imageBase64).toBe("GRID_SCREEN");
   });
+
+  test("yields to user_input_activity without executing stale clicks, waits for idle, and resumes with fresh screenshot", async () => {
+    const dir = makeTmpDir();
+    const config = loadConfig({
+      mockMode: false,
+      apiKey: "",
+      liveApiKey: "",
+      usageFilePath: join(dir, "usage.json"),
+    });
+    const budget = new BudgetTracker({
+      filePath: join(dir, "usage.json"),
+      warnUsd: 30,
+      limitUsd: 35,
+    });
+
+    const executedPoints: Array<{ x?: number; y?: number }> = [];
+    const statusMessages: string[] = [];
+    const sentTurns: Array<{ text: string; imageBase64?: string }> = [];
+    let yieldSentAt = 0;
+    let firstCaptureAt = 0;
+    let captureCalls = 0;
+    let session!: TaskSession;
+
+    const fakeSession: AcpLiveSession = {
+      sessionId: "yield-1",
+      async sendTurn(input) {
+        sentTurns.push({ text: input.text, imageBase64: input.imageBase64 });
+        if (sentTurns.length === 1) {
+          yieldSentAt = Date.now();
+          session.handleShellMessage({ type: "user_input_activity", kind: "mouse" });
+          return '{"actions":[{"action":"click","x":500,"y":500,"intent":"이전 클릭"}]}';
+        }
+        if (sentTurns.length === 2) {
+          return '{"actions":[{"action":"click","x":300,"y":300,"intent":"새 클릭"}]}';
+        }
+        return '{"done":true,"summary":"완료"}';
+      },
+      close() {},
+    };
+
+    session = new TaskSession({
+      config,
+      provider: new MockComputerUseProvider(),
+      budget,
+      userYieldIdleMs: 60,
+      postActionSettleMs: 10,
+      postActionRetryMs: 10,
+      getActiveActionSelection: () => ({
+        actionProvider: "antigravity",
+        actionModel: "gemini-helium",
+        actionEffort: "medium",
+        escalationEnabled: false,
+        escalationProvider: "antigravity",
+        escalationModel: "gemini-helium",
+        escalationEffort: "medium",
+      }),
+      runAcpDirectTask: async () => ({
+        session: fakeSession,
+        modelLabel: "AGY · Gemini Helium (Medium)",
+        cleanup: () => {},
+      }),
+      send: (msg) => {
+        if (msg.type === "status" && msg.message) {
+          statusMessages.push(msg.message);
+        } else if (msg.type === "execute_action") {
+          executedPoints.push({ x: msg.params.x, y: msg.params.y });
+          queueMicrotask(() =>
+            session.handleShellMessage({
+              type: "action_result",
+              requestId: msg.requestId,
+              ok: true,
+            }),
+          );
+        } else if (msg.type === "capture_screenshot") {
+          captureCalls += 1;
+          if (captureCalls === 1) firstCaptureAt = Date.now();
+          queueMicrotask(() =>
+            session.handleShellMessage({
+              type: "screenshot_result",
+              requestId: msg.requestId,
+              base64Jpeg: captureCalls === 1 ? "FRESH_AFTER_USER" : "AFTER_CLICK",
+              frameHash: `h-${captureCalls}`,
+              activeApp: "Safari",
+              windowId: "w1",
+              screenWidth: 1000,
+              screenHeight: 1000,
+            }),
+          );
+        }
+      },
+    });
+
+    session.handleShellMessage({
+      type: "pre_capture_frame",
+      base64Jpeg: "INIT_SCREEN",
+      frameHash: "h-init",
+      activeApp: "Safari",
+      windowId: "w0",
+      screenWidth: 1000,
+      screenHeight: 1000,
+    });
+
+    await session.startTask("yield-task-1", "사용자 양보 테스트");
+
+    expect(executedPoints).toEqual([{ x: 300, y: 300 }]);
+    expect(statusMessages).toContain("사용자 입력 대기 중");
+    expect(firstCaptureAt - yieldSentAt).toBeGreaterThanOrEqual(50);
+    expect(sentTurns[1]!.imageBase64).toBe("FRESH_AFTER_USER");
+    expect(sentTurns[1]!.text).toContain("Yielded to user input");
+  });
+
+  test("extends user-yield idle timer while repeated user_input_activity events arrive", async () => {
+    const dir = makeTmpDir();
+    const config = loadConfig({
+      mockMode: false,
+      apiKey: "",
+      liveApiKey: "",
+      usageFilePath: join(dir, "usage.json"),
+    });
+    const budget = new BudgetTracker({
+      filePath: join(dir, "usage.json"),
+      warnUsd: 30,
+      limitUsd: 35,
+    });
+
+    let firstInputAt = 0;
+    let freshCaptureAt = 0;
+    let session!: TaskSession;
+
+    const fakeSession: AcpLiveSession = {
+      sessionId: "yield-debounce-1",
+      async sendTurn(input) {
+        if (input.imageBase64 === "INIT_SCREEN") {
+          firstInputAt = Date.now();
+          session.handleShellMessage({ type: "user_input_activity", kind: "keyboard" });
+          setTimeout(() => {
+            session.handleShellMessage({ type: "user_input_activity", kind: "mouse" });
+          }, 35);
+          return '{"actions":[{"action":"click","x":500,"y":500,"intent":"클릭"}]}';
+        }
+        return '{"done":true,"summary":"완료"}';
+      },
+      close() {},
+    };
+
+    session = new TaskSession({
+      config,
+      provider: new MockComputerUseProvider(),
+      budget,
+      userYieldIdleMs: 60,
+      postActionSettleMs: 10,
+      postActionRetryMs: 10,
+      getActiveActionSelection: () => ({
+        actionProvider: "antigravity",
+        actionModel: "gemini-helium",
+        actionEffort: "medium",
+        escalationEnabled: false,
+        escalationProvider: "antigravity",
+        escalationModel: "gemini-helium",
+        escalationEffort: "medium",
+      }),
+      runAcpDirectTask: async () => ({
+        session: fakeSession,
+        modelLabel: "AGY · Gemini Helium (Medium)",
+        cleanup: () => {},
+      }),
+      send: (msg) => {
+        if (msg.type === "capture_screenshot") {
+          freshCaptureAt = Date.now();
+          queueMicrotask(() =>
+            session.handleShellMessage({
+              type: "screenshot_result",
+              requestId: msg.requestId,
+              base64Jpeg: "AFTER_USER_IDLE",
+              frameHash: "h-after",
+              activeApp: "Safari",
+              windowId: "w1",
+              screenWidth: 1000,
+              screenHeight: 1000,
+            }),
+          );
+        }
+      },
+    });
+
+    session.handleShellMessage({
+      type: "pre_capture_frame",
+      base64Jpeg: "INIT_SCREEN",
+      frameHash: "h-init",
+      activeApp: "Safari",
+      windowId: "w0",
+      screenWidth: 1000,
+      screenHeight: 1000,
+    });
+
+    await session.startTask("yield-debounce-task", "연속 입력 양보 테스트");
+
+    expect(freshCaptureAt - firstInputAt).toBeGreaterThanOrEqual(85);
+  });
 });

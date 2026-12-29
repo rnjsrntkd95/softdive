@@ -154,6 +154,11 @@ struct KillSwitchPayload: Encodable {
     let reason: String
 }
 
+struct UserInputActivityPayload: Encodable {
+    let type = "user_input_activity"
+    let kind: String
+}
+
 // MARK: - Phase 3.5: Live Voice (/live) & REST Sync Protocol
 
 struct LiveServerMessage: Decodable {

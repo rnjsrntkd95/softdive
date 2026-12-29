@@ -56,6 +56,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var hybridDomEnabled: Bool = true
     private var keepAwakeEnabled: Bool = true
     private var inputLockEnabled: Bool = true
+    private var lastUserYieldSentAt: TimeInterval = 0
+    private var lastYieldMousePoint: CGPoint?
     private var videoEnabled: Bool = false
     private var hasApiKey: Bool = false
     private var hasSeparateLiveKey: Bool = false
@@ -763,6 +765,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 clearFloatingResult()
                 if !wasActive {
                     overlay.clearTarget()
+                    lastYieldMousePoint = nil
+                    lastUserYieldSentAt = 0
                 }
                 inputDriver.resetAbort()
             }
@@ -879,6 +883,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             killSwitch.setTaskActive(false)
             overlay.clearClickTarget()
             pendingApprovalRequestId = nil
+            lastYieldMousePoint = nil
+            lastUserYieldSentAt = 0
             currentState = "idle"
             let finishedStatus = msg.status ?? "completed"
             if finishedStatus == "completed" {
@@ -948,6 +954,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return inputLockEnabled && currentState == "running" && pendingApprovalRequestId == nil
     }
 
+    private func isInputYieldAllowed() -> Bool {
+        return !inputLockEnabled && currentState == "running" && pendingApprovalRequestId == nil && !isPttActive
+    }
+
+    private func notifyUserInputYield(kind: String, mousePoint: CGPoint? = nil) {
+        guard isInputYieldAllowed() else { return }
+        if kind == "mouse", let pt = mousePoint {
+            if let lastPt = lastYieldMousePoint {
+                let dist = hypot(pt.x - lastPt.x, pt.y - lastPt.y)
+                if dist < 10.0 {
+                    return
+                }
+            }
+            lastYieldMousePoint = pt
+        }
+        let now = Date().timeIntervalSince1970
+        guard now - lastUserYieldSentAt >= 0.20 else { return }
+        lastUserYieldSentAt = now
+        DispatchQueue.main.async { [weak self] in
+            self?.bridge.send(UserInputActivityPayload(kind: kind))
+        }
+    }
+
     private func installEventTap() -> Bool {
         if eventTap != nil {
             return true
@@ -996,17 +1025,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     return Unmanaged.passUnretained(event)
                 }
                 // Always allow Esc so Esc×2 emergency stop works while input lock is active
-                if UInt16(event.getIntegerValueField(.keyboardEventKeycode)) == 53 {
+                let kc = UInt16(event.getIntegerValueField(.keyboardEventKeycode))
+                if kc == 53 {
                     return Unmanaged.passUnretained(event)
                 }
                 if delegate.isInputLockActive() {
                     return nil
+                }
+                if type == .keyDown && delegate.isInputYieldAllowed() {
+                    delegate.notifyUserInputYield(kind: "keyboard")
                 }
                 return Unmanaged.passUnretained(event)
             }
             // Block physical mouse & scroll events while input lock is active
             if delegate.isInputLockActive() {
                 return nil
+            }
+            if delegate.isInputYieldAllowed() {
+                switch type {
+                case .mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged:
+                    delegate.notifyUserInputYield(kind: "mouse", mousePoint: event.location)
+                case .leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel:
+                    delegate.notifyUserInputYield(kind: "mouse", mousePoint: nil)
+                default:
+                    break
+                }
             }
             delegate.handlePhysicalMouseActivity(type: type, location: event.location)
             return Unmanaged.passUnretained(event)
@@ -1035,10 +1078,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func installFallbackMonitors() {
         if globalKeyMonitor != nil { return }
         globalKeyMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.keyDown, .keyUp]) { [weak self] event in
-            self?.handleKeyEvent(event)
+            guard let self = self else { return }
+            let handled = self.handleKeyEvent(event)
+            if !handled && event.type == .keyDown && event.keyCode != 53 {
+                self.notifyUserInputYield(kind: "keyboard")
+            }
         }
         localKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) { [weak self] event in
-            let handled = self?.handleKeyEvent(event) ?? false
+            guard let self = self else { return event }
+            let handled = self.handleKeyEvent(event)
+            if !handled && event.type == .keyDown && event.keyCode != 53 {
+                self.notifyUserInputYield(kind: "keyboard")
+            }
             return handled ? nil : event
         }
         globalFlagsMonitor = NSEvent.addGlobalMonitorForEvents(matching: .flagsChanged) { [weak self] event in
@@ -1049,6 +1100,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return event
         }
         globalMouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved, .leftMouseDown, .rightMouseDown, .scrollWheel]) { [weak self] event in
+            guard let self = self else { return }
             let cgType: CGEventType
             switch event.type {
             case .leftMouseDown: cgType = .leftMouseDown
@@ -1057,7 +1109,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             default: cgType = .mouseMoved
             }
             let loc = CGEvent(source: nil)?.location ?? .zero
-            self?.handlePhysicalMouseActivity(type: cgType, location: loc)
+            if cgType == .mouseMoved {
+                if !self.killSwitch.isRecentAgentMotion() {
+                    self.notifyUserInputYield(kind: "mouse", mousePoint: loc)
+                }
+            } else {
+                self.notifyUserInputYield(kind: "mouse", mousePoint: nil)
+            }
+            self.handlePhysicalMouseActivity(type: cgType, location: loc)
         }
     }
 

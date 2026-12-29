@@ -397,6 +397,10 @@ export class TaskSession {
   }) => Promise<{ summary: string; modelLabel: string }>;
   private readonly postActionSettleMs: number;
   private readonly postActionRetryMs: number;
+  private readonly userYieldIdleMs: number;
+  private userYieldUntil = 0;
+  private userYieldNotified = false;
+  private userYieldOccurredSinceLastCapture = false;
   private externalAbortController: AbortController | null = null;
   private cliMcpState: {
     lastFrameHash: string;
@@ -500,6 +504,7 @@ export class TaskSession {
     }) => Promise<{ summary: string; modelLabel: string }>;
     postActionSettleMs?: number;
     postActionRetryMs?: number;
+    userYieldIdleMs?: number;
     onTaskEvent?: (evt: TaskEvent) => void;
   }) {
     this.config = options.config;
@@ -515,6 +520,7 @@ export class TaskSession {
     this.runExternalTask = options.runExternalTask;
     this.postActionSettleMs = options.postActionSettleMs ?? 150;
     this.postActionRetryMs = options.postActionRetryMs ?? 220;
+    this.userYieldIdleMs = options.userYieldIdleMs ?? 1_500;
     this.onTaskEvent = options.onTaskEvent;
     this.router = new ModelRouter(
       this.config.defaultModel,
@@ -838,7 +844,49 @@ export class TaskSession {
       case "kill_switch":
         this.abort(msg.reason);
         break;
+      case "user_input_activity":
+        if (this.activeTaskId !== null && !this.aborted && !this.activeApproval) {
+          this.noteUserInputYield();
+        }
+        break;
     }
+  }
+
+  private noteUserInputYield(): void {
+    this.userYieldUntil = Date.now() + this.userYieldIdleMs;
+    this.userYieldOccurredSinceLastCapture = true;
+    if (!this.userYieldNotified) {
+      this.userYieldNotified = true;
+      this.emitStatus(
+        "running",
+        this.router.getCurrentModel(),
+        this.cliMcpState?.executedActions.length ?? 0,
+        "사용자 입력 대기 중",
+      );
+    }
+  }
+
+  private resetUserInputYield(): void {
+    this.userYieldUntil = 0;
+    this.userYieldNotified = false;
+    this.userYieldOccurredSinceLastCapture = false;
+  }
+
+  private async waitForUserInputYield(): Promise<boolean> {
+    if (!this.userYieldOccurredSinceLastCapture && Date.now() >= this.userYieldUntil) {
+      return false;
+    }
+    while (Date.now() < this.userYieldUntil) {
+      if (this.aborted || this.pendingSteering.length > 0) {
+        this.userYieldUntil = 0;
+        this.userYieldNotified = false;
+        return true;
+      }
+      const sleepMs = Math.min(80, Math.max(20, this.userYieldUntil - Date.now()));
+      await new Promise((resolve) => setTimeout(resolve, sleepMs));
+    }
+    this.userYieldNotified = false;
+    return true;
   }
 
   public clearWarmHistory(): void {
@@ -851,6 +899,7 @@ export class TaskSession {
     this.replacingCurrentTask = true;
     this.aborted = true;
     this.abortReason = reason;
+    this.resetUserInputYield();
     this.externalAbortController?.abort();
     this.externalAbortController = null;
     this.clearWarmHistory();
@@ -868,6 +917,7 @@ export class TaskSession {
     this.replacingCurrentTask = false;
     this.aborted = true;
     this.abortReason = reason;
+    this.resetUserInputYield();
     this.externalAbortController?.abort();
     this.externalAbortController = null;
     this.clearWarmHistory();
@@ -1364,6 +1414,7 @@ export class TaskSession {
     this.pendingSteering = [];
     this.aborted = false;
     this.abortReason = null;
+    this.resetUserInputYield();
     this.router.reset();
     this.thinkingRouter.reset();
     this.keepAwake?.acquire(`task:${taskId}`);
@@ -2422,6 +2473,7 @@ export class TaskSession {
         this.activeTaskId = null;
         this.activePrompt = null;
         this.pendingSteering = [];
+        this.resetUserInputYield();
       }
     }
   }
@@ -2983,6 +3035,7 @@ export class TaskSession {
     this.pendingSteering = [];
     this.aborted = false;
     this.abortReason = null;
+    this.resetUserInputYield();
 
     const outerCtrl = new AbortController();
     this.externalAbortController = outerCtrl;
@@ -3390,6 +3443,7 @@ export class TaskSession {
         this.activeTaskId = null;
         this.activePrompt = null;
         this.pendingSteering = [];
+        this.resetUserInputYield();
       }
       this.keepAwake?.release(`task:${taskId}`);
       await this.domBridge?.releaseControl?.().catch(() => {});
@@ -3679,6 +3733,44 @@ export class TaskSession {
               steeringNote,
             };
           }
+          if (this.userYieldOccurredSinceLastCapture || Date.now() < this.userYieldUntil) {
+            await this.waitForUserInputYield();
+            if (this.aborted) {
+              return {
+                ok: false,
+                error: `Aborted (${this.abortReason ?? "menu_stop"})`,
+                executed,
+                total: rawActions.length,
+                summary: `Aborted after ${executed}/${rawActions.length}`,
+              };
+            }
+            this.userYieldOccurredSinceLastCapture = false;
+            this.emitStatus(
+              "running",
+              this.router.getCurrentModel(),
+              executed,
+              "사용자 조작 후 화면 확인 중",
+            );
+            const postShot = await this.captureScreenshot(target.index);
+            if (this.cliMcpState && postShot.frameHash) {
+              this.cliMcpState.lastCapturedFrameHash = postShot.frameHash;
+            }
+            return {
+              ok: true,
+              executed,
+              total: rawActions.length,
+              summary:
+                executed > 0
+                  ? `Executed ${executed}/${rawActions.length} before user took control; user finished interacting — inspect this fresh screen and continue remaining work without undoing user changes.`
+                  : "Yielded to user input before executing; user finished interacting — inspect this fresh screen and continue remaining work without undoing user changes.",
+              activeApp: postShot.activeApp,
+              screenWidth: postShot.screenWidth,
+              screenHeight: postShot.screenHeight,
+              ...displayMeta(),
+              base64Jpeg: postShot.base64Jpeg,
+              steeringNote: this.drainPendingSteeringNote(),
+            };
+          }
           const item = rawActions[i] ?? {};
           const name = String(item.action ?? "");
           const mapped = this.mapPlannedAction({ name, args: item }, width, height, offsetX, offsetY);
@@ -3855,6 +3947,22 @@ export class TaskSession {
         if (this.cliMcpState && postShot.frameHash) {
           this.cliMcpState.lastCapturedFrameHash = postShot.frameHash;
         }
+        if (this.userYieldOccurredSinceLastCapture || Date.now() < this.userYieldUntil) {
+          await this.waitForUserInputYield();
+          if (!this.aborted && this.pendingSteering.length === 0) {
+            this.userYieldOccurredSinceLastCapture = false;
+            this.emitStatus(
+              "running",
+              this.router.getCurrentModel(),
+              executed,
+              "사용자 조작 후 화면 확인 중",
+            );
+            postShot = await this.captureScreenshot(target.index);
+            if (this.cliMcpState && postShot.frameHash) {
+              this.cliMcpState.lastCapturedFrameHash = postShot.frameHash;
+            }
+          }
+        }
         let recoveryHint = "";
         if (this.cliMcpState && postShot.frameHash) {
           if (this.cliMcpState.lastFrameHash === postShot.frameHash) {
@@ -3973,6 +4081,20 @@ export class TaskSession {
           return {
             ok: true,
             summary: "Skipped stale DOM batch for new user instruction",
+            domText: formatDomSnapshotForPrompt(snap),
+            steeringNote: this.drainPendingSteeringNote(),
+          };
+        }
+        if (this.userYieldOccurredSinceLastCapture || Date.now() < this.userYieldUntil) {
+          await this.waitForUserInputYield();
+          if (this.aborted) {
+            return { ok: false, error: `Aborted (${this.abortReason ?? "menu_stop"})` };
+          }
+          this.userYieldOccurredSinceLastCapture = false;
+          const snap = await this.domBridge!.captureSnapshot({ allowAutoCreate: false });
+          return {
+            ok: true,
+            summary: "Yielded to user input; inspect fresh DOM snapshot and continue remaining work.",
             domText: formatDomSnapshotForPrompt(snap),
             steeringNote: this.drainPendingSteeringNote(),
           };

@@ -136,6 +136,10 @@ export type ShellToCoreMessage =
   | {
       type: "kill_switch";
       reason: KillReason;
+    }
+  | {
+      type: "user_input_activity";
+      kind: "mouse" | "keyboard";
     };
 
 // Core -> Shell messages
