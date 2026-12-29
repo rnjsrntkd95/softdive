@@ -34,6 +34,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var localKeyMonitor: Any?
     private var globalFlagsMonitor: Any?
     private var localFlagsMonitor: Any?
+    private var globalMouseMonitor: Any?
 
     private var currentState: String = "disconnected"
     private var currentStatusMessage: String = "코어 연결 대기"
@@ -70,6 +71,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var liveTranscriptText: String = ""
     private var resultCaptionText: String = ""
     private var resultCaptionOutcome: String = "none"
+    private var resultShownAt: TimeInterval = 0
+    private var resultAnchorMousePoint: CGPoint?
     private var resultDismissWorkItem: DispatchWorkItem?
     private var noticeText: String = ""
     private var noticeActionLabel: String = ""
@@ -539,28 +542,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard !cleaned.isEmpty else {
             resultCaptionText = ""
             resultCaptionOutcome = "none"
+            resultShownAt = 0
+            resultAnchorMousePoint = nil
             resultDismissWorkItem = nil
             return
         }
         resultCaptionText = cleaned
         resultCaptionOutcome = outcome
-        let duration: TimeInterval
-        if outcome == "aborted" {
-            duration = 1.3
-        } else if outcome == "error" {
-            duration = 3.6
-        } else {
-            duration = min(4.6, max(2.6, 2.2 + Double(cleaned.count) * 0.035))
+        resultShownAt = Date().timeIntervalSince1970
+        resultAnchorMousePoint = CGEvent(source: nil)?.location
+
+        // Only auto-dismiss brief abort confirmations; completed & error captions
+        // stay visible until the user moves the mouse, clicks/scrolls, presses Esc, or speaks again.
+        guard outcome == "aborted" else {
+            resultDismissWorkItem = nil
+            return
         }
         let work = DispatchWorkItem { [weak self] in
             guard let self = self else { return }
-            self.resultCaptionText = ""
-            self.resultCaptionOutcome = "none"
-            self.resultDismissWorkItem = nil
+            self.clearFloatingResult()
             self.pushPresenceState()
         }
         resultDismissWorkItem = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + duration, execute: work)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5, execute: work)
     }
 
     private func clearFloatingResult() {
@@ -568,6 +572,44 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         resultDismissWorkItem = nil
         resultCaptionText = ""
         resultCaptionOutcome = "none"
+        resultShownAt = 0
+        resultAnchorMousePoint = nil
+    }
+
+    private func dismissFloatingResultIfNeeded() {
+        guard !resultCaptionText.isEmpty else { return }
+        clearFloatingResult()
+        pushPresenceState()
+    }
+
+    private func handlePhysicalMouseActivity(type: CGEventType, location: CGPoint) {
+        guard !resultCaptionText.isEmpty,
+              currentState != "running",
+              pendingApprovalRequestId == nil,
+              !isPttActive else {
+            return
+        }
+        let elapsed = Date().timeIntervalSince1970 - resultShownAt
+        guard elapsed >= 0.45 else { return }
+
+        switch type {
+        case .leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel:
+            DispatchQueue.main.async { [weak self] in
+                self?.dismissFloatingResultIfNeeded()
+            }
+        case .mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged:
+            guard let anchor = resultAnchorMousePoint else {
+                resultAnchorMousePoint = location
+                return
+            }
+            if hypot(location.x - anchor.x, location.y - anchor.y) > 24.0 {
+                DispatchQueue.main.async { [weak self] in
+                    self?.dismissFloatingResultIfNeeded()
+                }
+            }
+        default:
+            break
+        }
     }
 
     private func localizedKillReason(_ reason: String) -> String {
@@ -961,6 +1003,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if delegate.isInputLockActive() {
                 return nil
             }
+            delegate.handlePhysicalMouseActivity(type: type, location: event.location)
             return Unmanaged.passUnretained(event)
         }
 
@@ -1000,6 +1043,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.handleFlagsChanged(event)
             return event
         }
+        globalMouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved, .leftMouseDown, .rightMouseDown, .scrollWheel]) { [weak self] event in
+            let cgType: CGEventType
+            switch event.type {
+            case .leftMouseDown: cgType = .leftMouseDown
+            case .rightMouseDown: cgType = .rightMouseDown
+            case .scrollWheel: cgType = .scrollWheel
+            default: cgType = .mouseMoved
+            }
+            let loc = CGEvent(source: nil)?.location ?? .zero
+            self?.handlePhysicalMouseActivity(type: cgType, location: loc)
+        }
     }
 
     private func removeFallbackMonitors() {
@@ -1007,10 +1061,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let m = localKeyMonitor { NSEvent.removeMonitor(m) }
         if let m = globalFlagsMonitor { NSEvent.removeMonitor(m) }
         if let m = localFlagsMonitor { NSEvent.removeMonitor(m) }
+        if let m = globalMouseMonitor { NSEvent.removeMonitor(m) }
         globalKeyMonitor = nil
         localKeyMonitor = nil
         globalFlagsMonitor = nil
         localFlagsMonitor = nil
+        globalMouseMonitor = nil
     }
 
     private func upgradeHotkeyTapIfPossible() {
@@ -1068,6 +1124,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
 
+        if pendingApprovalRequestId == nil && type == .keyDown && !isRepeat && keyCode == 53 && !resultCaptionText.isEmpty {
+            if Date().timeIntervalSince1970 - resultShownAt >= 0.20 {
+                DispatchQueue.main.async { [weak self] in
+                    self?.dismissFloatingResultIfNeeded()
+                }
+            }
+            return false
+        }
+
         guard keyCode == 49 else { return false } // Space
 
         if type == .keyDown {
@@ -1115,6 +1180,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
                 return true
             }
+        }
+
+        if pendingApprovalRequestId == nil && event.type == .keyDown && !event.isARepeat && event.keyCode == 53 && !resultCaptionText.isEmpty {
+            if Date().timeIntervalSince1970 - resultShownAt >= 0.20 {
+                DispatchQueue.main.async { [weak self] in
+                    self?.dismissFloatingResultIfNeeded()
+                }
+            }
+            return false
         }
 
         // Space keyCode = 49
