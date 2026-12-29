@@ -83,9 +83,9 @@ Run `bun run setup` if you need to re-initialize `~/.softdive`.
 | :--- | :--- | :---: | :---: | :---: |
 | Skydive (max speed)\* | GPT-6.1 Terra | 322 | 0.18s | - |
 | Skydive (default)\* | GPT-6.1 Terra | 210 | 0.28s | - |
-| **Softdive** | Claude Haiku 5.5 (medium) | **39** | **1.52s** | 0 |
-| **Softdive** | Claude Sonnet 5.6 (medium) | **32** | **1.85s** | 0 |
-| **Softdive** | Gemini Helium (medium) | **12** | **4.59s** | 0 |
+| **Softdive** | Claude Haiku 5.5 (medium) | **47** | **1.26s** | 0 |
+| **Softdive** | Claude Sonnet 5.6 (medium) | **32** | **1.84s** | 0 |
+| **Softdive** | Gemini Helium (medium) | **12** | **4.86s** | 0 |
 | ChatGPT computer use (fast)\* | GPT-6.1 Terra | 12 | 4.66s | - |
 
 Softdive results are the median of 3 runs. \*Published numbers from the [OpenAI Skydive announcement](https://openai.com/index/meet-skydive/). Hardware and screen sizes differ, so treat cross-runner numbers as rough reference.
