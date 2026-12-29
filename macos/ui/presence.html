@@ -32,7 +32,7 @@
     /* Wordless Liquid Glass Sphere Assembly */
     .orb-wrap {
       position: relative;
-      width: 220px;
+      width: 112px;
       height: 96px;
       display: flex;
       align-items: center;
@@ -40,17 +40,14 @@
       opacity: 0;
       transform: scale(0.72) translateY(-6px);
       transition: opacity 240ms cubic-bezier(0.22, 1, 0.36, 1),
-                  transform 280ms cubic-bezier(0.22, 1, 0.36, 1);
+                  transform 280ms cubic-bezier(0.22, 1, 0.36, 1),
+                  height 340ms cubic-bezier(0.22, 1, 0.36, 1);
       pointer-events: none;
-      will-change: transform, opacity;
+      will-change: transform, opacity, height;
     }
 
     .orb-wrap.visible {
       opacity: 1;
-      transform: scale(1) translateY(0);
-    }
-
-    .orb-wrap.visible.acting {
       transform: scale(1) translateY(0);
     }
 
@@ -64,8 +61,13 @@
       box-shadow: none;
       opacity: 0;
       transform: scale(1);
+      transition: opacity 220ms ease, transform 240ms ease;
       pointer-events: none;
       will-change: transform, opacity;
+    }
+
+    .orb-wrap.voice-active .ripple {
+      transition: none;
     }
 
     .ripple.ring-2 {
@@ -73,7 +75,7 @@
       box-shadow: none;
     }
 
-    /* Main optical Liquid Glass sphere -> morphs seamlessly into Liquid Bar */
+    /* Main optical Liquid Glass sphere -> condenses seamlessly into 28x28 micro-orb */
     .orb {
       position: relative;
       width: 50px;
@@ -81,15 +83,15 @@
       border-radius: 9999px;
       overflow: hidden;
       background:
-        radial-gradient(circle at 32% 26%, rgba(255, 255, 255, 0.78) 0%, rgba(255, 255, 255, 0.24) 28%, rgba(203, 228, 242, 0.24) 62%, rgba(148, 186, 210, 0.34) 100%);
+        radial-gradient(circle at 32% 26%, rgba(255, 255, 255, 0.80) 0%, rgba(255, 255, 255, 0.24) 28%, rgba(203, 228, 242, 0.28) 62%, rgba(148, 186, 210, 0.38) 100%);
       -webkit-backdrop-filter: blur(20px) saturate(185%);
       backdrop-filter: blur(20px) saturate(185%);
-      border: 0.75px solid rgba(15, 23, 42, 0.11);
+      border: 0.85px solid rgba(15, 23, 42, 0.16);
       box-shadow:
-        0 10px 24px rgba(15, 23, 42, 0.14),
+        0 9px 22px rgba(15, 23, 42, 0.14),
         0 2px 5px rgba(15, 23, 42, 0.08),
         inset 0 1.25px 1.8px rgba(255, 255, 255, 0.96),
-        inset 0 -2.5px 6px rgba(15, 23, 42, 0.09);
+        inset 0 -3px 7px rgba(100, 140, 170, 0.18);
       transition:
         width 420ms cubic-bezier(0.22, 1.16, 0.36, 1),
         height 380ms cubic-bezier(0.22, 1, 0.36, 1),
@@ -97,6 +99,15 @@
         box-shadow 260ms ease,
         border-color 240ms ease;
       will-change: transform, width, height;
+    }
+
+    /* Let rAF own scale smoothly during voice_active without fighting CSS transform transition */
+    .orb-wrap.voice-active .orb {
+      transition:
+        width 380ms cubic-bezier(0.22, 1.16, 0.36, 1),
+        height 380ms cubic-bezier(0.22, 1, 0.36, 1),
+        box-shadow 260ms ease,
+        border-color 240ms ease;
     }
 
     /* Crisp top-left specular crescent -> horizontal strip in bar state */
@@ -146,121 +157,61 @@
       pointer-events: none;
     }
 
-    /* Pure curved left/right outward arc waves for the acting bar (zero inward flat lines) */
-    .bar-wave {
+    /* Rotating internal cyan-mint caustic current inside the condensed 28x28 acting orb */
+    .orbit-current {
       position: absolute;
-      top: 50%;
-      width: 14px;
-      height: 22px;
-      margin-top: -11px;
-      color: rgba(20, 184, 166, 0.64);
-      opacity: 0;
-      pointer-events: none;
-      will-change: transform, opacity;
-    }
-
-    .bar-wave.left { left: 26px; }
-    .bar-wave.right { right: 26px; }
-
-    .bar-wave.wave-2 {
-      color: rgba(56, 189, 248, 0.48);
-    }
-
-    @keyframes barWaveLeft {
-      0% {
-        opacity: 0;
-        transform: translateX(3px) scale(0.86);
-      }
-      20% {
-        opacity: 0.88;
-      }
-      100% {
-        opacity: 0;
-        transform: translateX(-13px) scale(1.22);
-      }
-    }
-
-    @keyframes barWaveRight {
-      0% {
-        opacity: 0;
-        transform: translateX(-3px) scale(0.86);
-      }
-      20% {
-        opacity: 0.88;
-      }
-      100% {
-        opacity: 0;
-        transform: translateX(13px) scale(1.22);
-      }
-    }
-
-    .orb-wrap.acting:not(.completing):not(.approval-pinned) .bar-wave.left.wave-1 {
-      animation: barWaveLeft 2.0s cubic-bezier(0.18, 0.72, 0.24, 1) infinite;
-    }
-
-    .orb-wrap.acting:not(.completing):not(.approval-pinned) .bar-wave.left.wave-2 {
-      animation: barWaveLeft 2.0s cubic-bezier(0.18, 0.72, 0.24, 1) 1.0s infinite;
-    }
-
-    .orb-wrap.acting:not(.completing):not(.approval-pinned) .bar-wave.right.wave-1 {
-      animation: barWaveRight 2.0s cubic-bezier(0.18, 0.72, 0.24, 1) infinite;
-    }
-
-    .orb-wrap.acting:not(.completing):not(.approval-pinned) .bar-wave.right.wave-2 {
-      animation: barWaveRight 2.0s cubic-bezier(0.18, 0.72, 0.24, 1) 1.0s infinite;
-    }
-
-    /* Feathered optical caustic streak visible ONLY when morphed into acting bar */
-    .liquid-bead {
-      position: absolute;
-      top: 0.5px;
-      bottom: 0.5px;
-      left: 0;
-      width: 64px;
+      inset: 2px;
       border-radius: 9999px;
-      background: linear-gradient(90deg, rgba(56, 189, 248, 0) 0%, rgba(56, 189, 248, 0.24) 22%, rgba(20, 184, 166, 0.82) 50%, rgba(153, 246, 228, 0.92) 66%, rgba(56, 189, 248, 0.22) 84%, rgba(56, 189, 248, 0) 100%);
-      filter: blur(0.4px);
+      background: conic-gradient(
+        from 0deg,
+        rgba(45, 212, 191, 0.06) 0deg,
+        rgba(45, 212, 191, 0.88) 95deg,
+        rgba(153, 246, 228, 0.94) 145deg,
+        rgba(56, 189, 248, 0.70) 215deg,
+        rgba(45, 212, 191, 0.06) 315deg,
+        rgba(45, 212, 191, 0.06) 360deg
+      );
+      filter: blur(2.4px);
       opacity: 0;
-      transition: opacity 220ms ease 0ms;
-      animation: beadGlide 2.1s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite;
+      transition: opacity 240ms ease;
+      animation: orbitSpin 1.85s linear infinite;
       animation-play-state: paused;
       pointer-events: none;
       will-change: transform, opacity;
     }
 
-    @keyframes beadGlide {
-      0%, 100% { transform: translateX(-24px); }
-      50% { transform: translateX(104px); }
+    @keyframes orbitSpin {
+      from { transform: rotate(0deg); }
+      to { transform: rotate(360deg); }
     }
 
-    /* Emerald-mint completion sweep overlay inside the Liquid Bar (zero dark-glow halo) */
+    /* Emerald-mint radial completion pulse inside the micro-orb */
     .complete-sweep {
       position: absolute;
       inset: 0;
       border-radius: 9999px;
-      background: linear-gradient(90deg, rgba(52, 211, 153, 0.28) 0%, rgba(52, 211, 153, 0.96) 50%, rgba(45, 212, 191, 0.92) 100%);
+      background: radial-gradient(circle at 50% 50%, rgba(167, 243, 208, 0.95) 0%, rgba(52, 211, 153, 0.90) 52%, rgba(45, 212, 191, 0.18) 100%);
       opacity: 0;
-      transform: scaleX(0.18);
-      transform-origin: left center;
+      transform: scale(0.35);
       pointer-events: none;
       will-change: transform, opacity;
     }
 
     @keyframes completeSweep {
-      0% { opacity: 0.9; transform: scaleX(0.18); }
-      55% { opacity: 1; transform: scaleX(1); }
-      100% { opacity: 0; transform: scaleX(1); }
+      0% { opacity: 0.92; transform: scale(0.35); }
+      55% { opacity: 1; transform: scale(1.02); }
+      100% { opacity: 0; transform: scale(1.05); }
     }
 
     .orb-wrap.completing .orb {
-      border-color: rgba(255, 255, 255, 0.96);
+      border-color: rgba(52, 211, 153, 0.72);
       box-shadow:
-        0 6px 16px rgba(15, 23, 42, 0.16),
+        0 6px 16px rgba(15, 23, 42, 0.14),
         inset 0 1px 1.5px rgba(255, 255, 255, 0.96),
-        inset 0 -1.5px 3px rgba(15, 23, 42, 0.08);
+        inset 0 -1.5px 3px rgba(16, 185, 129, 0.18);
     }
 
-    .orb-wrap.completing .liquid-bead {
+    .orb-wrap.completing .orbit-current {
       opacity: 0 !important;
       transition: opacity 80ms ease;
     }
@@ -276,68 +227,52 @@
                   transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
     }
 
-    /* Morphed Clear Liquid Glass Bar (144x9) matching the exact orb glass material */
+    /* Condensed 28x28 Liquid Glass Micro-Orb (same radial material, zero jump into approval) */
+    .orb-wrap.acting {
+      height: 36px;
+    }
+
     .orb-wrap.acting .orb {
-      width: 144px;
-      height: 9px;
-      background: linear-gradient(180deg, rgba(255, 255, 255, 0.84) 0%, rgba(214, 235, 246, 0.34) 56%, rgba(164, 198, 220, 0.36) 100%);
-      border-color: rgba(15, 23, 42, 0.12);
-      box-shadow:
-        0 6px 18px rgba(15, 23, 42, 0.13),
-        0 1.5px 4px rgba(15, 23, 42, 0.07),
-        inset 0 1px 1.5px rgba(255, 255, 255, 0.96),
-        inset 0 -1.5px 3.5px rgba(15, 23, 42, 0.08);
-    }
-
-    .orb-wrap.acting .orb::before {
-      top: 14%;
-      left: 7%;
-      width: 86%;
-      height: 30%;
-      transform: rotate(0deg);
-    }
-
-    .orb-wrap.acting .orb::after {
-      opacity: 0;
+      width: 28px;
+      height: 28px;
     }
 
     .orb-wrap.acting .caustic {
       opacity: 0 !important;
     }
 
-    .orb-wrap.acting .liquid-bead {
+    .orb-wrap.acting:not(.completing) .orbit-current {
       opacity: 1;
       animation-play-state: running;
-      transition: opacity 260ms ease 140ms;
     }
 
-            .orb-wrap.acting.approval-pinned {
-      height: 22px;
+    .orb-wrap.acting.approval-pinned {
+      height: 36px;
       transform: scale(1) translateY(0);
     }
 
     .orb-wrap.acting.approval-pinned.approval-listening .orb {
-      border-color: rgba(20, 184, 166, 0.78);
+      border-color: rgba(20, 184, 166, 0.82);
       box-shadow:
-        0 8px 20px rgba(15, 23, 42, 0.16),
-        0 0 0 2px rgba(45, 212, 191, 0.28),
-        inset 0 1.5px 2px rgba(255, 255, 255, 0.94),
+        0 8px 20px rgba(15, 23, 42, 0.14),
+        0 0 0 2.5px rgba(45, 212, 191, 0.30),
+        inset 0 1.25px 1.8px rgba(255, 255, 255, 0.96),
         inset 0 -2px 5px rgba(20, 184, 166, 0.22);
     }
 
-    .orb-wrap.acting.approval-pinned.approval-listening .liquid-bead {
-      animation-duration: 1.05s;
+    .orb-wrap.acting.approval-pinned.approval-listening .orbit-current {
+      animation-duration: 1.0s;
     }
 
     .approval-card.with-bar {
-      top: 38px;
+      top: 52px;
     }
 
-    /* Unified macOS Frosted Light Liquid Glass Approval Card */
+    /* Unified macOS Frosted Liquid Glass Approval Card */
     .approval-card {
       position: absolute;
       top: 10px;
-      width: 400px;
+      width: 388px;
       padding: 12px 14px;
       box-sizing: border-box;
       border-radius: 20px;
@@ -504,6 +439,7 @@
     .btn-approve {
       background: #92400E;
       color: #FFFFFF;
+      border: 1px solid transparent;
       box-shadow: 0 2px 6px rgba(15, 23, 42, 0.14);
     }
 
@@ -528,10 +464,10 @@
       filter: brightness(1.14);
     }
 
-    /* Frosted Liquid Glass live caption pill under orb / bar / result */
+    /* Frosted Liquid Glass live caption pill under orb / micro-orb / result */
     .caption-pill {
       position: absolute;
-      top: 72px;
+      top: 52px;
       max-width: 364px;
       padding: 6px 12px;
       box-sizing: border-box;
@@ -562,7 +498,7 @@
     }
 
     .caption-pill.under-orb {
-      top: 106px;
+      top: 108px;
     }
 
     .caption-pill.under-empty-orb {
@@ -621,17 +557,72 @@
       border: 0;
     }
 
+    @media (prefers-color-scheme: dark) {
+      .orb {
+        background:
+          radial-gradient(circle at 32% 26%, rgba(255, 255, 255, 0.56) 0%, rgba(226, 240, 250, 0.20) 30%, rgba(148, 186, 210, 0.16) 66%, rgba(30, 41, 59, 0.32) 100%);
+        border-color: rgba(255, 255, 255, 0.26);
+        box-shadow:
+          0 10px 26px rgba(0, 0, 0, 0.42),
+          0 2px 6px rgba(0, 0, 0, 0.28),
+          inset 0 1.25px 1.8px rgba(255, 255, 255, 0.62),
+          inset 0 -3px 7px rgba(15, 23, 42, 0.36);
+      }
+
+      .caption-pill,
+      .approval-card,
+      .notice-card {
+        background: rgba(28, 33, 44, 0.88);
+        border-color: rgba(255, 255, 255, 0.16);
+        box-shadow:
+          0 12px 30px rgba(0, 0, 0, 0.42),
+          0 2px 6px rgba(0, 0, 0, 0.24),
+          inset 0 1px 0 rgba(255, 255, 255, 0.12);
+        color: #F8FAFC;
+      }
+
+      .caption-pill.muted,
+      .approval-reason {
+        color: #CBD5E1;
+      }
+
+      .approval-title,
+      .notice-text {
+        color: #F8FAFC;
+      }
+
+      .caption-dot.done {
+        background: #34D399;
+      }
+
+      .btn-cancel {
+        background: rgba(255, 255, 255, 0.10);
+        color: #F8FAFC;
+        border-color: rgba(255, 255, 255, 0.16);
+      }
+
+      .btn-cancel:hover {
+        background: rgba(255, 255, 255, 0.16);
+      }
+
+      .btn-cancel .key-hint {
+        background: rgba(255, 255, 255, 0.14);
+        color: #E2E8F0;
+      }
+
+      .btn-notice {
+        background: #F8FAFC;
+        color: #0F172A;
+      }
+    }
+
     @media (prefers-reduced-motion: reduce) {
       .orb-wrap, .orb, .orb::before, .approval-card, .notice-card, .caption-pill, button {
         transition-duration: 0.01ms !important;
       }
-      .liquid-bead {
+      .orbit-current {
         animation: none !important;
-        transform: translateX(40px);
-      }
-      .bar-wave {
-        animation: none !important;
-        opacity: 0 !important;
+        opacity: 0.72;
       }
       .complete-sweep {
         animation-duration: 0.01ms !important;
@@ -644,13 +635,9 @@
     <div id="orbWrap" class="orb-wrap" aria-hidden="true">
       <div id="ring1" class="ripple ring-1"></div>
       <div id="ring2" class="ripple ring-2"></div>
-      <svg class="bar-wave left wave-1" viewBox="0 0 14 22" aria-hidden="true"><path d="M 10.5 4.5 A 9.5 9.5 0 0 0 10.5 17.5" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/></svg>
-      <svg class="bar-wave left wave-2" viewBox="0 0 14 22" aria-hidden="true"><path d="M 10.5 4.5 A 9.5 9.5 0 0 0 10.5 17.5" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>
-      <svg class="bar-wave right wave-1" viewBox="0 0 14 22" aria-hidden="true"><path d="M 3.5 4.5 A 9.5 9.5 0 0 1 3.5 17.5" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/></svg>
-      <svg class="bar-wave right wave-2" viewBox="0 0 14 22" aria-hidden="true"><path d="M 3.5 4.5 A 9.5 9.5 0 0 1 3.5 17.5" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>
       <div id="orb" class="orb">
         <div id="caustic" class="caustic"></div>
-        <div class="liquid-bead"></div>
+        <div class="orbit-current"></div>
         <div class="complete-sweep"></div>
       </div>
     </div>
@@ -795,6 +782,8 @@
           if (nextMode !== "idle" && nextMode !== "result") {
             clearCompleteTimer();
           }
+
+          orbWrap.classList.toggle("voice-active", nextMode === "voice_active");
 
           if (nextMode === "approval") {
             clearCompleteTimer();
@@ -948,12 +937,6 @@
         var energy = Math.max(0.18, smoothLevel);
         var orbScale = reducedMotion ? 1.0 : (1.04 + energy * 0.15 + pulse * 0.025);
         orb.style.transform = "scale(" + orbScale.toFixed(3) + ")";
-        orb.style.borderColor = "rgba(15, 23, 42, " + (0.14 + energy * 0.06).toFixed(3) + ")";
-        orb.style.boxShadow =
-          "0 " + (10 + energy * 4).toFixed(1) + "px " + (26 + energy * 8).toFixed(1) + "px rgba(15, 23, 42, " + (0.18 + energy * 0.08).toFixed(3) + "), " +
-          "0 2px 6px rgba(15, 23, 42, 0.12), " +
-          "inset 0 1.5px 2px rgba(255, 255, 255, 0.94), " +
-          "inset 0 -3px 10px rgba(15, 23, 42, 0.14)";
         caustic.style.opacity = (0.76 + energy * 0.24).toFixed(3);
 
         if (reducedMotion) {
@@ -961,8 +944,8 @@
           ring1.style.transform = "scale(1.16)";
           ring2.style.opacity = "0";
         } else {
-          var r1Scale = 1.06 + energy * 0.42 + pulse * 0.12;
-          var r2Scale = 1.18 + energy * 0.62 + (1 - pulse) * 0.16;
+          var r1Scale = 1.06 + energy * 0.36 + pulse * 0.09;
+          var r2Scale = 1.14 + energy * 0.46 + (1 - pulse) * 0.10;
           ring1.style.opacity = (0.48 + energy * 0.44).toFixed(3);
           ring1.style.transform = "scale(" + r1Scale.toFixed(3) + ")";
           ring2.style.opacity = (0.28 + energy * 0.36).toFixed(3);
