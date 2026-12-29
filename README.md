@@ -100,4 +100,4 @@ bun run login:claude
 
 ### 라이선스
 
-[MIT License](LICENSE)
+[Apache License 2.0](LICENSE)
