@@ -74,6 +74,50 @@ function truncateInline(text: string, maxLen: number): string {
   return clean.slice(0, Math.max(1, maxLen - 1)).trimEnd() + "…";
 }
 
+const RAW_ACTION_NAMES = new Set([
+  "click",
+  "double_click",
+  "right_click",
+  "move",
+  "drag",
+  "draw_path",
+  "type",
+  "key_combo",
+  "scroll",
+  "wait",
+]);
+
+function describeMcpActionCaption(action: string, intent?: string): string {
+  const cleanIntent = (intent ?? "").trim();
+  if (cleanIntent && !RAW_ACTION_NAMES.has(cleanIntent)) {
+    return truncateInline(cleanIntent, 44);
+  }
+  switch (action) {
+    case "click":
+      return "클릭 중";
+    case "double_click":
+      return "더블 클릭 중";
+    case "right_click":
+      return "우클릭 중";
+    case "drag":
+      return "드래그 중";
+    case "draw_path":
+      return "선 그리는 중";
+    case "type":
+      return "텍스트 입력 중";
+    case "key_combo":
+      return "단축키 입력 중";
+    case "scroll":
+      return "스크롤 중";
+    case "move":
+      return "커서 이동 중";
+    case "wait":
+      return "잠시 대기 중";
+    default:
+      return "화면 조작 중";
+  }
+}
+
 export function buildCliTaskPrompt(opts: {
   originalPrompt: string;
   recentContext?: string;
@@ -2714,7 +2758,12 @@ export class TaskSession {
     const recentContext = this.formatRecentTasksForCli();
     this.keepAwake?.acquire(`task:${taskId}`);
     const primaryLabel = `${selection.actionProvider}:${selection.actionModel}:${selection.actionEffort}`;
-    this.emitStatus("running", primaryLabel, 0, "작업 시작");
+    this.emitStatus(
+      "running",
+      primaryLabel,
+      0,
+      prompt.trim() ? truncateInline(prompt, 44) : "작업 시작",
+    );
     this.onTaskEvent?.({ type: "started", taskId, summary: prompt });
 
     const emitStopped = () => {
@@ -2924,6 +2973,16 @@ export class TaskSession {
   }> {
     return this.trackMcpOp(async () => {
       try {
+        if (this.activeTaskId !== null && !this.aborted) {
+          this.emitStatus(
+            "running",
+            this.router.getCurrentModel(),
+            this.cliMcpState?.executedActions.length ?? 0,
+            typeof display === "number" && display > 1
+              ? `화면 ${display} 확인 중`
+              : "화면 확인 중",
+          );
+        }
         const shot = await this.captureScreenshot(display);
         const displayMeta = {
           displayIndex: this.activeDisplay.index,
@@ -3168,6 +3227,14 @@ export class TaskSession {
               step: i + 1,
             });
           }
+          if (this.activeTaskId !== null && !this.aborted) {
+            this.emitStatus(
+              "running",
+              this.router.getCurrentModel(),
+              executed,
+              describeMcpActionCaption(mapped.action, mapped.params.intent),
+            );
+          }
           const res = await this.executeAction(mapped.action, mapped.params);
           if (!res.ok) {
             let recoveryHint = "";
@@ -3267,6 +3334,14 @@ export class TaskSession {
           ? "act"
           : "snapshot";
         if (mode === "snapshot") {
+          if (this.activeTaskId !== null && !this.aborted) {
+            this.emitStatus(
+              "running",
+              this.router.getCurrentModel(),
+              this.cliMcpState?.executedActions.length ?? 0,
+              "웹 페이지 읽는 중",
+            );
+          }
           const snap = await this.domBridge!.captureSnapshot({ allowAutoCreate: false });
           return {
             ok: true,
@@ -3320,6 +3395,15 @@ export class TaskSession {
             domText: formatDomSnapshotForPrompt(snap),
             steeringNote: this.drainPendingSteeringNote(),
           };
+        }
+        if (this.activeTaskId !== null && !this.aborted) {
+          const firstIntent = opts.actions![0]?.intent?.trim();
+          this.emitStatus(
+            "running",
+            this.router.getCurrentModel(),
+            this.cliMcpState?.executedActions.length ?? 0,
+            firstIntent ? truncateInline(firstIntent, 44) : "웹 페이지 조작 중",
+          );
         }
         const res = await this.domBridge!.executeBatch(opts.actions!);
         let recoveryHint = "";

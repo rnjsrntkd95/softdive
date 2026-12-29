@@ -1652,4 +1652,88 @@ describe("MCP draw_path and multi-monitor display support", () => {
     expect(finalBatch.base64Jpeg).toBe("AAAA");
     expect(captureCount).toBe(1);
   });
+
+  test("emits concise Korean live status captions for prompt, observe, and MCP actions", async () => {
+    const dir = makeTmpDir();
+    const config = loadConfig({
+      mockMode: false,
+      apiKey: "",
+      liveApiKey: "",
+      usageFilePath: join(dir, "usage.json"),
+    });
+    const budget = new BudgetTracker({
+      filePath: join(dir, "usage.json"),
+      warnUsd: 30,
+      limitUsd: 35,
+    });
+    const statusMessages: string[] = [];
+    let session!: TaskSession;
+    session = new TaskSession({
+      config,
+      provider: new MockComputerUseProvider(),
+      budget,
+      getActiveActionSelection: () => ({
+        actionProvider: "antigravity",
+        actionModel: "gemini-helium",
+        actionEffort: "medium",
+        escalationEnabled: false,
+        escalationProvider: "antigravity",
+        escalationModel: "gemini-helium",
+        escalationEffort: "medium",
+      }),
+      send: (msg) => {
+        if (msg.type === "status" && msg.state === "running") {
+          statusMessages.push(msg.message);
+        } else if (msg.type === "capture_screenshot") {
+          queueMicrotask(() =>
+            session.handleShellMessage({
+              type: "screenshot_result",
+              requestId: msg.requestId,
+              base64Jpeg: "AAAA",
+              frameHash: "h-cap",
+              activeApp: "Preview",
+              windowId: "w1",
+              screenWidth: 1440,
+              screenHeight: 900,
+            }),
+          );
+        } else if (msg.type === "execute_action") {
+          queueMicrotask(() =>
+            session.handleShellMessage({
+              type: "action_result",
+              requestId: msg.requestId,
+              ok: true,
+            }),
+          );
+        }
+      },
+      runExternalTask: async () => {
+        await session.mcpObserveScreen(false);
+        await session.mcpExecuteActionBatch(
+          [
+            { action: "click", x: 100, y: 100, intent: "확인 버튼 클릭" },
+            { action: "click", x: 200, y: 200 },
+            {
+              action: "draw_path",
+              points: [
+                { x: 100, y: 100 },
+                { x: 200, y: 150 },
+              ],
+            },
+          ],
+          undefined,
+          true,
+        );
+        return { summary: "확인 완료", modelLabel: "AGY · Gemini Helium (Medium)" };
+      },
+    });
+
+    await session.startTask("caption-test", "사파리에서 오늘 날씨 알려줘");
+
+    expect(statusMessages).toContain("사파리에서 오늘 날씨 알려줘");
+    expect(statusMessages).toContain("화면 확인 중");
+    expect(statusMessages).toContain("확인 버튼 클릭");
+    expect(statusMessages).toContain("클릭 중");
+    expect(statusMessages).toContain("선 그리는 중");
+  });
 });

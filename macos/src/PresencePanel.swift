@@ -16,7 +16,7 @@ private final class FirstMouseWebView: WKWebView {
 
 final class PresencePanel: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
     private let panelWidth: CGFloat = 420
-    private let panelHeight: CGFloat = 152
+    private let panelHeight: CGFloat = 172
 
     private var panel: FloatingGlassPanel!
     private var webView: WKWebView!
@@ -116,7 +116,9 @@ final class PresencePanel: NSObject, WKScriptMessageHandler, WKNavigationDelegat
         outcome: String = "none",
         noticeText: String = "",
         noticeActionLabel: String = "",
-        isRunning: Bool = false
+        isRunning: Bool = false,
+        captionText: String = "",
+        captionTone: String = "default"
     ) {
         let payload: [String: Any] = [
             "mode": mode,
@@ -127,7 +129,9 @@ final class PresencePanel: NSObject, WKScriptMessageHandler, WKNavigationDelegat
             "outcome": outcome,
             "noticeText": noticeText,
             "noticeActionLabel": noticeActionLabel,
-            "isRunning": isRunning
+            "isRunning": isRunning,
+            "captionText": captionText,
+            "captionTone": captionTone
         ]
         guard let data = try? JSONSerialization.data(withJSONObject: payload, options: []),
               let json = String(data: data, encoding: .utf8) else {

@@ -67,6 +67,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var activeProviderLabel: String = "Antigravity"
     private var activeModelLabel: String = "Helium"
     private var lastTaskOutcome: String = "none"
+    private var liveTranscriptText: String = ""
+    private var resultCaptionText: String = ""
+    private var resultCaptionOutcome: String = "none"
+    private var resultDismissWorkItem: DispatchWorkItem?
     private var noticeText: String = ""
     private var noticeActionLabel: String = ""
     private var noticeDismissWorkItem: DispatchWorkItem?
@@ -522,6 +526,50 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    private func cleanCaptionText(_ raw: String) -> String {
+        return raw
+            .components(separatedBy: .whitespacesAndNewlines)
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+    }
+
+    private func showFloatingResult(_ rawText: String, outcome: String) {
+        resultDismissWorkItem?.cancel()
+        let cleaned = cleanCaptionText(rawText)
+        guard !cleaned.isEmpty else {
+            resultCaptionText = ""
+            resultCaptionOutcome = "none"
+            resultDismissWorkItem = nil
+            return
+        }
+        resultCaptionText = cleaned
+        resultCaptionOutcome = outcome
+        let duration: TimeInterval
+        if outcome == "aborted" {
+            duration = 1.3
+        } else if outcome == "error" {
+            duration = 3.6
+        } else {
+            duration = min(4.6, max(2.6, 2.2 + Double(cleaned.count) * 0.035))
+        }
+        let work = DispatchWorkItem { [weak self] in
+            guard let self = self else { return }
+            self.resultCaptionText = ""
+            self.resultCaptionOutcome = "none"
+            self.resultDismissWorkItem = nil
+            self.pushPresenceState()
+        }
+        resultDismissWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + duration, execute: work)
+    }
+
+    private func clearFloatingResult() {
+        resultDismissWorkItem?.cancel()
+        resultDismissWorkItem = nil
+        resultCaptionText = ""
+        resultCaptionOutcome = "none"
+    }
+
     private func localizedKillReason(_ reason: String) -> String {
         switch reason {
         case "menu_stop": return "메뉴에서 중단됨"
@@ -634,6 +682,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.audioEngine.interruptPlayback()
         }
 
+        voiceBridge.onTranscript = { [weak self] role, text, _ in
+            guard let self = self, role == "user" else { return }
+            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { return }
+            if self.liveTranscriptText.isEmpty || trimmed.hasPrefix(self.liveTranscriptText) {
+                self.liveTranscriptText = trimmed
+            } else {
+                let rawJoin = self.liveTranscriptText + text.trimmingCharacters(in: .newlines)
+                self.liveTranscriptText = rawJoin.trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+            if self.isPttActive {
+                self.pushPresenceState()
+            }
+        }
+
         voiceBridge.connect()
     }
 
@@ -653,6 +716,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let isActive = (st == "running" || st == "waiting_approval")
             killSwitch.setTaskActive(isActive)
             if isActive {
+                clearFloatingResult()
                 inputDriver.resetAbort()
             }
             if st == "waiting_approval" {
@@ -772,10 +836,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let finishedStatus = msg.status ?? "completed"
             if finishedStatus == "completed" {
                 lastTaskOutcome = "completed"
+                let doneText = (msg.summary ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                showFloatingResult(doneText.isEmpty ? "작업 완료" : doneText, outcome: "completed")
             } else if finishedStatus == "stopped" {
                 lastTaskOutcome = "aborted"
+                showFloatingResult("작업 중단됨", outcome: "aborted")
             } else {
                 lastTaskOutcome = "error"
+                let errText = (msg.summary ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                showFloatingResult(errText.isEmpty ? "작업 오류로 중단됨" : errText, outcome: "error")
             }
             currentStatusMessage = msg.summary ?? "준비 완료"
             syncAllUI()
@@ -786,12 +855,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             if let previewMode = msg.mode {
                 let previewLevel = Float(msg.level ?? (previewMode == "voice_active" ? 0.65 : 0.0))
+                let previewCaption: String
+                let previewTone: String
+                switch previewMode {
+                case "voice_active":
+                    previewCaption = "사파리에서 오늘 날씨 알려줘"
+                    previewTone = "default"
+                case "acting":
+                    previewCaption = "화면 확인 중"
+                    previewTone = "default"
+                case "result":
+                    previewCaption = "사파리에서 검색을 완료했습니다."
+                    previewTone = "done"
+                default:
+                    previewCaption = ""
+                    previewTone = "default"
+                }
                 presencePanel.update(
                     mode: previewMode,
                     level: previewLevel,
                     isListening: previewMode == "voice_active",
                     approvalTitle: previewMode == "approval" ? "최종 결제 확정" : "",
-                    approvalReason: previewMode == "approval" ? "되돌릴 수 없는 작업 확인" : ""
+                    approvalReason: previewMode == "approval" ? "되돌릴 수 없는 작업 확인" : "",
+                    outcome: previewMode == "result" ? "completed" : "none",
+                    captionText: previewCaption,
+                    captionTone: previewTone
                 )
             }
 
@@ -1095,6 +1183,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self.isPttActive = true
             self.pendingPttReleaseFlush = false
             self.preRollChunks.removeAll()
+            self.liveTranscriptText = ""
+            self.clearFloatingResult()
 
             if self.voiceState != "active" {
                 self.pendingVoiceConnectForPtt = true
@@ -1285,7 +1375,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         killSwitch.setPausedForApproval(false)
         lastTaskOutcome = "aborted"
         currentState = "idle"
-        currentStatusMessage = localizedKillReason(reason)
+        let stopText = localizedKillReason(reason)
+        currentStatusMessage = stopText
+        showFloatingResult(stopText, outcome: "aborted")
         bridge.send(KillSwitchPayload(reason: reason))
         syncAllUI()
     }
@@ -1297,6 +1389,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let mode: String
         let level: Float
         var outcome = "none"
+        var captionText = ""
+        var captionTone = "default"
         if pendingApprovalRequestId != nil {
             mode = "approval"
             level = isPttActive ? max(0.18, currentInputLevel) : 0.0
@@ -1306,9 +1400,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         } else if isPttActive {
             mode = "voice_active"
             level = max(0.18, currentInputLevel)
+            let spoken = cleanCaptionText(liveTranscriptText)
+            captionText = spoken.isEmpty ? "듣는 중" : spoken
+            captionTone = spoken.isEmpty ? "muted" : "default"
         } else if isTaskRunning {
             mode = "acting"
             level = 0.0
+            let stMsg = cleanCaptionText(currentStatusMessage)
+            captionText = (stMsg.isEmpty || stMsg == "running" || stMsg == "idle" || stMsg == "준비 완료") ? "작업 중" : stMsg
+            captionTone = "default"
+        } else if !resultCaptionText.isEmpty {
+            mode = "result"
+            level = 0.0
+            captionText = resultCaptionText
+            outcome = resultCaptionOutcome
+            if resultCaptionOutcome == "completed" {
+                captionTone = "done"
+            } else if resultCaptionOutcome == "error" {
+                captionTone = "error"
+            } else {
+                captionTone = "stopped"
+            }
         } else {
             mode = "idle"
             level = 0.0
@@ -1327,7 +1439,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             outcome: outcome,
             noticeText: mode == "notice" ? noticeText : "",
             noticeActionLabel: mode == "notice" ? noticeActionLabel : "",
-            isRunning: isTaskRunning || pendingApprovalRequestId != nil
+            isRunning: isTaskRunning || pendingApprovalRequestId != nil,
+            captionText: captionText,
+            captionTone: captionTone
         )
     }
 
