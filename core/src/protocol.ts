@@ -101,6 +101,19 @@ export type ShellToCoreMessage =
       displays?: DisplayInfo[];
     }
   | {
+      type: "pre_capture_frame";
+      base64Jpeg: string;
+      frameHash: string;
+      activeApp: string;
+      windowId: string;
+      screenWidth: number;
+      screenHeight: number;
+      displayIndex?: number;
+      originX?: number;
+      originY?: number;
+      displays?: DisplayInfo[];
+    }
+  | {
       type: "ax_inspect_result";
       requestId: string;
       role: string;

@@ -12,6 +12,18 @@ export interface AcpClientOptions {
   onSessionConsumed?: () => void;
 }
 
+export interface AcpPromptInput {
+  text: string;
+  imageBase64?: string;
+  imageMimeType?: string;
+}
+
+export interface AcpLiveSession {
+  readonly sessionId: string;
+  sendTurn(input: AcpPromptInput, signal: AbortSignal): Promise<string>;
+  close(): void;
+}
+
 export interface AcpRunTaskOptions {
   modelId: string;
   prompt: string;
@@ -135,9 +147,15 @@ export class AgyAcpClient {
     this.killProcess(new Error("ACP 클라이언트가 종료되었습니다."));
   }
 
-  public async runTask(opts: AcpRunTaskOptions): Promise<string> {
+  public async startSession(opts: {
+    modelId: string;
+    signal: AbortSignal;
+  }): Promise<AcpLiveSession> {
     if (this.disposed) {
       throw new Error("ACP 클라이언트가 종료되었습니다.");
+    }
+    if (opts.signal.aborted) {
+      throw new Error("작업이 중단되었습니다.");
     }
     await this.ensureInitialized();
 
@@ -173,67 +191,104 @@ export class AgyAcpClient {
       this.onSessionConsumed?.();
     }
 
-    const promptParts: Array<Record<string, unknown>> = [];
-    if (opts.initialScreenshotBase64 && this.supportsImagePrompt) {
-      promptParts.push({
-        type: "image",
-        data: opts.initialScreenshotBase64,
-        mimeType: opts.initialScreenshotMimeType ?? "image/jpeg",
-      });
-    }
-    promptParts.push({ type: "text", text: opts.prompt });
+    let closed = false;
+    const client = this;
 
-    this.activeSessionId = sessionId;
-    this.activeChunks = [];
+    return {
+      sessionId,
+      async sendTurn(input: AcpPromptInput, signal: AbortSignal): Promise<string> {
+        if (closed || client.disposed) {
+          throw new Error("ACP 세션이 종료되었습니다.");
+        }
+        if (signal.aborted) {
+          throw new Error("작업이 중단되었습니다.");
+        }
 
-    let cancelWatchdog: ReturnType<typeof setTimeout> | null = null;
-    let abortedByCaller = false;
-    let rejectOnAbort: ((err: Error) => void) | null = null;
+        const promptParts: Array<Record<string, unknown>> = [];
+        if (input.imageBase64 && client.supportsImagePrompt) {
+          promptParts.push({
+            type: "image",
+            data: input.imageBase64,
+            mimeType: input.imageMimeType ?? "image/jpeg",
+          });
+        }
+        promptParts.push({ type: "text", text: input.text });
 
-    const abortPromise = new Promise<never>((_resolve, reject) => {
-      rejectOnAbort = reject;
-    });
+        client.activeSessionId = sessionId;
+        client.activeChunks = [];
 
-    const onAbort = () => {
-      abortedByCaller = true;
-      this.sendNotification("session/cancel", { sessionId });
-      cancelWatchdog = setTimeout(() => {
-        // Force-recycle only if ACP server fails to settle after session/cancel
-        this.killProcess(new Error("작업이 중단되었습니다."));
-      }, 2_000);
-      rejectOnAbort?.(new Error("작업이 중단되었습니다."));
+        let cancelWatchdog: ReturnType<typeof setTimeout> | null = null;
+        let abortedByCaller = false;
+        let rejectOnAbort: ((err: Error) => void) | null = null;
+
+        const abortPromise = new Promise<never>((_resolve, reject) => {
+          rejectOnAbort = reject;
+        });
+
+        const onAbort = () => {
+          abortedByCaller = true;
+          client.sendNotification("session/cancel", { sessionId });
+          cancelWatchdog = setTimeout(() => {
+            // Force-recycle only if ACP server fails to settle after session/cancel
+            client.killProcess(new Error("작업이 중단되었습니다."));
+          }, 2_000);
+          rejectOnAbort?.(new Error("작업이 중단되었습니다."));
+        };
+
+        signal.addEventListener("abort", onAbort, { once: true });
+
+        try {
+          const promptPromise = client.request(
+            "session/prompt",
+            { sessionId, prompt: promptParts },
+            5 * 60_000,
+          );
+          await Promise.race([promptPromise, abortPromise]);
+          if (abortedByCaller || signal.aborted) {
+            throw new Error("작업이 중단되었습니다.");
+          }
+          return client.activeChunks.join("").trim() || "완료되었습니다.";
+        } catch (err) {
+          if (abortedByCaller || signal.aborted) {
+            throw new Error("작업이 중단되었습니다.");
+          }
+          throw err;
+        } finally {
+          signal.removeEventListener("abort", onAbort);
+          if (cancelWatchdog) clearTimeout(cancelWatchdog);
+          if (client.activeSessionId === sessionId) {
+            client.activeSessionId = null;
+            client.activeChunks = [];
+          }
+        }
+      },
+      close(): void {
+        if (closed) return;
+        closed = true;
+        if (client.activeSessionId === sessionId) {
+          client.activeSessionId = null;
+          client.activeChunks = [];
+        }
+      },
     };
+  }
 
-    if (opts.signal.aborted) {
-      this.activeSessionId = null;
-      this.activeChunks = [];
-      throw new Error("작업이 중단되었습니다.");
-    }
-    opts.signal.addEventListener("abort", onAbort, { once: true });
-
+  public async runTask(opts: AcpRunTaskOptions): Promise<string> {
+    const session = await this.startSession({
+      modelId: opts.modelId,
+      signal: opts.signal,
+    });
     try {
-      const promptPromise = this.request(
-        "session/prompt",
-        { sessionId, prompt: promptParts },
-        5 * 60_000,
+      return await session.sendTurn(
+        {
+          text: opts.prompt,
+          imageBase64: opts.initialScreenshotBase64,
+          imageMimeType: opts.initialScreenshotMimeType,
+        },
+        opts.signal,
       );
-      await Promise.race([promptPromise, abortPromise]);
-      if (abortedByCaller || opts.signal.aborted) {
-        throw new Error("작업이 중단되었습니다.");
-      }
-      return this.activeChunks.join("").trim() || "완료되었습니다.";
-    } catch (err) {
-      if (abortedByCaller || opts.signal.aborted) {
-        throw new Error("작업이 중단되었습니다.");
-      }
-      throw err;
     } finally {
-      opts.signal.removeEventListener("abort", onAbort);
-      if (cancelWatchdog) clearTimeout(cancelWatchdog);
-      if (this.activeSessionId === sessionId) {
-        this.activeSessionId = null;
-        this.activeChunks = [];
-      }
+      session.close();
     }
   }
 

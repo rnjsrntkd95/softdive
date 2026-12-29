@@ -163,6 +163,55 @@ export const SOFTDIVE_MCP_TOOLS = [
       additionalProperties: false,
     },
   },
+  {
+    name: "screen_annotate",
+    description:
+      "Draw persistent visual guide overlays (rect, circle, arrow, polyline + short Korean label) on the macOS screen without clicking. Coordinates normalized 0..1000.",
+    inputSchema: {
+      type: "object",
+      required: ["shapes"],
+      properties: {
+        display: {
+          type: "number",
+          description: "Optional 1-based display index for coordinates.",
+        },
+        shapes: {
+          type: "array",
+          minItems: 1,
+          items: {
+            type: "object",
+            required: ["kind"],
+            properties: {
+              kind: { type: "string", enum: ["rect", "circle", "arrow", "polyline"] },
+              x: { type: "number" },
+              y: { type: "number" },
+              width: { type: "number" },
+              height: { type: "number" },
+              radius: { type: "number" },
+              x1: { type: "number" },
+              y1: { type: "number" },
+              x2: { type: "number" },
+              y2: { type: "number" },
+              points: {
+                type: "array",
+                items: {
+                  type: "object",
+                  required: ["x", "y"],
+                  properties: {
+                    x: { type: "number" },
+                    y: { type: "number" },
+                  },
+                },
+              },
+              label: { type: "string" },
+              color: { type: "string" },
+            },
+          },
+        },
+      },
+      additionalProperties: false,
+    },
+  },
 ] as const;
 
 interface DisplaySummary {
@@ -212,6 +261,14 @@ interface CoreDomResponse {
   summary?: string;
   collectedText?: string;
   domText?: string;
+  steeringNote?: string;
+}
+
+interface CoreAnnotateResponse {
+  ok: boolean;
+  error?: string;
+  count?: number;
+  summary?: string;
   steeringNote?: string;
 }
 
@@ -399,6 +456,34 @@ export async function handleMcpRequest(
           result: {
             isError: !data.ok,
             content: [{ type: "text", text: parts.join("\n\n") || (data.ok ? "ok" : "error") }],
+          },
+        };
+      }
+
+      if (toolName === "screen_annotate") {
+        const data = await postCore<CoreAnnotateResponse>(
+          coreUrl,
+          "/mcp/annotate",
+          {
+            shapes: Array.isArray(args.shapes) ? args.shapes : [],
+            ...(typeof args.display === "number" ? { display: args.display } : {}),
+          },
+          fetchImpl,
+        );
+        const baseText = data.ok
+          ? data.summary || `Annotated ${data.count ?? 0} shape(s)`
+          : data.error || "screen_annotate failed";
+        return {
+          jsonrpc: "2.0",
+          id,
+          result: {
+            isError: !data.ok,
+            content: [
+              {
+                type: "text",
+                text: data.steeringNote ? `${baseText}\n\n${data.steeringNote}` : baseText,
+              },
+            ],
           },
         };
       }

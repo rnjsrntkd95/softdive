@@ -21,7 +21,8 @@ import { MockComputerUseProvider } from "../src/gemini.ts";
 import { startSoftdiveServer } from "../src/index.ts";
 import { handleMcpRequest, SOFTDIVE_MCP_TOOLS } from "../src/mcp-bridge.ts";
 import type { CoreToShellMessage } from "../src/protocol.ts";
-import { buildCliTaskPrompt, TaskSession } from "../src/session.ts";
+import { AgyAcpClient, type AcpLiveSession } from "../src/acp-client.ts";
+import { buildCliTaskPrompt, parseAcpDirectTurn, TaskSession } from "../src/session.ts";
 import { initIsolatedHomes } from "../src/setup.ts";
 
 const tempDirs: string[] = [];
@@ -311,6 +312,7 @@ describe("MCP bridge JSON-RPC protocol", () => {
       "screen_observe",
       "screen_act",
       "browser_dom_act",
+      "screen_annotate",
     ]);
   });
 
@@ -1735,5 +1737,265 @@ describe("MCP draw_path and multi-monitor display support", () => {
     expect(statusMessages).toContain("확인 버튼 클릭");
     expect(statusMessages).toContain("클릭 중");
     expect(statusMessages).toContain("선 그리는 중");
+  });
+
+  test("parseAcpDirectTurn handles actions, fenced JSON, annotate, dom, observe, done, plain text, and invalid JSON", () => {
+    expect(
+      parseAcpDirectTurn('{"actions":[{"action":"click","x":120,"y":340}],"display":2,"skip_screenshot":true}'),
+    ).toEqual({
+      kind: "actions",
+      actions: [{ action: "click", x: 120, y: 340 }],
+      display: 2,
+      skipScreenshot: true,
+    });
+
+    expect(
+      parseAcpDirectTurn('```json\n{"annotate":[{"kind":"circle","x":400,"y":300,"radius":35,"label":"설정"}],"done":true,"summary":"여기에 있습니다"}\n```'),
+    ).toEqual({
+      kind: "annotate",
+      shapes: [{ kind: "circle", x: 400, y: 300, radius: 35, label: "설정" }],
+      display: undefined,
+      done: true,
+      summary: "여기에 있습니다",
+    });
+
+    expect(parseAcpDirectTurn('{"observe":{"preferDom":true,"display":1}}')).toEqual({
+      kind: "observe",
+      preferDom: true,
+      display: 1,
+    });
+
+    expect(parseAcpDirectTurn('{"dom":{"mode":"snapshot"}}')).toEqual({
+      kind: "dom",
+      mode: "snapshot",
+      actions: undefined,
+      risk: undefined,
+      riskReason: undefined,
+    });
+
+    expect(parseAcpDirectTurn('{"done":true,"summary":"완료"}')).toEqual({
+      kind: "done",
+      summary: "완료",
+      display: undefined,
+    });
+
+    expect(parseAcpDirectTurn("사파리에서 검색을 마쳤습니다.")).toEqual({
+      kind: "plain_done",
+      summary: "사파리에서 검색을 마쳤습니다.",
+    });
+
+    expect(parseAcpDirectTurn("{broken json")).toEqual({
+      kind: "invalid",
+      raw: "{broken json",
+    });
+  });
+
+  test("AgyAcpClient.startSession reuses one sessionId across multiple inline-image turns with 0 mcpServers", async () => {
+    const dir = makeTmpDir();
+    const fakeAgy = join(dir, "fake-acp.py");
+    const logFile = join(dir, "acp-log.jsonl");
+    writeFileSync(
+      fakeAgy,
+      `#!/usr/bin/env python3
+import json, sys
+log_path = ${JSON.stringify(logFile)}
+turn = 0
+for line in sys.stdin:
+    msg = json.loads(line)
+    with open(log_path, "a") as f:
+        f.write(json.dumps({"method": msg.get("method"), "params": msg.get("params")}) + "\\n")
+    m = msg.get("method")
+    mid = msg.get("id")
+    if m == "initialize":
+        print(json.dumps({"jsonrpc":"2.0","id":mid,"result":{"protocolVersion":1,"agentCapabilities":{"promptCapabilities":{"image":True}}}}), flush=True)
+    elif m == "session/new":
+        print(json.dumps({"jsonrpc":"2.0","id":mid,"result":{"sessionId":"sid-multi-1"}}), flush=True)
+    elif m == "session/set_model":
+        print(json.dumps({"jsonrpc":"2.0","id":mid,"result":{}}), flush=True)
+    elif m == "session/prompt":
+        turn += 1
+        sid = msg["params"]["sessionId"]
+        has_img = any(p.get("type") == "image" for p in msg["params"]["prompt"])
+        reply = json.dumps({"turn": turn, "sid": sid, "hasImage": has_img})
+        print(json.dumps({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":sid,"update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":reply}}}}), flush=True)
+        print(json.dumps({"jsonrpc":"2.0","id":mid,"result":{"stopReason":"end_turn"}}), flush=True)
+`,
+      "utf8",
+    );
+    chmodSync(fakeAgy, 0o755);
+
+    const client = new AgyAcpClient({
+      agyBinary: () => fakeAgy,
+      agyHome: dir,
+      workspaceDir: dir,
+      getMcpServers: () => [],
+    });
+
+    const ctrl = new AbortController();
+    const s = await client.startSession({ modelId: "gemini-helium-low", signal: ctrl.signal });
+    try {
+      const r1 = JSON.parse(await s.sendTurn({ text: "t1", imageBase64: "IMG1" }, ctrl.signal));
+      const r2 = JSON.parse(await s.sendTurn({ text: "t2", imageBase64: "IMG2" }, ctrl.signal));
+      const r3 = JSON.parse(await s.sendTurn({ text: "t3", imageBase64: "IMG3" }, ctrl.signal));
+      expect(r1).toEqual({ turn: 1, sid: "sid-multi-1", hasImage: true });
+      expect(r2).toEqual({ turn: 2, sid: "sid-multi-1", hasImage: true });
+      expect(r3).toEqual({ turn: 3, sid: "sid-multi-1", hasImage: true });
+    } finally {
+      s.close();
+      client.dispose();
+    }
+
+    const entries = readFileSync(logFile, "utf8")
+      .trim()
+      .split("\n")
+      .map((l) => JSON.parse(l) as { method: string; params?: { mcpServers?: unknown[] } });
+    const sessionNew = entries.find((e) => e.method === "session/new");
+    expect(sessionNew?.params?.mcpServers).toEqual([]);
+    expect(entries.filter((e) => e.method === "session/prompt").length).toBe(3);
+  });
+
+  test("TaskSession direct ACP loop uses pre_capture_frame, inline post-action shots, mid-task steer, and preserves annotations", async () => {
+    const dir = makeTmpDir();
+    const config = loadConfig({
+      mockMode: false,
+      apiKey: "",
+      liveApiKey: "",
+      usageFilePath: join(dir, "usage.json"),
+    });
+    const budget = new BudgetTracker({
+      filePath: join(dir, "usage.json"),
+      warnUsd: 30,
+      limitUsd: 35,
+    });
+
+    let captureCalls = 0;
+    let overlayDraws = 0;
+    let overlayClears = 0;
+    const sentTurns: Array<{ text: string; imageBase64?: string }> = [];
+    const executedPoints: Array<{ x?: number; y?: number }> = [];
+    let session!: TaskSession;
+
+    const fakeSession: AcpLiveSession = {
+      sessionId: "direct-1",
+      async sendTurn(input) {
+        sentTurns.push({ text: input.text, imageBase64: input.imageBase64 });
+        if (sentTurns.length === 1) {
+          return '{"actions":[{"action":"click","x":500,"y":500,"intent":"첫 클릭"}]}';
+        }
+        if (sentTurns.length === 2) {
+          // Inject mid-task steering during turn 2
+          session.steerTask("버튼 위치에 동그라미로 표시만 해줘");
+          return '{"actions":[{"action":"click","x":250,"y":250,"intent":"둘째 클릭"}]}';
+        }
+        return '{"annotate":[{"kind":"circle","x":250,"y":250,"radius":30,"label":"여기"}],"done":true,"summary":"표시 완료"}';
+      },
+      close() {},
+    };
+
+    session = new TaskSession({
+      config,
+      provider: new MockComputerUseProvider(),
+      budget,
+      getActiveActionSelection: () => ({
+        actionProvider: "antigravity",
+        actionModel: "gemini-helium",
+        actionEffort: "medium",
+        escalationEnabled: false,
+        escalationProvider: "antigravity",
+        escalationModel: "gemini-helium",
+        escalationEffort: "medium",
+      }),
+      runAcpDirectTask: async () => ({
+        session: fakeSession,
+        modelLabel: "AGY · Gemini Helium (Medium)",
+        cleanup: () => {},
+      }),
+      send: (msg) => {
+        if (msg.type === "capture_screenshot") {
+          captureCalls += 1;
+          queueMicrotask(() =>
+            session.handleShellMessage({
+              type: "screenshot_result",
+              requestId: msg.requestId,
+              base64Jpeg: `SHOT_${captureCalls}`,
+              frameHash: `h-${captureCalls}`,
+              activeApp: "Finder",
+              windowId: "w1",
+              screenWidth: 1000,
+              screenHeight: 1000,
+            }),
+          );
+        } else if (msg.type === "execute_action") {
+          executedPoints.push({ x: msg.params.x, y: msg.params.y });
+          queueMicrotask(() =>
+            session.handleShellMessage({
+              type: "action_result",
+              requestId: msg.requestId,
+              ok: true,
+            }),
+          );
+        } else if (msg.type === "overlay_draw") {
+          overlayDraws += 1;
+        } else if (msg.type === "overlay_clear") {
+          overlayClears += 1;
+        }
+      },
+    });
+
+    // Seed pre-capture frame right before starting task -> 0 initial capture calls!
+    session.handleShellMessage({
+      type: "pre_capture_frame",
+      base64Jpeg: "PRECAP_0",
+      frameHash: "h-pre",
+      activeApp: "Safari",
+      windowId: "w0",
+      screenWidth: 1000,
+      screenHeight: 1000,
+    });
+
+    await session.startTask("direct-loop-1", "설정 찾아서 표시해줘");
+
+    expect(sentTurns.length).toBe(3);
+    expect(sentTurns[0]!.imageBase64).toBe("PRECAP_0");
+    expect(sentTurns[1]!.imageBase64).toBe("SHOT_1");
+    expect(sentTurns[2]!.imageBase64).toBe("SHOT_2");
+    expect(sentTurns[2]!.text).toContain("버튼 위치에 동그라미로 표시만 해줘");
+    expect(captureCalls).toBe(2); // ONLY post-action shots, 0 initial shot!
+    expect(executedPoints).toEqual([
+      { x: 500, y: 500 },
+    ]); // Stale (250, 250) click was safely skipped because mid-task steer arrived!
+    expect(overlayDraws).toBe(1);
+    expect(overlayClears).toBe(0); // Annotations persist until user dismisses!
+  });
+
+  test("screen_annotate MCP bridge tool posts normalized shapes to /mcp/annotate", async () => {
+    expect(SOFTDIVE_MCP_TOOLS.some((t) => t.name === "screen_annotate")).toBe(true);
+    let capturedPath = "";
+    let capturedBody: Record<string, unknown> = {};
+    const mockFetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      capturedPath = new URL(String(input)).pathname;
+      capturedBody = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+      return Response.json({ ok: true, count: 1, summary: "화면에 1개 안내 표시 완료" });
+    }) as unknown as typeof fetch;
+
+    const resp = await handleMcpRequest(
+      {
+        jsonrpc: "2.0",
+        id: 77,
+        method: "tools/call",
+        params: {
+          name: "screen_annotate",
+          arguments: {
+            display: 2,
+            shapes: [{ kind: "arrow", x1: 100, y1: 100, x2: 300, y2: 200, label: "여기 클릭" }],
+          },
+        },
+      },
+      "http://127.0.0.1:4789",
+      mockFetch,
+    );
+    expect(capturedPath).toBe("/mcp/annotate");
+    expect(capturedBody.display).toBe(2);
+    expect((resp?.result as { isError?: boolean })?.isError).toBe(false);
   });
 });

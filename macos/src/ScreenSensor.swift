@@ -1,6 +1,7 @@
 import AppKit
 import CoreGraphics
 import Foundation
+import ImageIO
 
 struct CapturedFrame {
     let base64Jpeg: String
@@ -68,6 +69,16 @@ final class ScreenSensor {
         )
     }
 
+    private func displayId(forIndex index: Int) -> CGDirectDisplayID? {
+        var displayIDs = [CGDirectDisplayID](repeating: 0, count: 16)
+        var count: UInt32 = 0
+        guard CGGetActiveDisplayList(16, &displayIDs, &count) == .success, count > 0 else {
+            return nil
+        }
+        let clamped = max(1, min(Int(count), index))
+        return displayIDs[clamped - 1]
+    }
+
     func capture(displayIndex: Int? = nil, completion: @escaping (CapturedFrame?) -> Void) {
         queue.async {
             let displays = self.listDisplays()
@@ -75,42 +86,59 @@ final class ScreenSensor {
             let clamped = max(1, min(displays.count, requested))
             let target = displays.first(where: { $0.index == clamped }) ?? displays[0]
 
-            let tmpURL = URL(fileURLWithPath: NSTemporaryDirectory())
-                .appendingPathComponent("softdive-shot-\(UUID().uuidString).jpg")
+            var resizedData: Data?
 
-            let proc = Process()
-            proc.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
-            if displays.count > 1 {
-                proc.arguments = ["-x", "-t", "jpg", "-D", String(target.index), tmpURL.path]
-            } else {
-                proc.arguments = ["-x", "-t", "jpg", "-m", tmpURL.path]
+            // Fast path: in-process CGDisplayCreateImage + ImageIO JPEG (~45ms vs ~215ms CLI)
+            if let did = self.displayId(forIndex: target.index),
+               let cgImage = CGDisplayCreateImage(did) {
+                resizedData = self.resizeAndCompressImageIO(cgImage: cgImage, maxWidth: 1280, quality: 0.75)
             }
 
-            do {
-                try proc.run()
-                proc.waitUntilExit()
-            } catch {
+            // Fallback: /usr/sbin/screencapture CLI
+            if resizedData == nil {
+                let tmpURL = URL(fileURLWithPath: NSTemporaryDirectory())
+                    .appendingPathComponent("softdive-shot-\(UUID().uuidString).jpg")
+
+                let proc = Process()
+                proc.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+                if displays.count > 1 {
+                    proc.arguments = ["-x", "-t", "jpg", "-D", String(target.index), tmpURL.path]
+                } else {
+                    proc.arguments = ["-x", "-t", "jpg", "-m", tmpURL.path]
+                }
+
+                do {
+                    try proc.run()
+                    proc.waitUntilExit()
+                } catch {
+                    completion(nil)
+                    return
+                }
+
+                defer {
+                    try? FileManager.default.removeItem(at: tmpURL)
+                }
+
+                guard proc.terminationStatus == 0,
+                      let rawData = try? Data(contentsOf: tmpURL),
+                      let image = NSImage(data: rawData) else {
+                    completion(nil)
+                    return
+                }
+
+                resizedData = self.resizeAndCompress(image: image, maxWidth: 1280, quality: 0.75) ?? rawData
+            }
+
+            guard let finalData = resizedData else {
                 completion(nil)
                 return
             }
 
-            defer {
-                try? FileManager.default.removeItem(at: tmpURL)
-            }
-
-            guard proc.terminationStatus == 0,
-                  let rawData = try? Data(contentsOf: tmpURL),
-                  let image = NSImage(data: rawData) else {
-                completion(nil)
-                return
-            }
-
-            let resizedData = self.resizeAndCompress(image: image, maxWidth: 1280, quality: 0.75) ?? rawData
-            let hash = self.fnv1a64Hex(data: resizedData)
+            let hash = self.fnv1a64Hex(data: finalData)
             let winInfo = self.axSensor.activeWindowInfo()
 
             completion(CapturedFrame(
-                base64Jpeg: resizedData.base64EncodedString(),
+                base64Jpeg: finalData.base64EncodedString(),
                 frameHash: hash,
                 activeApp: winInfo.appName,
                 windowId: winInfo.windowId,
@@ -122,6 +150,49 @@ final class ScreenSensor {
                 displays: displays
             ))
         }
+    }
+
+    private func resizeAndCompressImageIO(cgImage: CGImage, maxWidth: CGFloat, quality: Double) -> Data? {
+        let srcW = CGFloat(cgImage.width)
+        let srcH = CGFloat(cgImage.height)
+        guard srcW > 0, srcH > 0 else { return nil }
+
+        let targetW: Int
+        let targetH: Int
+        if srcW > maxWidth {
+            let ratio = maxWidth / srcW
+            targetW = Int(round(maxWidth))
+            targetH = max(1, Int(round(srcH * ratio)))
+        } else {
+            targetW = Int(srcW)
+            targetH = Int(srcH)
+        }
+
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        guard let ctx = CGContext(
+            data: nil,
+            width: targetW,
+            height: targetH,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else {
+            return nil
+        }
+
+        ctx.interpolationQuality = .medium
+        ctx.draw(cgImage, in: CGRect(x: 0, y: 0, width: targetW, height: targetH))
+
+        guard let scaled = ctx.makeImage() else { return nil }
+        let outData = NSMutableData()
+        guard let dest = CGImageDestinationCreateWithData(outData, "public.jpeg" as CFString, 1, nil) else {
+            return nil
+        }
+        let props: [CFString: Any] = [kCGImageDestinationLossyCompressionQuality: quality]
+        CGImageDestinationAddImage(dest, scaled, props as CFDictionary)
+        guard CGImageDestinationFinalize(dest) else { return nil }
+        return outData as Data
     }
 
     private func resizeAndCompress(image: NSImage, maxWidth: CGFloat, quality: Double) -> Data? {

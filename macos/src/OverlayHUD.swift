@@ -183,6 +183,61 @@ final class OverlayView: NSView {
         default:
             return
         }
+
+        if let rawLabel = shape.label?.trimmingCharacters(in: .whitespacesAndNewlines), !rawLabel.isEmpty {
+            let anchor: CGPoint
+            switch shape.kind {
+            case "rect":
+                let x = shape.x ?? 0
+                let y = shape.y ?? 0
+                let w = max(12, shape.width ?? 60)
+                anchor = CGPoint(x: x + w / 2, y: max(18, y - 24))
+            case "circle":
+                let x = shape.x ?? 0
+                let y = shape.y ?? 0
+                let r = max(8, shape.radius ?? 36)
+                anchor = CGPoint(x: x, y: max(18, y - r - 24))
+            case "arrow":
+                let x1 = shape.x1 ?? 0
+                let y1 = shape.y1 ?? 0
+                anchor = CGPoint(x: x1, y: max(18, y1 - 22))
+            case "polyline":
+                let first = shape.points?.first ?? Point2D(x: 0, y: 0)
+                anchor = CGPoint(x: first.x, y: max(18, first.y - 22))
+            default:
+                return
+            }
+            drawLabelPill(text: rawLabel, centeredAt: anchor, accent: color)
+        }
+    }
+
+    private func drawLabelPill(text: String, centeredAt anchor: CGPoint, accent: NSColor) {
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: 12.5, weight: .semibold),
+            .foregroundColor: NSColor.white
+        ]
+        let nsText = text as NSString
+        let size = nsText.size(withAttributes: attrs)
+        let padX: CGFloat = 10
+        let padY: CGFloat = 5
+        let pillW = ceil(size.width) + padX * 2
+        let pillH = ceil(size.height) + padY * 2
+        let pillRect = CGRect(
+            x: max(6, min(bounds.width - pillW - 6, anchor.x - pillW / 2)),
+            y: max(6, min(bounds.height - pillH - 6, anchor.y - pillH / 2)),
+            width: pillW,
+            height: pillH
+        )
+        let pillPath = NSBezierPath(roundedRect: pillRect, xRadius: pillH / 2, yRadius: pillH / 2)
+        NSColor(calibratedRed: 0.06, green: 0.09, blue: 0.16, alpha: 0.88).setFill()
+        pillPath.fill()
+        accent.withAlphaComponent(0.75).setStroke()
+        pillPath.lineWidth = 1.25
+        pillPath.stroke()
+        nsText.draw(
+            at: CGPoint(x: pillRect.minX + padX, y: pillRect.minY + padY),
+            withAttributes: attrs
+        )
     }
 }
 
@@ -276,6 +331,13 @@ final class OverlayHUD {
                 )
             }
             self.overlayView.annotations = mapped
+            self.overlayView.needsDisplay = true
+        }
+    }
+
+    func clearClickTarget() {
+        DispatchQueue.main.async {
+            self.overlayView.targetRect = nil
             self.overlayView.needsDisplay = true
         }
     }

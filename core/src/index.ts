@@ -467,6 +467,27 @@ export function startSoftdiveServer(
         return jsonCors(await latestSession.mcpDomAct(body));
       }
 
+      if (url.pathname === "/mcp/annotate" && req.method === "POST") {
+        if (!latestSession) {
+          return jsonCors({ ok: false, error: "no_shell_connected" }, { status: 409 });
+        }
+        let body: {
+          shapes?: Array<Record<string, unknown>>;
+          display?: number;
+        } = {};
+        try {
+          body = (await req.json()) as typeof body;
+        } catch {
+          return jsonCors({ ok: false, error: "invalid_json" }, { status: 400 });
+        }
+        return jsonCors(
+          latestSession.mcpAnnotateScreen(
+            body.shapes ?? [],
+            typeof body.display === "number" ? body.display : undefined,
+          ),
+        );
+      }
+
       if (url.pathname === "/trigger" && req.method === "POST") {
         if (!latestSession) {
           return Response.json(
@@ -607,6 +628,9 @@ export function startSoftdiveServer(
           domBridge,
           isHybridDomEnabled: () => hybridDomEnabled,
           getActiveActionSelection: () => providerManager.getSelection(),
+          runAcpDirectTask: async ({ model, effort, signal }) => {
+            return await cliRunner.startAgyDirectSession(model, effort, signal);
+          },
           runExternalTask: async ({
             provider: cliProvider,
             model,

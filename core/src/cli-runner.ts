@@ -14,7 +14,7 @@ import {
 } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
-import { AgyAcpClient } from "./acp-client.ts";
+import { AgyAcpClient, type AcpLiveSession } from "./acp-client.ts";
 import type { SoftdiveConfig } from "./config.ts";
 
 export type ActionProviderId = "antigravity" | "claude";
@@ -136,17 +136,40 @@ export const SOFTDIVE_CLI_SYSTEM_PROMPT = [
   "- `softdive.screen_observe`: `{ preferDom?: boolean, display?: number }` — captures current macOS screen (1-based `display` for multi-monitor) and optional browser DOM snapshot.",
   "- `softdive.screen_act`: `{ display?: number, skip_screenshot?: boolean, actions: Array<{ action: 'click'|'double_click'|'right_click'|'move'|'drag'|'draw_path'|'type'|'key_combo'|'scroll'|'wait', x?: number, y?: number, end_x?: number, end_y?: number, points?: Array<{x:number,y:number}>, text?: string, press_enter?: boolean, clear_before_typing?: boolean, keys?: string, direction?: 'up'|'down'|'left'|'right', amount?: number, duration_ms?: number, risk?: 'safe'|'irreversible', risk_reason?: string }> }` — coordinates are normalized 0..1000. Set `skip_screenshot: true` on intermediate batches to avoid redundant captures; omit/false on the final step to verify.",
   "- `softdive.browser_dom_act`: `{ mode?: 'snapshot'|'act', actions?: Array<{ op: 'click'|'fill'|'select'|'press'|'goto'|'scroll'|'scroll_collect'|'wait'|'wait_for', ref?: string, value?: string, key?: string, url?: string, direction?: 'down'|'up', amount?: number, durationMs?: number, matchText?: string, matchRole?: 'input'|'search'|'button'|'link'|'select'|'any', times?: number, timeoutMs?: number, intent: string }>, risk?: 'safe'|'irreversible', risk_reason?: string }` — fastest zero-screenshot control on web pages.",
+  "- `softdive.screen_annotate`: `{ display?: number, shapes: Array<{ kind: 'rect'|'circle'|'arrow'|'polyline', x?: number, y?: number, width?: number, height?: number, radius?: number, x1?: number, y1?: number, x2?: number, y2?: number, points?: Array<{x:number,y:number}>, label?: string, color?: string }> }` — draws persistent visual guide overlays (rect/circle/arrow/polyline + Korean label) without clicking.",
   "",
   "Rules:",
   "- Act immediately and concisely; do NOT write verbose narration or filler.",
   "- If an initial screenshot is already attached to the prompt, act right away without calling `screen_observe` first.",
   "- Prefer `browser_dom_act` on web pages to stay fast and conserve quota.",
+  "- Use `screen_annotate` when the user asks to point out, highlight, or show where something is without clicking.",
   "- Batch multiple consecutive steps in a single `screen_act` or `browser_dom_act` call when predictable.",
   "- For curves, circles, arcs, or multi-segment strokes, use `screen_act` `action='draw_path'` with `points=[{x,y},...]` (up to 32 points per stroke) instead of short straight drags. Batch intermediate strokes with `skip_screenshot: true` and inspect after major phases to refine proportions and details.",
   "- When multiple displays are listed, pass `display=1|2|...` to view or act on a specific monitor.",
   "- If any tool response includes '[사용자 실시간 수정 지시]', immediately apply that new user instruction from the current screen without repeating prior steps.",
   "- Set `risk='irreversible'` and a brief Korean `risk_reason` before payment, deletion, or final submission.",
   "- Always verify the requested outcome actually took effect on screen before declaring completion, then reply with a single short Korean confirmation line.",
+].join("\n");
+
+export const SOFTDIVE_ACP_DIRECT_SYSTEM_PROMPT = [
+  "You control the user's macOS desktop directly through Softdive's JSON protocol.",
+  "CRITICAL: Do NOT call ANY tools (`read_file`, `run_command`, `screen_*`, etc.). Every screenshot is attached directly inline in the user message.",
+  "Respond with EXACTLY ONE raw JSON object (no markdown prose outside JSON):",
+  "- Act: `{\"actions\":[{\"action\":\"click|double_click|right_click|move|drag|draw_path|type|key_combo|scroll|wait\",\"x\":500,\"y\":300,\"end_x\":...,\"end_y\":...,\"points\":[{\"x\":...,\"y\":...}],\"text\":\"...\",\"press_enter\":true,\"clear_before_typing\":true,\"keys\":\"Return|Command+L\",\"direction\":\"up|down|left|right\",\"amount\":5,\"duration_ms\":500,\"intent\":\"짧은 한국어 설명\",\"risk\":\"safe|irreversible\",\"risk_reason\":\"...\"}],\"display\":1,\"skip_screenshot\":false}`",
+  "- Observe (switch display or read browser DOM): `{\"observe\":{\"preferDom\":false,\"display\":1}}`",
+  "- Browser DOM (fastest zero-screenshot web control): `{\"dom\":{\"mode\":\"snapshot|act\",\"actions\":[{\"op\":\"click|fill|select|press|goto|scroll|scroll_collect|wait|wait_for\",\"ref\":\"...\",\"value\":\"...\",\"key\":\"...\",\"url\":\"...\",\"intent\":\"...\"}],\"risk\":\"safe|irreversible\",\"risk_reason\":\"...\"}}`",
+  "- Visual guide annotation (highlight without clicking): `{\"annotate\":[{\"kind\":\"rect|circle|arrow|polyline\",\"x\":500,\"y\":300,\"width\":80,\"height\":40,\"radius\":30,\"x1\":...,\"y1\":...,\"x2\":...,\"y2\":...,\"points\":[{\"x\":...,\"y\":...}],\"label\":\"짧은 한국어 라벨\",\"color\":\"#2DD4BF\"}],\"display\":1,\"done\":true,\"summary\":\"표시 완료 요약\"}`",
+  "- Complete: `{\"done\":true,\"summary\":\"한 줄 한국어 완료 요약\"}`",
+  "",
+  "Rules:",
+  "- All coordinates are normalized 0..1000 relative to the attached display.",
+  "- Output actions immediately from the inline screenshot; never narrate.",
+  "- Batch predictable consecutive actions inside one `actions` array.",
+  "- For curves/circles/arcs, use `action:\"draw_path\"` with `points` (up to 32 points). Set `skip_screenshot:true` only for intermediate blind strokes; keep false/omitted when you need to inspect the result.",
+  "- When the user asks to point at or explain where something is without clicking, use `annotate`.",
+  "- If a turn includes '[사용자 실시간 수정 지시]', immediately follow that new instruction from the current attached screenshot.",
+  "- Set `risk:\"irreversible\"` and a brief Korean `risk_reason` before payment, deletion, or final submission.",
+  "- Always verify completion from the latest attached screenshot before returning `{\"done\":true,...}`.",
 ].join("\n");
 
 const DEFAULT_SELECTION: ProviderSelection = {
@@ -635,7 +658,7 @@ export class ProviderManager {
       writeFileSync(agySettingsPath, JSON.stringify({ agentMode: "auto" }, null, 2) + "\n", "utf8");
     }
 
-    writeFileSync(join(this.workspaceDir, "AGENTS.md"), SOFTDIVE_CLI_SYSTEM_PROMPT + "\n", "utf8");
+    writeFileSync(join(this.workspaceDir, "AGENTS.md"), SOFTDIVE_ACP_DIRECT_SYSTEM_PROMPT + "\n", "utf8");
     writeFileSync(join(this.workspaceDir, "CLAUDE.md"), SOFTDIVE_CLI_SYSTEM_PROMPT + "\n", "utf8");
   }
 
@@ -1260,7 +1283,7 @@ export class CliTaskRunner {
       agyHome: this.manager.agyHome,
       workspaceDir: this.manager.agyWorkspace,
       maxWarmAgeMs: this.maxWarmAgeMs,
-      getMcpServers: () => this.readAgyMcpServers(),
+      getMcpServers: () => [],
       onSessionConsumed: () => {
         if (!this.disposed) {
           this.replenishActivePrimary();
@@ -1530,6 +1553,37 @@ export class CliTaskRunner {
     } catch {
       // Ignore
     }
+  }
+
+  public async startAgyDirectSession(
+    model: string,
+    effort: ReasoningEffort = "medium",
+    signal: AbortSignal,
+  ): Promise<{ session: AcpLiveSession; modelLabel: string; cleanup: () => void }> {
+    if (!this.manager.getAgyBinary()) {
+      throw new Error("Antigravity CLI(agy)가 설치되어 있지 않습니다.");
+    }
+    mkdirSync(this.manager.agyWorkspace, { recursive: true });
+    const invocation = resolveCliModelInvocation("antigravity", model, effort);
+    const modelLabel = resolveProviderLabel("antigravity", model, effort);
+    const session = await this.acpClient.startSession({
+      modelId: invocation.modelArg,
+      signal,
+    });
+    let cleaned = false;
+    return {
+      session,
+      modelLabel,
+      cleanup: () => {
+        if (cleaned) return;
+        cleaned = true;
+        session.close();
+        void this.pruneSessionLogs("antigravity");
+        if (!this.disposed && !this.isStandbyMatchingPrimary()) {
+          this.replenishActivePrimary();
+        }
+      },
+    };
   }
 
   public async runTask(opts: {

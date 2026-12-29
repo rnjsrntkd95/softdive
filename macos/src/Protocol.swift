@@ -112,6 +112,20 @@ struct ScreenshotResultPayload: Encodable {
     let displays: [DisplayInfo]?
 }
 
+struct PreCaptureFramePayload: Encodable {
+    let type = "pre_capture_frame"
+    let base64Jpeg: String
+    let frameHash: String
+    let activeApp: String
+    let windowId: String
+    let screenWidth: Int
+    let screenHeight: Int
+    let displayIndex: Int?
+    let originX: Int?
+    let originY: Int?
+    let displays: [DisplayInfo]?
+}
+
 struct AXInspectResultPayload: Encodable {
     let type = "ax_inspect_result"
     let requestId: String

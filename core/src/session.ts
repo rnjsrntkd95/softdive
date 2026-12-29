@@ -10,11 +10,13 @@ import {
   type DomBridge,
   type DomMatchRole,
 } from "./dom.ts";
-import type {
-  ActionProviderId,
-  ProviderSelection,
-  ReasoningEffort,
+import {
+  SOFTDIVE_ACP_DIRECT_SYSTEM_PROMPT,
+  type ActionProviderId,
+  type ProviderSelection,
+  type ReasoningEffort,
 } from "./cli-runner.ts";
+import type { AcpLiveSession } from "./acp-client.ts";
 import {
   defaultStepTimeoutForThinking,
   shortModelName,
@@ -118,6 +120,170 @@ function describeMcpActionCaption(action: string, intent?: string): string {
   }
 }
 
+export type AcpDirectTurn =
+  | {
+      kind: "done";
+      summary: string;
+      annotate?: Array<Record<string, unknown>>;
+      display?: number;
+    }
+  | {
+      kind: "actions";
+      actions: Array<Record<string, unknown>>;
+      display?: number;
+      skipScreenshot?: boolean;
+      annotate?: Array<Record<string, unknown>>;
+    }
+  | {
+      kind: "observe";
+      preferDom?: boolean;
+      display?: number;
+    }
+  | {
+      kind: "dom";
+      mode: "snapshot" | "act";
+      actions?: DomAction[];
+      risk?: string;
+      riskReason?: string;
+    }
+  | {
+      kind: "annotate";
+      shapes: Array<Record<string, unknown>>;
+      display?: number;
+      done?: boolean;
+      summary?: string;
+    }
+  | {
+      kind: "plain_done";
+      summary: string;
+    }
+  | {
+      kind: "invalid";
+      raw: string;
+    };
+
+function extractFirstJsonObject(text: string): string | null {
+  const start = text.indexOf("{");
+  if (start < 0) return null;
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+  for (let i = start; i < text.length; i++) {
+    const ch = text[i]!;
+    if (inString) {
+      if (escaped) {
+        escaped = false;
+      } else if (ch === "\\") {
+        escaped = true;
+      } else if (ch === '"') {
+        inString = false;
+      }
+      continue;
+    }
+    if (ch === '"') {
+      inString = true;
+    } else if (ch === "{") {
+      depth += 1;
+    } else if (ch === "}") {
+      depth -= 1;
+      if (depth === 0) {
+        return text.slice(start, i + 1);
+      }
+    }
+  }
+  return null;
+}
+
+export function parseAcpDirectTurn(rawText: string): AcpDirectTurn {
+  let cleaned = rawText.trim();
+  const fenceMatch = cleaned.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  if (fenceMatch) {
+    cleaned = fenceMatch[1]!.trim();
+  }
+  if (!cleaned) {
+    return { kind: "done", summary: "완료되었습니다." };
+  }
+  if (!cleaned.includes("{")) {
+    return { kind: "plain_done", summary: cleaned };
+  }
+  const candidate = extractFirstJsonObject(cleaned);
+  if (!candidate) {
+    return { kind: "invalid", raw: rawText };
+  }
+  let obj: Record<string, unknown>;
+  try {
+    const parsed = JSON.parse(candidate);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return { kind: "invalid", raw: rawText };
+    }
+    obj = parsed as Record<string, unknown>;
+  } catch {
+    return { kind: "invalid", raw: rawText };
+  }
+
+  const display = typeof obj.display === "number" ? obj.display : undefined;
+  const annotateArr = Array.isArray(obj.annotate)
+    ? (obj.annotate.filter((s) => s && typeof s === "object") as Array<Record<string, unknown>>)
+    : undefined;
+
+  if (Array.isArray(obj.actions) && obj.actions.length > 0) {
+    return {
+      kind: "actions",
+      actions: obj.actions.filter((a) => a && typeof a === "object") as Array<Record<string, unknown>>,
+      display,
+      skipScreenshot: Boolean(obj.skip_screenshot ?? obj.skipScreenshot),
+      ...(annotateArr && annotateArr.length > 0 ? { annotate: annotateArr } : {}),
+    };
+  }
+
+  if (obj.observe && typeof obj.observe === "object") {
+    const obs = obj.observe as Record<string, unknown>;
+    return {
+      kind: "observe",
+      preferDom: Boolean(obs.preferDom),
+      display: typeof obs.display === "number" ? obs.display : display,
+    };
+  }
+  if (obj.observe === true) {
+    return { kind: "observe", display };
+  }
+
+  if (obj.dom && typeof obj.dom === "object") {
+    const dom = obj.dom as Record<string, unknown>;
+    const mode =
+      dom.mode === "act" && Array.isArray(dom.actions) && dom.actions.length > 0
+        ? "act"
+        : "snapshot";
+    return {
+      kind: "dom",
+      mode,
+      actions: Array.isArray(dom.actions) ? (dom.actions as DomAction[]) : undefined,
+      risk: typeof dom.risk === "string" ? dom.risk : undefined,
+      riskReason: typeof dom.risk_reason === "string" ? dom.risk_reason : undefined,
+    };
+  }
+
+  if (annotateArr && annotateArr.length > 0) {
+    return {
+      kind: "annotate",
+      shapes: annotateArr,
+      display,
+      done: Boolean(obj.done),
+      summary: typeof obj.summary === "string" ? obj.summary.trim() : undefined,
+    };
+  }
+
+  if (obj.done === true || typeof obj.summary === "string") {
+    return {
+      kind: "done",
+      summary: typeof obj.summary === "string" && obj.summary.trim() ? obj.summary.trim() : "완료되었습니다.",
+      display,
+    };
+  }
+
+  return { kind: "invalid", raw: rawText };
+}
+
 export function buildCliTaskPrompt(opts: {
   originalPrompt: string;
   recentContext?: string;
@@ -214,6 +380,12 @@ export class TaskSession {
   private readonly domBridge?: DomBridge;
   private readonly isHybridDomEnabled: () => boolean;
   private readonly getActiveActionSelection?: () => ProviderSelection;
+  private readonly runAcpDirectTask?: (opts: {
+    taskId: string;
+    model: string;
+    effort: ReasoningEffort;
+    signal: AbortSignal;
+  }) => Promise<{ session: AcpLiveSession; modelLabel: string; cleanup: () => void }>;
   private readonly runExternalTask?: (opts: {
     taskId: string;
     provider: ActionProviderId;
@@ -232,6 +404,11 @@ export class TaskSession {
     executedActions: string[];
     steeredApproval: boolean;
     deliveredSteers: string[];
+    hasAnnotations: boolean;
+  } | null = null;
+  private preCapturedFrame: {
+    frame: Extract<ShellToCoreMessage, { type: "screenshot_result" }>;
+    capturedAt: number;
   } | null = null;
   private onTaskEvent?: (evt: TaskEvent) => void;
 
@@ -303,6 +480,12 @@ export class TaskSession {
     domBridge?: DomBridge;
     isHybridDomEnabled?: () => boolean;
     getActiveActionSelection?: () => ProviderSelection;
+    runAcpDirectTask?: (opts: {
+      taskId: string;
+      model: string;
+      effort: ReasoningEffort;
+      signal: AbortSignal;
+    }) => Promise<{ session: AcpLiveSession; modelLabel: string; cleanup: () => void }>;
     runExternalTask?: (opts: {
       taskId: string;
       provider: ActionProviderId;
@@ -323,6 +506,7 @@ export class TaskSession {
     this.isHybridDomEnabled =
       options.isHybridDomEnabled ?? (() => this.config.hybridDomEnabled);
     this.getActiveActionSelection = options.getActiveActionSelection;
+    this.runAcpDirectTask = options.runAcpDirectTask;
     this.runExternalTask = options.runExternalTask;
     this.onTaskEvent = options.onTaskEvent;
     this.router = new ModelRouter(
@@ -614,6 +798,27 @@ export class TaskSession {
       case "screenshot_result":
         this.resolvePending(this.pendingScreenshots, msg.requestId, msg);
         break;
+      case "pre_capture_frame":
+        if (msg.base64Jpeg && msg.activeApp.toLowerCase() !== "loginwindow") {
+          this.preCapturedFrame = {
+            frame: {
+              type: "screenshot_result",
+              requestId: "pre-capture",
+              base64Jpeg: msg.base64Jpeg,
+              frameHash: msg.frameHash,
+              activeApp: msg.activeApp,
+              windowId: msg.windowId,
+              screenWidth: msg.screenWidth,
+              screenHeight: msg.screenHeight,
+              displayIndex: msg.displayIndex,
+              originX: msg.originX,
+              originY: msg.originY,
+              displays: msg.displays,
+            },
+            capturedAt: Date.now(),
+          };
+        }
+        break;
       case "ax_inspect_result":
         this.resolvePending(this.pendingAX, msg.requestId, msg);
         break;
@@ -718,6 +923,37 @@ export class TaskSession {
       }, timeoutMs);
       map.set(requestId, { resolve, reject, timer });
     });
+  }
+
+  private consumePreCapturedScreenshot(maxAgeMs = 2_500) {
+    const cached = this.preCapturedFrame;
+    this.preCapturedFrame = null;
+    if (!cached) return null;
+    if (Date.now() - cached.capturedAt > maxAgeMs) return null;
+    const res = cached.frame;
+    this.updateScreenInfo(res.screenWidth, res.screenHeight);
+    if (Array.isArray(res.displays) && res.displays.length > 0) {
+      this.knownDisplays = res.displays;
+    }
+    const idx = typeof res.displayIndex === "number" ? res.displayIndex : this.activeDisplay.index;
+    const matched = this.knownDisplays.find((d) => d.index === idx);
+    this.activeDisplay = {
+      index: idx,
+      width: res.screenWidth > 0 ? res.screenWidth : matched?.width ?? this.screenWidth,
+      height: res.screenHeight > 0 ? res.screenHeight : matched?.height ?? this.screenHeight,
+      originX: typeof res.originX === "number" ? res.originX : matched?.originX ?? 0,
+      originY: typeof res.originY === "number" ? res.originY : matched?.originY ?? 0,
+      isMain: matched ? matched.isMain : idx === 1,
+    };
+    this.lastShot = {
+      base64Jpeg: res.base64Jpeg,
+      activeApp: res.activeApp,
+      screenWidth: res.screenWidth,
+      screenHeight: res.screenHeight,
+      capturedAt: cached.capturedAt,
+    };
+    console.log(`[Softdive] pre-capture-hit age=${Date.now() - cached.capturedAt}ms app="${res.activeApp}"`);
+    return res;
   }
 
   private async captureScreenshot(display?: number, timeoutMs = 15_000) {
@@ -1111,7 +1347,7 @@ export class TaskSession {
     }
 
     const activeSelection = this.getActiveActionSelection?.();
-    if (!this.config.mockMode && activeSelection && this.runExternalTask) {
+    if (!this.config.mockMode && activeSelection && (this.runAcpDirectTask || this.runExternalTask)) {
       await this.startExternalCliTask(taskId, prompt, activeSelection);
       return;
     }
@@ -2752,6 +2988,7 @@ export class TaskSession {
       executedActions: [] as string[],
       steeredApproval: false,
       deliveredSteers: [],
+      hasAnnotations: false,
     };
     this.cliMcpState = mcpState;
 
@@ -2801,84 +3038,271 @@ export class TaskSession {
       const maxPasses = 12;
       let finalOutcome: { summary: string; modelLabel: string } | null = null;
 
-      let initialScreenshotBase64: string | undefined;
-      let initialScreenMeta = "";
-      if (selection.actionProvider === "antigravity") {
-        try {
-          const initialShot = await this.captureScreenshot(undefined, 2_000);
-          if (initialShot.base64Jpeg) {
-            initialScreenshotBase64 = initialShot.base64Jpeg;
-            const listStr =
-              this.knownDisplays.length > 1
-                ? ` | Displays: ${this.knownDisplays.map((d) => `[${d.index}] ${d.width}x${d.height} @ ${d.originX},${d.originY}${d.isMain ? " (main)" : ""}`).join(", ")}`
-                : "";
-            initialScreenMeta = `\n[초기 화면 첨부됨: Active app=${initialShot.activeApp} | Display=#${this.activeDisplay.index} (${this.activeDisplay.width}x${this.activeDisplay.height} @ ${this.activeDisplay.originX},${this.activeDisplay.originY})${listStr}] — 첫 화면이 이미 첨부되어 있으므로 screen_observe 없이 바로 조작할 수 있습니다.`;
+      const formatDisplayMeta = (activeApp?: string) => {
+        const listStr =
+          this.knownDisplays.length > 1
+            ? ` | Displays: ${this.knownDisplays.map((d) => `[${d.index}] ${d.width}x${d.height} @ ${d.originX},${d.originY}${d.isMain ? " (main)" : ""}`).join(", ")}`
+            : "";
+        return `[Active app=${activeApp ?? "unknown"} | Display=#${this.activeDisplay.index} (${this.activeDisplay.width}x${this.activeDisplay.height} @ ${this.activeDisplay.originX},${this.activeDisplay.originY})${listStr}]`;
+      };
+
+      const useDirectAcp =
+        selection.actionProvider === "antigravity" && Boolean(this.runAcpDirectTask);
+
+      if (useDirectAcp) {
+        let initialShot: Extract<ShellToCoreMessage, { type: "screenshot_result" }> | null =
+          this.consumePreCapturedScreenshot(2_500);
+        if (!initialShot) {
+          try {
+            initialShot = await this.captureScreenshot(undefined, 2_000);
+          } catch {
+            initialShot = null;
           }
-        } catch {
-          // Graceful fallback: model can call screen_observe manually
-        }
-      }
-
-      while (passCount < maxPasses) {
-        if (this.pendingSteering.length > 0) {
-          appliedSteers.push(...this.pendingSteering.splice(0));
         }
 
-        const basePrompt = buildCliTaskPrompt({
-          originalPrompt: prompt,
-          recentContext,
-          executedActions: passCount > 0 ? mcpState.executedActions : undefined,
-          steeringInstructions: appliedSteers,
-        });
-        const passPrompt =
-          passCount === 0 && initialScreenMeta
-            ? `${basePrompt}${initialScreenMeta}`
-            : basePrompt;
-        const passInitialShot = passCount === 0 ? initialScreenshotBase64 : undefined;
-        passCount += 1;
-
-        const passOutcome = await this.runExternalTask!({
+        const acp = await this.runAcpDirectTask!({
           taskId,
-          provider: selection.actionProvider,
           model: selection.actionModel,
           effort: selection.actionEffort,
-          prompt: passPrompt,
-          initialScreenshotBase64: passInitialShot,
           signal: outerCtrl.signal,
         });
 
-        // Wait for any in-flight MCP screen/DOM op before checking late steering or exiting
-        await this.waitForInFlightMcpOps();
+        try {
+          let turn = 0;
+          const maxTurns = 40;
+          let invalidRetries = 0;
+          let nextImage: string | undefined = initialShot?.base64Jpeg || undefined;
+          const baseTaskPrompt = buildCliTaskPrompt({
+            originalPrompt: prompt,
+            recentContext,
+          });
+          let nextText = `${SOFTDIVE_ACP_DIRECT_SYSTEM_PROMPT}\n\n${baseTaskPrompt}\n${formatDisplayMeta(initialShot?.activeApp)}`;
 
-        if (this.aborted || outerCtrl.signal.aborted) {
-          emitStopped();
-          return;
+          while (turn < maxTurns) {
+            if (this.aborted || outerCtrl.signal.aborted) {
+              emitStopped();
+              return;
+            }
+            if (this.pendingSteering.length > 0 && turn > 0) {
+              const steerNote = this.drainPendingSteeringNote();
+              if (steerNote) {
+                nextText = `${nextText}\n\n${steerNote}`;
+              }
+            }
+
+            turn += 1;
+            const reply = await acp.session.sendTurn(
+              {
+                text: nextText,
+                imageBase64: nextImage,
+                imageMimeType: "image/jpeg",
+              },
+              outerCtrl.signal,
+            );
+            await this.waitForInFlightMcpOps();
+            if (this.aborted || outerCtrl.signal.aborted) {
+              emitStopped();
+              return;
+            }
+
+            const parsed = parseAcpDirectTurn(reply);
+
+            if (parsed.kind === "invalid") {
+              invalidRetries += 1;
+              if (invalidRetries <= 2) {
+                nextImage = undefined;
+                nextText =
+                  "Invalid JSON response. Do NOT call tools or add commentary. Reply with EXACTLY ONE valid JSON object (`actions`, `observe`, `dom`, `annotate`, or `done`).";
+                continue;
+              }
+              finalOutcome = {
+                summary: truncateInline(reply, 140) || "완료되었습니다.",
+                modelLabel: acp.modelLabel,
+              };
+              break;
+            }
+            invalidRetries = 0;
+
+            if (parsed.kind === "annotate") {
+              const ann = this.mcpAnnotateScreen(parsed.shapes, parsed.display);
+              if (parsed.done) {
+                if (this.pendingSteering.length > 0) {
+                  const fresh = await this.captureScreenshot(this.activeDisplay.index, 2_000).catch(() => null);
+                  nextImage = fresh?.base64Jpeg || undefined;
+                  nextText = `${ann.summary}\n${formatDisplayMeta(fresh?.activeApp)}\n\n${this.drainPendingSteeringNote() ?? ""}`;
+                  continue;
+                }
+                finalOutcome = {
+                  summary: parsed.summary || ann.summary || "화면에 표시했습니다.",
+                  modelLabel: acp.modelLabel,
+                };
+                break;
+              }
+              nextImage = undefined;
+              nextText = `${ann.summary}${ann.steeringNote ? `\n\n${ann.steeringNote}` : ""}`;
+              continue;
+            }
+
+            if (parsed.kind === "done" || parsed.kind === "plain_done") {
+              if (this.pendingSteering.length > 0) {
+                const steerNote = this.drainPendingSteeringNote();
+                const fresh = await this.captureScreenshot(this.activeDisplay.index, 2_000).catch(() => null);
+                nextImage = fresh?.base64Jpeg || undefined;
+                nextText = `Previous turn finished, but user sent a follow-up steering instruction.\n${formatDisplayMeta(fresh?.activeApp)}\n\n${steerNote ?? ""}`;
+                continue;
+              }
+              finalOutcome = {
+                summary: parsed.summary || "완료되었습니다.",
+                modelLabel: acp.modelLabel,
+              };
+              break;
+            }
+
+            if (parsed.kind === "actions") {
+              if (parsed.annotate && parsed.annotate.length > 0) {
+                this.mcpAnnotateScreen(parsed.annotate, parsed.display);
+              }
+              const res = await this.mcpExecuteActionBatch(
+                parsed.actions,
+                parsed.display,
+                Boolean(parsed.skipScreenshot),
+              );
+              if (this.aborted || outerCtrl.signal.aborted) {
+                emitStopped();
+                return;
+              }
+              nextImage = res.base64Jpeg || undefined;
+              const lines = [
+                res.ok ? res.summary : `ERROR: ${res.error || res.summary}`,
+                formatDisplayMeta(res.activeApp),
+              ];
+              if (res.steeringNote) lines.push("", res.steeringNote);
+              nextText = lines.join("\n");
+              continue;
+            }
+
+            if (parsed.kind === "observe") {
+              const res = await this.mcpObserveScreen(Boolean(parsed.preferDom), parsed.display);
+              if (this.aborted || outerCtrl.signal.aborted) {
+                emitStopped();
+                return;
+              }
+              nextImage = res.base64Jpeg || undefined;
+              const lines = [formatDisplayMeta(res.activeApp)];
+              if (res.domText) lines.push(res.domText);
+              if (!res.ok && res.error) lines.unshift(`ERROR: ${res.error}`);
+              if (res.steeringNote) lines.push("", res.steeringNote);
+              nextText = lines.join("\n");
+              continue;
+            }
+
+            if (parsed.kind === "dom") {
+              const res = await this.mcpDomAct({
+                mode: parsed.mode,
+                actions: parsed.actions,
+                risk: parsed.risk,
+                riskReason: parsed.riskReason,
+              });
+              if (this.aborted || outerCtrl.signal.aborted) {
+                emitStopped();
+                return;
+              }
+              nextImage = undefined;
+              const parts: string[] = [];
+              if (!res.ok && res.error) parts.push(`ERROR: ${res.error}`);
+              if (res.summary) parts.push(res.summary);
+              if (res.collectedText) parts.push(`[collected]\n${res.collectedText}`);
+              if (res.domText) parts.push(res.domText);
+              if (res.steeringNote) parts.push(res.steeringNote);
+              nextText = parts.join("\n\n") || "ok";
+              continue;
+            }
+          }
+
+          if (!finalOutcome) {
+            finalOutcome = {
+              summary: "최대 단계 수에 도달해 작업을 마쳤습니다.",
+              modelLabel: acp.modelLabel,
+            };
+          }
+        } finally {
+          acp.cleanup();
+        }
+      } else {
+        let initialScreenshotBase64: string | undefined;
+        let initialScreenMeta = "";
+        if (selection.actionProvider === "antigravity") {
+          const cached = this.consumePreCapturedScreenshot(2_500);
+          const initialShot =
+            cached ??
+            (await this.captureScreenshot(undefined, 2_000).catch(() => null));
+          if (initialShot?.base64Jpeg) {
+            initialScreenshotBase64 = initialShot.base64Jpeg;
+            initialScreenMeta = `\n[초기 화면 첨부됨: ${formatDisplayMeta(initialShot.activeApp)}] — 첫 화면이 이미 첨부되어 있으므로 screen_observe 없이 바로 조작할 수 있습니다.`;
+          }
         }
 
-        // Only restart if steering arrived AFTER the last MCP tool call (undelivered)
-        if (this.pendingSteering.length > 0) {
-          const lateSteers = this.pendingSteering.splice(0);
-          appliedSteers.push(...lateSteers);
-          mcpState.deliveredSteers.push(...lateSteers);
-          mcpState.unchangedCount = 0;
-          mcpState.failedCount = 0;
-          console.log(
-            `[Softdive] cli-late-steer task=${taskId} model=${primaryLabel} actions=${mcpState.executedActions.length} steers=${appliedSteers.length}`,
-          );
-          this.emitStatus(
-            "running",
-            primaryLabel,
-            mcpState.executedActions.length,
-            "실시간 지시 반영 중",
-          );
-          continue;
-        }
+        while (passCount < maxPasses) {
+          if (this.pendingSteering.length > 0) {
+            appliedSteers.push(...this.pendingSteering.splice(0));
+          }
 
-        finalOutcome = passOutcome ?? {
-          summary: "완료되었습니다.",
-          modelLabel: primaryLabel,
-        };
-        break;
+          const basePrompt = buildCliTaskPrompt({
+            originalPrompt: prompt,
+            recentContext,
+            executedActions: passCount > 0 ? mcpState.executedActions : undefined,
+            steeringInstructions: appliedSteers,
+          });
+          const passPrompt =
+            passCount === 0 && initialScreenMeta
+              ? `${basePrompt}${initialScreenMeta}`
+              : basePrompt;
+          const passInitialShot = passCount === 0 ? initialScreenshotBase64 : undefined;
+          passCount += 1;
+
+          const passOutcome = await this.runExternalTask!({
+            taskId,
+            provider: selection.actionProvider,
+            model: selection.actionModel,
+            effort: selection.actionEffort,
+            prompt: passPrompt,
+            initialScreenshotBase64: passInitialShot,
+            signal: outerCtrl.signal,
+          });
+
+          // Wait for any in-flight MCP screen/DOM op before checking late steering or exiting
+          await this.waitForInFlightMcpOps();
+
+          if (this.aborted || outerCtrl.signal.aborted) {
+            emitStopped();
+            return;
+          }
+
+          // Only restart if steering arrived AFTER the last MCP tool call (undelivered)
+          if (this.pendingSteering.length > 0) {
+            const lateSteers = this.pendingSteering.splice(0);
+            appliedSteers.push(...lateSteers);
+            mcpState.deliveredSteers.push(...lateSteers);
+            mcpState.unchangedCount = 0;
+            mcpState.failedCount = 0;
+            console.log(
+              `[Softdive] cli-late-steer task=${taskId} model=${primaryLabel} actions=${mcpState.executedActions.length} steers=${appliedSteers.length}`,
+            );
+            this.emitStatus(
+              "running",
+              primaryLabel,
+              mcpState.executedActions.length,
+              "실시간 지시 반영 중",
+            );
+            continue;
+          }
+
+          finalOutcome = passOutcome ?? {
+            summary: "완료되었습니다.",
+            modelLabel: primaryLabel,
+          };
+          break;
+        }
       }
 
       const completed = finalOutcome ?? {
@@ -2892,7 +3316,9 @@ export class TaskSession {
         result: completed.summary,
         status: "completed",
       });
-      this.send({ type: "overlay_clear" });
+      if (!mcpState.hasAnnotations) {
+        this.send({ type: "overlay_clear" });
+      }
       this.send({
         type: "task_finished",
         taskId,
@@ -2952,6 +3378,90 @@ export class TaskSession {
       this.keepAwake?.release(`task:${taskId}`);
       await this.domBridge?.releaseControl?.().catch(() => {});
     }
+  }
+
+  public mcpAnnotateScreen(
+    rawShapes: Array<Record<string, unknown>>,
+    display?: number,
+  ): {
+    ok: boolean;
+    error?: string;
+    count: number;
+    summary: string;
+    steeringNote?: string;
+  } {
+    if (!Array.isArray(rawShapes) || rawShapes.length === 0) {
+      return { ok: false, error: "shapes array is empty", count: 0, summary: "No shapes provided" };
+    }
+    const target =
+      (typeof display === "number"
+        ? this.knownDisplays.find((d) => d.index === display)
+        : undefined) ?? this.activeDisplay;
+    const width = target.width > 0 ? target.width : this.screenWidth;
+    const height = target.height > 0 ? target.height : this.screenHeight;
+    const offsetX = target.originX;
+    const offsetY = target.originY;
+    const toGlobal = (nx: number, ny: number): Point2D => {
+      const local = normalizedToScreen(nx, ny, width, height);
+      return { x: local.x + offsetX, y: local.y + offsetY };
+    };
+
+    const shapes: OverlayShape[] = [];
+    for (const raw of rawShapes) {
+      const kindRaw = String(raw.kind ?? "");
+      if (kindRaw !== "rect" && kindRaw !== "circle" && kindRaw !== "arrow" && kindRaw !== "polyline") {
+        continue;
+      }
+      const shape: OverlayShape = {
+        kind: kindRaw,
+        label: typeof raw.label === "string" && raw.label.trim() ? raw.label.trim() : undefined,
+        color: typeof raw.color === "string" && raw.color.trim() ? raw.color.trim() : undefined,
+      };
+      if (kindRaw === "rect") {
+        const pt = toGlobal(Number(raw.x ?? 0), Number(raw.y ?? 0));
+        shape.x = pt.x;
+        shape.y = pt.y;
+        shape.width = Math.max(12, Math.round((Number(raw.width ?? 80) / 1000) * width));
+        shape.height = Math.max(12, Math.round((Number(raw.height ?? 40) / 1000) * height));
+      } else if (kindRaw === "circle") {
+        const pt = toGlobal(Number(raw.x ?? 0), Number(raw.y ?? 0));
+        shape.x = pt.x;
+        shape.y = pt.y;
+        shape.radius = Math.max(10, Math.round((Number(raw.radius ?? 36) / 1000) * Math.min(width, height)));
+      } else if (kindRaw === "arrow") {
+        const p1 = toGlobal(Number(raw.x1 ?? 0), Number(raw.y1 ?? 0));
+        const p2 = toGlobal(Number(raw.x2 ?? 0), Number(raw.y2 ?? 0));
+        shape.x1 = p1.x;
+        shape.y1 = p1.y;
+        shape.x2 = p2.x;
+        shape.y2 = p2.y;
+      } else if (kindRaw === "polyline" && Array.isArray(raw.points)) {
+        shape.points = raw.points
+          .filter((p) => p && typeof p === "object")
+          .map((p) => {
+            const ptObj = p as Record<string, unknown>;
+            return toGlobal(Number(ptObj.x ?? 0), Number(ptObj.y ?? 0));
+          });
+        if (shape.points.length < 2) continue;
+      }
+      shapes.push(shape);
+    }
+    if (shapes.length === 0) {
+      return { ok: false, error: "no valid shapes", count: 0, summary: "No valid shapes" };
+    }
+    this.send({ type: "overlay_draw", shapes });
+    if (this.cliMcpState) {
+      this.cliMcpState.hasAnnotations = true;
+    }
+    if (this.activeTaskId !== null && !this.aborted) {
+      this.emitStatus("running", this.router.getCurrentModel(), this.cliMcpState?.executedActions.length ?? 0, "화면에 표시함");
+    }
+    return {
+      ok: true,
+      count: shapes.length,
+      summary: `화면에 ${shapes.length}개 안내 표시 완료`,
+      steeringNote: this.drainPendingSteeringNote(),
+    };
   }
 
   public async mcpObserveScreen(

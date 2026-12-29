@@ -23,6 +23,7 @@ swiftc -O \
   -framework CoreAudio \
   -framework CoreGraphics \
   -framework Foundation \
+  -framework ImageIO \
   -framework Security \
   -framework WebKit \
   src/Protocol.swift \

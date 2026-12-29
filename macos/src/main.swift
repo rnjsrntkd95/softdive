@@ -578,6 +578,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func dismissFloatingResultIfNeeded() {
         guard !resultCaptionText.isEmpty else { return }
+        overlay.clearTarget()
         clearFloatingResult()
         pushPresenceState()
     }
@@ -748,6 +749,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         switch msg.type {
         case "status":
             let st = msg.state ?? "idle"
+            let wasActive = (currentState == "running" || currentState == "waiting_approval")
             let monthly = msg.monthlyUsd ?? currentMonthlyUsd
             let limit = msg.limitUsd ?? currentLimitUsd
             currentMonthlyUsd = monthly
@@ -759,6 +761,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             killSwitch.setTaskActive(isActive)
             if isActive {
                 clearFloatingResult()
+                if !wasActive {
+                    overlay.clearTarget()
+                }
                 inputDriver.resetAbort()
             }
             if st == "waiting_approval" {
@@ -872,7 +877,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         case "task_finished":
             killSwitch.setTaskActive(false)
-            overlay.clearTarget()
+            overlay.clearClickTarget()
             pendingApprovalRequestId = nil
             currentState = "idle"
             let finishedStatus = msg.status ?? "completed"
@@ -1259,6 +1264,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self.preRollChunks.removeAll()
             self.liveTranscriptText = ""
             self.clearFloatingResult()
+            self.overlay.clearTarget()
 
             if self.voiceState != "active" {
                 self.pendingVoiceConnectForPtt = true
@@ -1287,6 +1293,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         currentInputLevel = 0.0
 
         let finalChunk = audioEngine.stopCapture(flushRemaining: sendAudioEnd)
+
+        if sendAudioEnd && currentState != "running" {
+            // Fire non-blocking pre-capture while Gemini Live routes the utterance (~400ms)
+            screenSensor.capture(displayIndex: nil) { [weak self] frame in
+                guard let self = self, let f = frame, !f.base64Jpeg.isEmpty else { return }
+                self.bridge.send(PreCaptureFramePayload(
+                    base64Jpeg: f.base64Jpeg,
+                    frameHash: f.frameHash,
+                    activeApp: f.activeApp,
+                    windowId: f.windowId,
+                    screenWidth: f.screenWidth,
+                    screenHeight: f.screenHeight,
+                    displayIndex: f.displayIndex,
+                    originX: f.originX,
+                    originY: f.originY,
+                    displays: f.displays
+                ))
+            }
+        }
 
         if sendAudioEnd && pendingVoiceConnectForPtt && voiceState != "active" {
             if let chunk = finalChunk {
