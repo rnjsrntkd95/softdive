@@ -5,59 +5,63 @@
 <h1 align="center">Softdive</h1>
 
 <p align="center">
-  <strong>조금 느려도, 훨씬 오래 씁니다.</strong><br/>
-  별도 API 과금 없이, 기존 구독으로 매일 쓰는 macOS 음성 에이전트
+  <strong>English</strong> · <a href="README.ko.md">한국어</a>
 </p>
-
----
-
-속도에만 매달려 매달 큰돈을 쓰기보다, 한두 초의 여유와 바꾼 **오래 쓰는 편안함**에 집중했습니다.
-화면 위 투명한 **유리 물방울 오브** 하나만 띄워 두고, 말로 편하게 일을 맡겨 보세요.
-
-### 한눈에 보기
-
-| ① 부르기 | ② 실행 | ③ 중요 순간만 확인 |
-| :---: | :---: | :---: |
-| ![음성 호출](docs/images/voice-presence.png) | ![마이크로 오브 실행](docs/images/acting-bar.png) | ![안전 승인](docs/images/approval-card.png) |
-| 말하면 민트 빛과 잔잔한 파동 링으로 바로 반응하고 아래에 실시간 자막이 표시됩니다. | 작업 중에는 작은 마이크로 오브로 응축되며 현재 단계가 짧은 한국어 캡션으로 표시됩니다. | 결제·삭제 같은 중요한 순간에만 멈추고 먼저 묻습니다. 완료 후에는 빈 유리 오브와 요약이 남습니다. |
-
----
-
-### 왜 Softdive인가요?
-
-- **부담 없이 매일 오래** — 기존 Antigravity · Claude 구독을 그대로 연결해 추가 API 과금 없이 쓸 수 있습니다. 실시간 음성이 필요하면 무료 티어 Gemini Live 키만 선택 등록하세요.
-- **시선을 방해하지 않는 디자인** — 복잡한 채팅창이나 긴 글 없이, 작은 유리 물방울 오브(실행 중 마이크로 오브, 완료 시 빈 유리 오브)와 짧은 실시간 자막으로 상태를 보여줍니다.
-- **화면 안내 표시 & 멀티 모니터** — 필요한 위치를 화살표·원·사각형으로 화면 위에 직접 표시해 두고(`Esc`, 마우스 이동, 클릭으로 닫기), 듀얼 모니터 환경에서도 디스플레이를 지정해 캡처·조작할 수 있습니다.
-- **긴 작업도 안심하고** — 결제·삭제 같은 중요한 순간에만 멈춰 먼저 묻고, `"승인"` / `"중단"` 한마디 또는 `Esc` 두 번으로 바로 제어할 수 있습니다.
-- **깔끔하게 분리된 로그인 환경** — 개인 AI 설정·스킬을 건드리지 않도록 Softdive 전용 홈에 분리 로그인하며, 음성 키는 macOS 키체인에 안전하게 저장됩니다.
 
 <p align="center">
-  <img src="docs/images/settings.png" width="380" alt="Softdive 설정창" />
+  <strong>Slightly slower, built to use all day.</strong><br/>
+  A macOS voice desktop agent powered by your existing Antigravity or Claude subscription — no extra API billing.
 </p>
 
 ---
 
-### 요구 사항
+Instead of chasing raw speed with heavy monthly API bills, Softdive trades a second or two for **comfort you can rely on all day**.
+Keep a single translucent **Liquid Glass orb** floating at the top of your screen and hand off tasks naturally with your voice.
+
+### At a Glance
+
+| ① Speak | ② Act | ③ Confirm Only When It Matters |
+| :---: | :---: | :---: |
+| ![Voice presence](docs/images/voice-presence.png) | ![Micro-orb acting](docs/images/acting-bar.png) | ![Safety approval](docs/images/approval-card.png) |
+| Responds immediately with a mint glow, subtle acoustic ripples, and a live caption underneath. | Condenses into a 28px micro-orb with a live step caption and crisp Liquid Glass click ripples. | Pauses only before irreversible actions such as payments or deletions. Leaves an empty crystal orb and summary when done. |
+
+---
+
+### Why Softdive?
+
+- **Built for daily subscriptions** — Connects directly to your existing Antigravity or Claude subscription without separate action-model API charges. Optionally add a free-tier Gemini Live key for real-time voice input.
+- **Quiet, out-of-the-way UI** — No bloated chat window or walls of text: just a compact Liquid Glass orb (micro-orb while acting, empty crystal orb on completion) and concise live captions.
+- **Visual annotations & multi-monitor** — Draw persistent arrows, circles, rectangles, and paths directly on screen (dismiss with `Esc`, mouse movement, or click), and capture/control specific displays in dual-monitor setups.
+- **Safe & collaborative control** — Pauses before payments, deletions, or final submissions. Keep input lock **ON** to prevent accidental input, or turn it **OFF** for Skydive-style auto-yield (pauses while you use the mouse/keyboard, then resumes from a fresh screenshot).
+- **Isolated logins & Keychain security** — Signs in inside a dedicated `~/.softdive` home so your personal CLI configs and skills stay untouched, and stores optional voice keys in macOS Keychain.
+
+<p align="center">
+  <img src="docs/images/settings.png" width="380" alt="Softdive Settings" />
+</p>
+
+---
+
+### Requirements
 
 - **macOS** (Apple Silicon / Intel)
 - **Xcode Command Line Tools** (`xcode-select --install`)
 - **Bun** (`curl -fsSL https://bun.sh/install | bash`)
-- **Antigravity CLI (`agy`)** 또는 **Claude Code CLI (`claude`)**
-- *(선택)* 실시간 음성 입력용 **Gemini Live API 키**
+- **Antigravity CLI (`agy`)** or **Claude Code CLI (`claude`)**
+- *(Optional)* **Gemini Live API key** for real-time voice input
 
 ---
 
-### 단축키
+### Shortcuts
 
-| 단축키 | 동작 |
+| Shortcut | Action |
 | :--- | :--- |
-| <kbd>⌥</kbd> + <kbd>Space</kbd> | 길게 눌러 말하기 |
-| <kbd>Esc</kbd> × 2 | 작업 즉시 중단 (입력 잠금 해제 시 마우스·키보드 조작하면 잠시 대기 후 재개 · 완료 요약/안내 표시는 Esc, 클릭, 마우스 이동으로 닫기) |
-| <kbd>⌘</kbd> + <kbd>,</kbd> | 설정창 열기 |
+| <kbd>⌥</kbd> + <kbd>Space</kbd> | Hold to speak |
+| <kbd>Esc</kbd> × 2 | Stop immediately (when input lock is off, moving the mouse or typing pauses briefly and resumes from a fresh frame; dismiss summaries/annotations with `Esc`, click, or mouse move) |
+| <kbd>⌘</kbd> + <kbd>,</kbd> | Open Settings |
 
 ---
 
-### 시작하기 (설치 및 업데이트)
+### Install & Update
 
 ```bash
 git clone https://github.com/rnjsrntkd95/softdive.git
@@ -67,29 +71,29 @@ bun run install:mac
 open /Applications/Softdive.app
 ```
 
-`bun run install:mac`은 다음 과정을 한 번에 처리합니다.
+`bun run install:mac` runs all three steps in one command:
 
-1. `bun run setup:cert` — macOS 로그인 키체인에 로컬 자체 서명 인증서(`Softdive Local Dev`)를 1회 생성합니다. *(저장소에 포함되지 않으며, 최초 1회 키체인 신뢰 등록을 위해 Touch ID 또는 비밀번호 확인이 뜹니다.)*
-2. `bun run build:mac` — Swift 앱 번들을 빌드하고 위 로컬 인증서로 서명합니다. *(macOS 15+ SDK 환경에서는 자동으로 `-target <arch>-apple-macosx14.0`을 적용합니다.)*
-3. `/Applications/Softdive.app`에 설치합니다.
+1. `bun run setup:cert` — Creates a local self-signed code-signing certificate (`Softdive Local Dev`) in your login keychain once. *(Never committed to the repo; macOS prompts once via Touch ID or password to trust it.)*
+2. `bun run build:mac` — Compiles the Swift menu bar app and signs it with that certificate. *(Automatically passes `-target <arch>-apple-macosx14.0` on macOS 15+ SDKs.)*
+3. Installs the bundle to `/Applications/Softdive.app`.
 
-이후 업데이트할 때는 아래 명령만 실행하면 되며, 서명 인증서가 유지되므로 **손쉬운 사용 · 화면 기록 · 마이크 권한이 초기화되지 않습니다.**
+Because the signing identity stays consistent across rebuilds, future updates preserve your **Accessibility, Screen Recording, and Microphone permissions**:
 
 ```bash
 git pull && bun install && bun run install:mac
 ```
 
-앱만 로컬 빌드해 테스트하려면 `bun run build:mac`을 실행하세요.
+To build locally without installing to `/Applications`, run `bun run build:mac`.
 
 ---
 
-### 프로바이더 로그인
+### Provider Sign-In
 
-실행 후 <kbd>⌘</kbd>+<kbd>,</kbd> 설정창의 **프로바이더 → `+ 추가`**에서 Antigravity 또는 Claude에 로그인하면 바로 사용할 수 있습니다.
+After launching, press <kbd>⌘</kbd>+<kbd>,</kbd> and go to **Providers → `+ Add`** to connect Antigravity or Claude.
 
-`bun install` 실행 시 Softdive 전용 폴더(`~/.softdive`)가 자동 초기화됩니다. Antigravity는 `~/.softdive/.gemini`, Claude는 `CLAUDE_CONFIG_DIR=~/.softdive/.claude`로 분리하며 macOS 기본 키체인은 그대로 사용합니다. 다시 초기화하려면 `bun run setup`을 실행하세요.
+`bun install` initializes an isolated `~/.softdive` folder automatically (`~/.softdive/.gemini` for Antigravity and `CLAUDE_CONFIG_DIR=~/.softdive/.claude` for Claude, keeping the default macOS keychain intact). Run `bun run setup` to re-initialize.
 
-터미널에서 직접 로그인할 때는 개인 설정과 섞이지 않도록 기본 `agy login` / `claude auth login` 대신 아래 명령을 사용해 주세요.
+If you prefer signing in from the terminal, use Softdive's wrapper commands so your personal CLI configs stay separate:
 
 ```bash
 bun run login:agy
@@ -98,6 +102,6 @@ bun run login:claude
 
 ---
 
-### 라이선스
+### License
 
 [Apache License 2.0](LICENSE)
