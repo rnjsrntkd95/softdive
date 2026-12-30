@@ -291,12 +291,6 @@ final class PresencePanel: NSObject, WKScriptMessageHandler, WKNavigationDelegat
             DispatchQueue.main.async { [weak self] in
                 self?.onDismissNotice?()
             }
-        } else if type == "copy_result", let text = body["text"] as? String, !text.isEmpty {
-            DispatchQueue.main.async {
-                let pb = NSPasteboard.general
-                pb.clearContents()
-                pb.setString(text, forType: .string)
-            }
         } else if type == "interactive_rect" {
             let x = (body["x"] as? NSNumber)?.doubleValue ?? 0
             let y = (body["y"] as? NSNumber)?.doubleValue ?? 0

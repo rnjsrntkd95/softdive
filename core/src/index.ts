@@ -78,6 +78,9 @@ export function startSoftdiveServer(
     mockMode: config.mockMode,
     baseDir: options?.providerBaseDir,
   });
+  if (!config.mockMode) {
+    providerManager.warmAuthCache();
+  }
   if (!overrides?.liveModel && !process.env.SOFTDIVE_LIVE_MODEL) {
     config.liveModel = providerManager.getLiveModel(config.liveModel);
   }

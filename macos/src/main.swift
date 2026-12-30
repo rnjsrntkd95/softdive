@@ -2,6 +2,78 @@ import AppKit
 import CoreGraphics
 import Foundation
 
+private enum LaunchAtLogin {
+    private static let label = "com.smallstudio.softdive.launcher"
+
+    private static var plistURL: URL {
+        return FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/LaunchAgents/\(label).plist")
+    }
+
+    static func isEnabled() -> Bool {
+        return FileManager.default.fileExists(atPath: plistURL.path)
+    }
+
+    private static func preferredAppPath() -> String {
+        let installedPath = "/Applications/Softdive.app"
+        if FileManager.default.fileExists(atPath: installedPath) {
+            return installedPath
+        }
+        let rawPath = Bundle.main.bundleURL.resolvingSymlinksInPath().path
+        return rawPath.hasSuffix(".app") ? rawPath : installedPath
+    }
+
+    private static func expectedProgramArguments() -> [String] {
+        return ["/usr/bin/open", "-a", preferredAppPath(), "--args", "--background"]
+    }
+
+    static func syncPathIfNeeded() {
+        guard isEnabled() else { return }
+        let expected = expectedProgramArguments()
+        if let data = try? Data(contentsOf: plistURL),
+           let obj = try? PropertyListSerialization.propertyList(from: data, options: [], format: nil) as? [String: Any],
+           let existing = obj["ProgramArguments"] as? [String],
+           existing == expected {
+            return
+        }
+        _ = setEnabled(true)
+    }
+
+    static func setEnabled(_ enabled: Bool) -> Bool {
+        let fm = FileManager.default
+        let url = plistURL
+        if !enabled {
+            if !fm.fileExists(atPath: url.path) {
+                return true
+            }
+            do {
+                try fm.removeItem(at: url)
+                return true
+            } catch {
+                return false
+            }
+        }
+
+        let dir = url.deletingLastPathComponent()
+        let plist: [String: Any] = [
+            "Label": label,
+            "ProgramArguments": expectedProgramArguments(),
+            "RunAtLoad": true,
+            "KeepAlive": false,
+            "LimitLoadToSessionType": "Aqua"
+        ]
+        do {
+            try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+            let data = try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
+            try data.write(to: url, options: .atomic)
+            try? fm.setAttributes([.posixPermissions: 0o644], ofItemAtPath: url.path)
+            return true
+        } catch {
+            return false
+        }
+    }
+}
+
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusItem: NSStatusItem!
     private var statusSummaryItem: NSMenuItem!
@@ -143,6 +215,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         setupWakeWordEngine()
         killSwitch.start()
         startHotkeyMonitors()
+
+        LaunchAtLogin.syncPathIfNeeded()
+
+        if !CommandLine.arguments.contains("--background") {
+            didAutoPromptSettings = true
+            settingsWindow.show()
+        }
 
         // Smart Launch: attach to existing dev Core if present, otherwise auto-spawn Core
         coreLauncher.ensureCoreRunningIfNeeded { [weak self] _ in
@@ -517,6 +596,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self.inputLockEnabled = val
                 ud.set(val, forKey: PrefKey.inputLock)
                 self.killSwitch.setInputLocked(self.isInputLockActive())
+            case "launchAtLogin":
+                let ok = LaunchAtLogin.setEnabled(val)
+                if !ok {
+                    self.showFloatingNotice(self.L("Failed to update Launch at Login.", "로그인 시 자동 실행 설정에 실패했습니다."))
+                }
             default:
                 break
             }
@@ -649,6 +733,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             "limitUsd": currentLimitUsd,
             "keepAwake": keepAwakeEnabled,
             "inputLock": inputLockEnabled,
+            "launchAtLogin": LaunchAtLogin.isEnabled(),
             "language": resolvedLanguage(),
             "languagePreference": uiLanguagePref,
             "permAx": axSensor.isAccessibilityTrusted(prompt: false),

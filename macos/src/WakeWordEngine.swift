@@ -88,7 +88,7 @@ private final class SherpaKwsRuntime {
 
 final class WakeWordEngine {
     static let runtimeVersion = "v2.0.4"
-    static let defaultKoreanKeyword = "소프트다이브"
+    static let defaultKoreanKeyword = "헤이 다이브"
     static let defaultEnglishKeyword = "Hey Dive"
 
     private static let runtimeArm64URL = "https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/sherpa-onnx-v2.0.4-osx-arm64-shared-no-tts-lib.tar.bz2"

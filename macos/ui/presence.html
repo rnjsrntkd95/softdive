@@ -877,35 +877,6 @@
       top: -0.5px;
     }
 
-    .btn-copy-chip {
-      background: rgba(255, 255, 255, 0.76);
-      color: #334155;
-      border: 0.75px solid rgba(15, 23, 42, 0.12);
-      box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
-      padding: 0 9px;
-      gap: 4.5px;
-      font-weight: 600;
-    }
-
-    .btn-copy-chip:hover {
-      background: #FFFFFF;
-      color: #0F172A;
-      border-color: rgba(15, 23, 42, 0.22);
-    }
-
-    .btn-copy-chip.is-copied {
-      color: #047857;
-      border-color: rgba(5, 150, 105, 0.30);
-      background: rgba(236, 253, 245, 0.92);
-    }
-
-    .btn-copy-chip svg {
-      width: 12px;
-      height: 12px;
-      flex-shrink: 0;
-      display: block;
-    }
-
     .btn-label-ko {
       position: relative;
       top: -0.5px;
@@ -1008,25 +979,6 @@
 
       .btn-reason-toggle:hover {
         color: #99F6E4;
-      }
-
-      .btn-copy-chip {
-        background: rgba(255, 255, 255, 0.09);
-        color: #E2E8F0;
-        border-color: rgba(255, 255, 255, 0.16);
-        box-shadow: none;
-      }
-
-      .btn-copy-chip:hover {
-        background: rgba(255, 255, 255, 0.16);
-        color: #FFFFFF;
-        border-color: rgba(255, 255, 255, 0.24);
-      }
-
-      .btn-copy-chip.is-copied {
-        color: #34D399;
-        border-color: rgba(52, 211, 153, 0.35);
-        background: rgba(6, 78, 59, 0.42);
       }
 
       .approval-listening-badge {
@@ -1138,13 +1090,6 @@
         <circle cx="8" cy="8" r="6.8" fill="currentColor" fill-opacity="0.14" stroke="currentColor" stroke-width="1.25"/>
         <rect x="5.7" y="5.7" width="4.6" height="4.6" rx="1" fill="currentColor"/>
       </symbol>
-      <symbol id="ico-copy" viewBox="0 0 16 16">
-        <rect x="5.5" y="5.5" width="7.5" height="7.5" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.35"/>
-        <path d="M10.5 5.5V4.2A1.2 1.2 0 0 0 9.3 3H4.2A1.2 1.2 0 0 0 3 4.2v5.1a1.2 1.2 0 0 0 1.2 1.2h1.3" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/>
-      </symbol>
-      <symbol id="ico-copied" viewBox="0 0 16 16">
-        <path d="M3.6 8.3L6.6 11.3L12.6 4.8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
-      </symbol>
     </defs>
   </svg>
 
@@ -1204,7 +1149,6 @@
           <span id="captionStatusLabel">완료</span>
         </span>
         <div class="btn-group">
-          <button id="btnCaptionCopy" class="btn-copy-chip" type="button" aria-label="복사"><svg aria-hidden="true"><use id="captionCopyUse" href="#ico-copy"/></svg><span id="captionCopyLabel" class="btn-label-ko">복사</span></button>
           <button id="btnCaptionDismiss" class="btn-cancel" type="button" aria-label="닫기 (Esc)" title="닫기 (Esc)"><span class="btn-label-ko">닫기</span> <span class="key-hint"><span class="key-hint-text">Esc</span></span></button>
         </div>
       </div>
@@ -1240,9 +1184,6 @@
       var captionText = document.getElementById("captionText");
       var captionStatusBadgeUse = document.getElementById("captionStatusBadgeUse");
       var captionStatusLabel = document.getElementById("captionStatusLabel");
-      var btnCaptionCopy = document.getElementById("btnCaptionCopy");
-      var captionCopyUse = document.getElementById("captionCopyUse");
-      var captionCopyLabel = document.getElementById("captionCopyLabel");
       var btnCaptionDismiss = document.getElementById("btnCaptionDismiss");
       var srStatus = document.getElementById("srStatus");
 
@@ -1251,7 +1192,6 @@
       var currentOutcome = "none";
       var currentLang = "ko";
       var completeTimer = null;
-      var copyFeedbackTimer = null;
       var rectFallbackTimer = null;
       var rafId = null;
       var targetLevel = 0;
@@ -1335,18 +1275,6 @@
         el.classList.toggle("has-scroll-bottom", hasMoreBelow);
       }
 
-      function resetCopyButton() {
-        if (copyFeedbackTimer !== null) {
-          clearTimeout(copyFeedbackTimer);
-          copyFeedbackTimer = null;
-        }
-        var isEn = currentLang === "en";
-        btnCaptionCopy.classList.remove("is-copied");
-        captionCopyUse.setAttribute("href", "#ico-copy");
-        captionCopyLabel.textContent = isEn ? "Copy" : "복사";
-        btnCaptionCopy.setAttribute("aria-label", isEn ? "Copy result" : "복사");
-      }
-
       function applyResultStatusChrome(tone) {
         var isEn = currentLang === "en";
         var normalized = (tone === "error") ? "error" : (tone === "stopped" ? "stopped" : "done");
@@ -1402,7 +1330,6 @@
           captionText.scrollTop = 0;
           lastMeasuredResultText = null;
           lastResultWasMultiline = false;
-          resetCopyButton();
           return;
         }
         var position = (opts && opts.position) || "bar";
@@ -1412,7 +1339,6 @@
         var textChanged = captionText.textContent !== clean;
         if (textChanged) {
           captionText.scrollTop = 0;
-          resetCopyButton();
         }
         captionText.textContent = clean;
         if (tone === "done" || tone === "stopped" || tone === "error") {
@@ -1497,27 +1423,6 @@
         });
       }
 
-      function postCopyResult() {
-        var text = (captionText.textContent || "").trim();
-        if (!text) return;
-        postNative({
-          type: "copy_result",
-          text: text
-        });
-        var isEn = currentLang === "en";
-        btnCaptionCopy.classList.add("is-copied");
-        captionCopyUse.setAttribute("href", "#ico-copied");
-        captionCopyLabel.textContent = isEn ? "Copied" : "복사됨";
-        btnCaptionCopy.setAttribute("aria-label", isEn ? "Copied" : "복사됨");
-        if (copyFeedbackTimer !== null) {
-          clearTimeout(copyFeedbackTimer);
-        }
-        copyFeedbackTimer = setTimeout(function () {
-          copyFeedbackTimer = null;
-          resetCopyButton();
-        }, 1400);
-      }
-
       function toggleApprovalReason() {
         var willExpand = !approvalCard.classList.contains("is-expanded");
         approvalCard.classList.toggle("is-expanded", willExpand);
@@ -1551,7 +1456,6 @@
       btnApprovalReasonToggle.addEventListener("click", toggleApprovalReason);
       btnNoticeAction.addEventListener("click", postOpenSettings);
       btnNoticeDismiss.addEventListener("click", postDismissNotice);
-      btnCaptionCopy.addEventListener("click", postCopyResult);
       btnCaptionDismiss.addEventListener("click", postDismissResult);
 
       captionText.addEventListener("scroll", function () { syncScrollAffordance(captionText); });
@@ -1602,10 +1506,6 @@
           btnNoticeDismiss.innerHTML = '<span class="btn-label-ko">' + dismissText + '</span> <span class="key-hint"><span class="key-hint-text">Esc</span></span>';
           btnNoticeDismiss.setAttribute("aria-label", dismissLabel);
           btnNoticeDismiss.setAttribute("title", dismissLabel);
-          if (!btnCaptionCopy.classList.contains("is-copied")) {
-            captionCopyLabel.textContent = isEn ? "Copy" : "복사";
-            btnCaptionCopy.setAttribute("aria-label", isEn ? "Copy result" : "복사");
-          }
 
           currentMode = nextMode;
           currentOutcome = outcome;

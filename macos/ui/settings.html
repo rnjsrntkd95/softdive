@@ -1169,6 +1169,13 @@
                 </span>
               </div>
             </div>
+            <div class="row">
+              <div class="row-label-group">
+                <span class="row-label" data-i18n="launchLoginLabel">로그인 시 자동 실행</span>
+                <span class="row-sub" data-i18n="launchLoginSub">Mac 로그인 시 메뉴바에서 조용히 시작</span>
+              </div>
+              <button id="toggleLaunchAtLogin" class="switch" type="button" role="switch" aria-checked="false" aria-label="로그인 시 자동 실행"></button>
+            </div>
             <div class="row" style="padding-bottom: 2px;">
               <div class="row-label-group">
                 <span class="row-label" data-i18n="langLabel">언어</span>
@@ -1414,6 +1421,10 @@
           tLockOff: "작업 중 입력 잠금 꺼짐",
           tDomOn: "빠른 UI 인식 켜짐",
           tDomOff: "빠른 UI 인식 꺼짐",
+          launchLoginLabel: "로그인 시 자동 실행",
+          launchLoginSub: "Mac 로그인 시 메뉴바에서 조용히 시작",
+          tLaunchLoginOn: "로그인 시 자동 실행 켜짐",
+          tLaunchLoginOff: "로그인 시 자동 실행 꺼짐",
           tToggleFail: "설정 변경 실패 (코어 연결 확인)"
         },
         en: {
@@ -1541,6 +1552,10 @@
           tLockOff: "Input lock disabled",
           tDomOn: "Fast UI recognition enabled",
           tDomOff: "Fast UI recognition disabled",
+          launchLoginLabel: "Launch at login",
+          launchLoginSub: "Start quietly in menu bar when you log in",
+          tLaunchLoginOn: "Launch at login enabled",
+          tLaunchLoginOff: "Launch at login disabled",
           tToggleFail: "Failed to update setting (check Core)"
         }
       };
@@ -1564,6 +1579,8 @@
         var livePop = document.getElementById("liveModelPopover");
         if (liveBtn) liveBtn.setAttribute("aria-label", tr("liveModelAria"));
         if (livePop) livePop.setAttribute("aria-label", tr("liveModelAria"));
+        var launchBtn = document.getElementById("toggleLaunchAtLogin");
+        if (launchBtn) launchBtn.setAttribute("aria-label", tr("launchLoginLabel"));
         document.getElementById("liveKeyInput").placeholder = currentState.liveKeyMask
           ? tr("savedMask") + currentState.liveKeyMask
           : tr("pasteKey");
@@ -1597,7 +1614,8 @@
         hasApiKey: false,
         hasSeparateLiveKey: false,
         keepAwake: true,
-        inputLock: true
+        inputLock: true,
+        launchAtLogin: false
       };
       var providerState = {
         selection: {
@@ -2142,11 +2160,21 @@
         renderOnboarding();
       }
 
-      function fetchProviders(forceRefresh) {
+      var providersLoaded = false;
+      var providersFetchInFlight = false;
+      var providersFetchSeq = 0;
+      function fetchProviders(forceRefresh, bypassInFlight) {
+        var bypass = Boolean(forceRefresh || bypassInFlight);
+        if (!bypass && providersFetchInFlight) return;
+        var seq = ++providersFetchSeq;
+        providersFetchInFlight = true;
         coreFetch("/providers" + (forceRefresh ? "?refresh=1" : ""))
           .then(function (r) { return r.json(); })
           .then(function (data) {
+            if (seq !== providersFetchSeq) return;
+            providersFetchInFlight = false;
             if (!data || !data.ok) return;
+            providersLoaded = true;
             var serialized = JSON.stringify(data);
             if (!forceRefresh && serialized === lastProviderJson) return;
             lastProviderJson = serialized;
@@ -2154,6 +2182,8 @@
             renderProviders(false);
           })
           .catch(function () {
+            if (seq !== providersFetchSeq) return;
+            providersFetchInFlight = false;
             if (forceRefresh) showToast(tr("tCoreFail"));
           });
       }
@@ -2486,7 +2516,7 @@
         }
         var inp = document.getElementById("wakeWordInput");
         if (inp) {
-          inp.placeholder = resolvedLang === "ko" ? (ww.defaultKoKeyword || "소프트다이브") : (ww.defaultEnKeyword || "Hey Dive");
+          inp.placeholder = resolvedLang === "ko" ? (ww.defaultKoKeyword || "헤이 다이브") : (ww.defaultEnKeyword || "Hey Dive");
           if (document.activeElement !== inp && typeof ww.keyword === "string") {
             inp.value = ww.keyword;
           }
@@ -2507,7 +2537,7 @@
         } else if (ww.status === "ready") {
           statusWrap.className = "wake-status ready";
           dot.className = "status-dot ok";
-          textEl.textContent = tr("wakeReadyPrefix") + "\"" + (ww.effectiveKeyword || (resolvedLang === "ko" ? "소프트다이브" : "Hey Dive")) + "\"";
+          textEl.textContent = tr("wakeReadyPrefix") + "\"" + (ww.effectiveKeyword || (resolvedLang === "ko" ? "헤이 다이브" : "Hey Dive")) + "\"";
         } else if (ww.status === "error") {
           statusWrap.className = "wake-status error";
           dot.className = "status-dot warn";
@@ -2530,6 +2560,7 @@
       window.SoftdiveSettings = {
         render: function (s) {
           if (!s) return;
+          var wasConnected = Boolean(currentState.connected);
           currentState = Object.assign({}, currentState, s);
           if (s.language === "en" || s.language === "ko") {
             applyLanguage(s.language, s.languagePreference || currentLangPref);
@@ -2542,11 +2573,17 @@
 
           setSwitch("toggleAwake", Boolean(s.keepAwake));
           setSwitch("toggleInputLock", s.inputLock !== false);
+          setSwitch("toggleLaunchAtLogin", Boolean(s.launchAtLogin));
 
           applyWakeWord(currentState.wakeWord);
           applyPermissions(currentState);
           applyUpdateState(currentState.update);
           renderProviders(false);
+
+          if (Boolean(currentState.connected) && (!providersLoaded || !wasConnected)) {
+            fetchProviders(false, !wasConnected);
+            fetchHealthDom();
+          }
         },
         setLanguage: function (lang, pref) {
           applyLanguage(lang, pref);
@@ -2757,6 +2794,13 @@
       });
       document.getElementById("toggleAwake").addEventListener("click", function () {
         post({ type: "toggle", key: "keepAwake", value: !currentState.keepAwake });
+      });
+      document.getElementById("toggleLaunchAtLogin").addEventListener("click", function () {
+        var next = !Boolean(currentState.launchAtLogin);
+        currentState.launchAtLogin = next;
+        setSwitch("toggleLaunchAtLogin", next);
+        post({ type: "toggle", key: "launchAtLogin", value: next });
+        showToast(next ? tr("tLaunchLoginOn") : tr("tLaunchLoginOff"));
       });
       var pendingWakeSaveToast = false;
       document.getElementById("toggleWakeWord").addEventListener("click", function () {

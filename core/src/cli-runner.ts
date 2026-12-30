@@ -359,6 +359,10 @@ export class ProviderManager {
   private liveModel: string | null = null;
   private agyAuthCache: CachedCliAuth | null = null;
   private claudeAuthCache: CachedCliAuth | null = null;
+  private agyAuthInFlight: Promise<CachedCliAuth> | null = null;
+  private claudeAuthInFlight: Promise<CachedCliAuth> | null = null;
+  private agyAuthEpoch = 0;
+  private claudeAuthEpoch = 0;
   private loginProcs = new Map<string, ReturnType<typeof Bun.spawn>>();
 
   constructor(options?: ProviderManagerOptions) {
@@ -373,7 +377,7 @@ export class ProviderManager {
     this.claudeMcpConfigPath = join(this.claudeConfigDir, "mcp_config.json");
     this.settingsFilePath = join(this.baseDir, "provider-settings.json");
     this.mockMode = Boolean(options?.mockMode);
-    this.authCacheTtlMs = options?.authCacheTtlMs ?? 15_000;
+    this.authCacheTtlMs = options?.authCacheTtlMs ?? 60_000;
     this.agyBinOverride = options?.agyBinary;
     this.claudeBinOverride = options?.claudeBinary;
     const persisted = this.loadPersistedState();
@@ -717,8 +721,23 @@ export class ProviderManager {
   }
 
   public invalidateAuthCache(provider?: "antigravity" | "claude"): void {
-    if (!provider || provider === "antigravity") this.agyAuthCache = null;
-    if (!provider || provider === "claude") this.claudeAuthCache = null;
+    if (!provider || provider === "antigravity") {
+      this.agyAuthEpoch += 1;
+      this.agyAuthCache = null;
+      this.agyAuthInFlight = null;
+    }
+    if (!provider || provider === "claude") {
+      this.claudeAuthEpoch += 1;
+      this.claudeAuthCache = null;
+      this.claudeAuthInFlight = null;
+    }
+  }
+
+  public warmAuthCache(): void {
+    void Promise.all([
+      this.checkAgyAuth(false),
+      this.checkClaudeAuth(false),
+    ]).catch(() => {});
   }
 
   private async checkAgyAuth(forceRefresh: boolean): Promise<CachedCliAuth> {
@@ -729,6 +748,26 @@ export class ProviderManager {
     ) {
       return this.agyAuthCache;
     }
+    if (!forceRefresh && this.agyAuthInFlight) {
+      return this.agyAuthInFlight;
+    }
+    const epoch = this.agyAuthEpoch;
+    const pending = this.runAgyAuthCheck();
+    this.agyAuthInFlight = pending;
+    try {
+      const res = await pending;
+      if (this.agyAuthEpoch === epoch) {
+        this.agyAuthCache = res;
+      }
+      return res;
+    } finally {
+      if (this.agyAuthInFlight === pending) {
+        this.agyAuthInFlight = null;
+      }
+    }
+  }
+
+  private async runAgyAuthCheck(): Promise<CachedCliAuth> {
     const agy = this.getAgyBinary();
     if (!agy) {
       const res: CachedCliAuth = {
@@ -738,7 +777,6 @@ export class ProviderManager {
         accountLabel: "",
         statusText: "CLI 미설치",
       };
-      this.agyAuthCache = res;
       return res;
     }
     if (this.mockMode) {
@@ -749,7 +787,6 @@ export class ProviderManager {
         accountLabel: "",
         statusText: "Mock 모드",
       };
-      this.agyAuthCache = res;
       return res;
     }
 
@@ -783,7 +820,6 @@ export class ProviderManager {
           accountLabel,
           statusText: `${accountLabel} · 정액제 $0`,
         };
-        this.agyAuthCache = res;
         return res;
       }
       const res: CachedCliAuth = {
@@ -793,7 +829,6 @@ export class ProviderManager {
         accountLabel: "",
         statusText: "로그인 필요 (격리 홈)",
       };
-      this.agyAuthCache = res;
       return res;
     } catch {
       const res: CachedCliAuth = {
@@ -803,7 +838,6 @@ export class ProviderManager {
         accountLabel: "",
         statusText: "상태 확인 실패",
       };
-      this.agyAuthCache = res;
       return res;
     }
   }
@@ -816,6 +850,26 @@ export class ProviderManager {
     ) {
       return this.claudeAuthCache;
     }
+    if (!forceRefresh && this.claudeAuthInFlight) {
+      return this.claudeAuthInFlight;
+    }
+    const epoch = this.claudeAuthEpoch;
+    const pending = this.runClaudeAuthCheck();
+    this.claudeAuthInFlight = pending;
+    try {
+      const res = await pending;
+      if (this.claudeAuthEpoch === epoch) {
+        this.claudeAuthCache = res;
+      }
+      return res;
+    } finally {
+      if (this.claudeAuthInFlight === pending) {
+        this.claudeAuthInFlight = null;
+      }
+    }
+  }
+
+  private async runClaudeAuthCheck(): Promise<CachedCliAuth> {
     const claude = this.getClaudeBinary();
     if (!claude) {
       const res: CachedCliAuth = {
@@ -825,7 +879,6 @@ export class ProviderManager {
         accountLabel: "",
         statusText: "CLI 미설치",
       };
-      this.claudeAuthCache = res;
       return res;
     }
     if (this.mockMode) {
@@ -836,7 +889,6 @@ export class ProviderManager {
         accountLabel: "",
         statusText: "Mock 모드",
       };
-      this.claudeAuthCache = res;
       return res;
     }
 
@@ -874,7 +926,6 @@ export class ProviderManager {
             accountLabel,
             statusText: `${accountLabel} · 정액제 $0`,
           };
-          this.claudeAuthCache = res;
           return res;
         }
       }
@@ -885,7 +936,6 @@ export class ProviderManager {
         accountLabel: "",
         statusText: code === 0 ? "로그인 필요 · claude auth login" : "로그인 필요 (격리 홈)",
       };
-      this.claudeAuthCache = res;
       return res;
     } catch {
       const res: CachedCliAuth = {
@@ -895,7 +945,6 @@ export class ProviderManager {
         accountLabel: "",
         statusText: "상태 확인 실패",
       };
-      this.claudeAuthCache = res;
       return res;
     }
   }

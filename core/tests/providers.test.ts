@@ -653,6 +653,51 @@ describe("local server security", () => {
     }
   });
 
+  test("warmAuthCache deduplicates concurrent getProvidersSnapshot calls and caches auth status", async () => {
+    const dir = makeTmpDir();
+    const agyBin = join(dir, "fake-agy.sh");
+    const claudeBin = join(dir, "fake-claude.sh");
+    const agyCountFile = join(dir, "agy.count");
+    const claudeCountFile = join(dir, "claude.count");
+
+    writeFileSync(
+      agyBin,
+      `#!/bin/sh\necho x >> "${agyCountFile}"\nsleep 0.08\necho "user@example.com"\nexit 0\n`,
+      { mode: 0o755 },
+    );
+    writeFileSync(
+      claudeBin,
+      `#!/bin/sh\necho x >> "${claudeCountFile}"\nsleep 0.08\necho '{"loggedIn":true,"email":"claude@example.com"}'\nexit 0\n`,
+      { mode: 0o755 },
+    );
+
+    const pm = new ProviderManager({
+      baseDir: dir,
+      userHome: dir,
+      mockMode: false,
+      agyBinary: agyBin,
+      claudeBinary: claudeBin,
+    });
+    const cfg = loadConfig({ mockMode: false, apiKey: "test-key" });
+
+    pm.warmAuthCache();
+    const [s1, s2] = await Promise.all([
+      pm.getProvidersSnapshot(cfg, false),
+      pm.getProvidersSnapshot(cfg, false),
+    ]);
+    const s3 = await pm.getProvidersSnapshot(cfg, false);
+
+    expect(s1.providers.find((p) => p.id === "antigravity")?.loggedIn).toBe(true);
+    expect(s1.providers.find((p) => p.id === "claude")?.loggedIn).toBe(true);
+    expect(s2.providers.find((p) => p.id === "antigravity")?.accountLabel).toBe("user@example.com");
+    expect(s3.providers.find((p) => p.id === "claude")?.accountLabel).toBe("claude@example.com");
+
+    const agyCalls = readFileSync(agyCountFile, "utf8").trim().split("\n").filter(Boolean).length;
+    const claudeCalls = readFileSync(claudeCountFile, "utf8").trim().split("\n").filter(Boolean).length;
+    expect(agyCalls).toBe(1);
+    expect(claudeCalls).toBe(1);
+  });
+
   test("rejects unauthenticated and cross-origin WebSocket upgrades", async () => {
     const dir = makeTmpDir();
     const srv = startSoftdiveServer(
