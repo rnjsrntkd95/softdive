@@ -2,6 +2,24 @@ import AppKit
 import Foundation
 import WebKit
 
+private final class WindowDragStripView: NSView {
+    override var mouseDownCanMoveWindow: Bool { return true }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let local = convert(point, from: superview)
+        guard bounds.contains(local) else { return nil }
+        // Keep top-left window traffic lights clickable.
+        if local.x < 76 && local.y > bounds.height - 24 {
+            return nil
+        }
+        return self
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        window?.performDrag(with: event)
+    }
+}
+
 final class SettingsWindow: NSObject, WKScriptMessageHandler, WKNavigationDelegate, NSWindowDelegate {
     private var window: NSWindow!
     private var webView: WKWebView!
@@ -90,6 +108,9 @@ final class SettingsWindow: NSObject, WKScriptMessageHandler, WKNavigationDelega
         wv.setValue(false, forKey: "drawsBackground")
 
         fx.addSubview(wv)
+        let dragStrip = WindowDragStripView(frame: NSRect(x: 0, y: height - 54, width: width, height: 54))
+        dragStrip.autoresizingMask = [.width, .minYMargin]
+        fx.addSubview(dragStrip)
         win.contentView = fx
 
         self.window = win

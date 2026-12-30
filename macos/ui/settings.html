@@ -61,6 +61,8 @@
       align-items: center;
       justify-content: space-between;
       padding: 0 2px;
+      user-select: none;
+      -webkit-user-select: none;
     }
     .brand {
       display: flex;
@@ -99,6 +101,8 @@
       padding: 2px;
       border-radius: 9px;
       background: rgba(15, 23, 42, 0.07);
+      user-select: none;
+      -webkit-user-select: none;
     }
     .tab-btn {
       height: 27px;
@@ -654,29 +658,18 @@
       color: #0F766E;
       box-shadow: 0 0 0 3px rgba(13, 148, 136, 0.16);
     }
-    .shortcut-pill.empty {
+    .shortcut-pill.fixed {
+      background: rgba(15, 23, 42, 0.055);
+      border-color: rgba(15, 23, 42, 0.09);
       color: #475569;
       font-weight: 500;
-      border-style: dashed;
-      border-color: rgba(15, 23, 42, 0.36);
-    }
-    .shortcut-pill.empty:hover {
-      color: #0F172A;
+      cursor: default;
+      pointer-events: none;
     }
     .section-meta-hint {
       font-size: 12px;
       font-weight: 400;
       color: #475569;
-    }
-    .fixed-sc-label {
-      font-size: 12px;
-      font-weight: 500;
-      color: #475569;
-      padding: 0 4px 4px;
-      margin-top: 8px;
-    }
-    .fixed-sc-card {
-      background: rgba(255, 255, 255, 0.62);
     }
     #tabInput .card.padded { padding: 6px 12px; }
     #tabInput .row { padding: 5.5px 0; }
@@ -1114,14 +1107,11 @@
         color: #F8FAFC;
         box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
       }
-      .section-label, .fixed-sc-label { color: #9FB0C7; }
+      .section-label { color: #9FB0C7; }
       .section-meta-hint { color: #9FB0C7; }
       .card {
         background: #262C37;
         border-color: rgba(255, 255, 255, 0.11);
-      }
-      .fixed-sc-card {
-        background: rgba(38, 44, 55, 0.68);
       }
       .card.card-highlight {
         border-color: rgba(45, 212, 191, 0.52);
@@ -1271,12 +1261,14 @@
         color: #5EEAD4;
         box-shadow: 0 0 0 3px rgba(45, 212, 191, 0.22);
       }
-      .shortcut-pill.empty {
-        background: transparent;
-        border-color: rgba(255, 255, 255, 0.34);
-        color: #B6C2D4;
+      .shortcut-pill.fixed {
+        background: rgba(255, 255, 255, 0.05);
+        border-color: rgba(255, 255, 255, 0.09);
+        color: #9FB0C7;
+        font-weight: 500;
+        cursor: default;
+        pointer-events: none;
       }
-      .shortcut-pill.empty:hover { color: #F8FAFC; }
       kbd {
         background: #323947;
         border-color: rgba(255, 255, 255, 0.22);
@@ -1637,25 +1629,22 @@
                 <button id="shortcutBtnApprove" class="shortcut-pill" type="button" aria-label="위험 작업 승인 단축키 변경">⌘↩</button>
               </div>
             </div>
-            <div id="shortcutRowSettings" class="row" style="padding-bottom: 2px;">
+            <div id="shortcutRowSettings" class="row">
               <span class="row-label" data-i18n="scSettingsTitle">설정 열기</span>
               <div class="shortcut-controls">
-                <button id="shortcutResetSettings" class="btn-link muted" type="button" style="display:none;" data-i18n="scClear">삭제</button>
-                <button id="shortcutBtnSettings" class="shortcut-pill empty" type="button" aria-label="설정 열기 단축키 변경">단축키 지정</button>
+                <button id="shortcutResetSettings" class="btn-link muted" type="button" style="display:none;" data-i18n="scReset">초기화</button>
+                <button id="shortcutBtnSettings" class="shortcut-pill" type="button" aria-label="설정 열기 단축키 변경">⌥,</button>
               </div>
             </div>
-            <div id="shortcutHint" class="shortcut-hint" role="status" aria-live="polite"></div>
-          </div>
-          <div class="fixed-sc-label" data-i18n="scFixedLabel">고정 단축키</div>
-          <div class="card padded fixed-sc-card">
-            <div class="row" style="padding-top: 2px;">
+            <div class="row">
               <span class="row-label" data-i18n="scEmergencyTitle">작업 즉시 중단</span>
-              <kbd>Esc×2</kbd>
+              <span class="shortcut-pill fixed" aria-disabled="true">Esc×2</span>
             </div>
-            <div class="row" style="padding-bottom: 2px;">
+            <div id="shortcutRowLast" class="row" style="padding-bottom: 2px;">
               <span class="row-label" data-i18n="scCancelTitle">닫기 · 승인 취소</span>
-              <kbd>Esc</kbd>
+              <span class="shortcut-pill fixed" aria-disabled="true">Esc</span>
             </div>
+            <div id="shortcutHint" class="shortcut-hint" role="status" aria-live="polite"></div>
           </div>
         </div>
 
@@ -1915,7 +1904,6 @@
           tLaunchLoginOff: "로그인 시 자동 실행 꺼짐",
           secShortcuts: "단축키",
           scEditHint: "클릭하여 변경",
-          scFixedLabel: "고정 단축키",
           secWakeWord: "호출어",
           scPttTitle: "길게 눌러 말하기",
           scApproveTitle: "위험 작업 승인",
@@ -2094,7 +2082,6 @@
           tLaunchLoginOff: "Launch at login disabled",
           secShortcuts: "Shortcuts",
           scEditHint: "Click to change",
-          scFixedLabel: "Fixed shortcuts",
           secWakeWord: "Wake Word",
           scPttTitle: "Hold to talk",
           scApproveTitle: "Approve action",
@@ -3096,7 +3083,7 @@
           pttIsDefault: true,
           approve: "⌘↩",
           approveIsDefault: true,
-          settings: "",
+          settings: "⌥,",
           settingsIsDefault: true,
           recordingTarget: "",
           errorMessage: ""
@@ -3108,7 +3095,7 @@
         var pttReset = document.getElementById("shortcutResetPtt");
         var appReset = document.getElementById("shortcutResetApprove");
         var setReset = document.getElementById("shortcutResetSettings");
-        var setRow = document.getElementById("shortcutRowSettings");
+        var lastRow = document.getElementById("shortcutRowLast");
         var resetAll = document.getElementById("btnResetAllShortcuts");
         var editHint = document.getElementById("shortcutEditHint");
         var hintEl = document.getElementById("shortcutHint");
@@ -3122,12 +3109,8 @@
           appBtn.textContent = (rec === "approve") ? tr("scRecordingPill") : (info.approve || "⌘↩");
         }
         if (setBtn) {
-          var hasSettingsKey = Boolean(info.settings);
           setBtn.classList.toggle("recording", rec === "settings");
-          setBtn.classList.toggle("empty", rec !== "settings" && !hasSettingsKey);
-          setBtn.textContent = (rec === "settings")
-            ? tr("scRecordingPill")
-            : (hasSettingsKey ? info.settings : tr("scNone"));
+          setBtn.textContent = (rec === "settings") ? tr("scRecordingPill") : (info.settings || "⌥,");
         }
         if (pttReset) {
           pttReset.style.display = (!info.pttIsDefault && rec !== "ptt") ? "inline-flex" : "none";
@@ -3136,7 +3119,7 @@
           appReset.style.display = (!info.approveIsDefault && rec !== "approve") ? "inline-flex" : "none";
         }
         if (setReset) {
-          setReset.style.display = (!info.settingsIsDefault && Boolean(info.settings) && rec !== "settings") ? "inline-flex" : "none";
+          setReset.style.display = (!info.settingsIsDefault && rec !== "settings") ? "inline-flex" : "none";
         }
         var hasCustomShortcut = (!info.pttIsDefault || !info.approveIsDefault || !info.settingsIsDefault);
         if (resetAll) {
@@ -3147,8 +3130,8 @@
         }
 
         var showHint = Boolean(info.errorMessage || rec);
-        if (setRow) {
-          setRow.style.paddingBottom = showHint ? "9px" : "2px";
+        if (lastRow) {
+          lastRow.style.paddingBottom = showHint ? "9px" : "2px";
         }
         if (hintEl) {
           hintEl.className = "shortcut-hint";
@@ -3157,7 +3140,7 @@
             hintEl.textContent = info.errorMessage;
           } else if (rec) {
             hintEl.className = "shortcut-hint show recording";
-            hintEl.textContent = (rec === "settings") ? tr("scHintRecordingClear") : tr("scHintRecording");
+            hintEl.textContent = tr("scHintRecording");
           } else {
             hintEl.textContent = "";
           }
@@ -3375,7 +3358,7 @@
       });
       document.getElementById("shortcutResetSettings").addEventListener("click", function () {
         post({ type: "shortcut_reset", target: "settings" });
-        showToast(tr("tShortcutCleared"));
+        showToast(tr("tShortcutReset"));
       });
       document.getElementById("btnResetAllShortcuts").addEventListener("click", function () {
         post({ type: "shortcut_reset", target: "all" });

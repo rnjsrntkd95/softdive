@@ -10,6 +10,7 @@ private struct ShortcutBinding: Equatable {
 
     static let defaultPtt = ShortcutBinding(keyCode: 49, modifiers: modOpt)
     static let defaultApprove = ShortcutBinding(keyCode: 36, modifiers: modCmd)
+    static let defaultSettings = ShortcutBinding(keyCode: 43, modifiers: modOpt)
 
     let keyCode: UInt16
     let modifiers: UInt32
@@ -133,6 +134,53 @@ private struct ShortcutBinding: Equatable {
         if (modifiers & Self.modCmd) != 0 { out += "⌘" }
         out += Self.keyLabel(for: keyCode) ?? "Key\(keyCode)"
         return out
+    }
+
+    func menuKeyEquivalent() -> (key: String, modifiers: NSEvent.ModifierFlags) {
+        var flags: NSEvent.ModifierFlags = []
+        if (modifiers & Self.modCtrl) != 0 { flags.insert(.control) }
+        if (modifiers & Self.modOpt) != 0 { flags.insert(.option) }
+        if (modifiers & Self.modShift) != 0 { flags.insert(.shift) }
+        if (modifiers & Self.modCmd) != 0 { flags.insert(.command) }
+
+        let key: String
+        switch keyCode {
+        case 49: key = " "
+        case 36, 76: key = "\r"
+        case 48: key = "\t"
+        case 51: key = "\u{0008}"
+        case 117: key = "\u{007f}"
+        case 123: key = String(Character(UnicodeScalar(NSLeftArrowFunctionKey)!))
+        case 124: key = String(Character(UnicodeScalar(NSRightArrowFunctionKey)!))
+        case 125: key = String(Character(UnicodeScalar(NSDownArrowFunctionKey)!))
+        case 126: key = String(Character(UnicodeScalar(NSUpArrowFunctionKey)!))
+        case 122: key = String(Character(UnicodeScalar(NSF1FunctionKey)!))
+        case 120: key = String(Character(UnicodeScalar(NSF2FunctionKey)!))
+        case 99: key = String(Character(UnicodeScalar(NSF3FunctionKey)!))
+        case 118: key = String(Character(UnicodeScalar(NSF4FunctionKey)!))
+        case 96: key = String(Character(UnicodeScalar(NSF5FunctionKey)!))
+        case 97: key = String(Character(UnicodeScalar(NSF6FunctionKey)!))
+        case 98: key = String(Character(UnicodeScalar(NSF7FunctionKey)!))
+        case 100: key = String(Character(UnicodeScalar(NSF8FunctionKey)!))
+        case 101: key = String(Character(UnicodeScalar(NSF9FunctionKey)!))
+        case 109: key = String(Character(UnicodeScalar(NSF10FunctionKey)!))
+        case 103: key = String(Character(UnicodeScalar(NSF11FunctionKey)!))
+        case 111: key = String(Character(UnicodeScalar(NSF12FunctionKey)!))
+        case 105: key = String(Character(UnicodeScalar(NSF13FunctionKey)!))
+        case 107: key = String(Character(UnicodeScalar(NSF14FunctionKey)!))
+        case 113: key = String(Character(UnicodeScalar(NSF15FunctionKey)!))
+        case 106: key = String(Character(UnicodeScalar(NSF16FunctionKey)!))
+        case 64: key = String(Character(UnicodeScalar(NSF17FunctionKey)!))
+        case 79: key = String(Character(UnicodeScalar(NSF18FunctionKey)!))
+        case 80: key = String(Character(UnicodeScalar(NSF19FunctionKey)!))
+        default:
+            if let lbl = Self.keyLabel(for: keyCode), lbl.count == 1 {
+                key = lbl.lowercased()
+            } else {
+                key = ""
+            }
+        }
+        return (key, flags)
     }
 
     func isReservedSystemCombo() -> Bool {
@@ -298,7 +346,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var isPttActive: Bool = false
     private var pttShortcut: ShortcutBinding = .defaultPtt
     private var approveShortcut: ShortcutBinding = .defaultApprove
-    private var settingsShortcut: ShortcutBinding? = nil
+    private var settingsShortcut: ShortcutBinding = .defaultSettings
     private var recordingShortcutTarget: String? = nil
     private var shortcutErrorMessage: String = ""
     private var isScreenLocked: Bool = false
@@ -571,6 +619,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         if settingsMenuItem != nil {
             settingsMenuItem.title = L("Settings...", "설정...")
+            updateSettingsMenuShortcut()
         }
         syncUpdateUI()
         if quitMenuItem != nil {
@@ -691,6 +740,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 settingsShortcut = loaded
             }
         }
+        if settingsShortcut == pttShortcut || settingsShortcut == approveShortcut {
+            let fallbacks: [ShortcutBinding] = [
+                .defaultSettings,
+                ShortcutBinding(keyCode: 43, modifiers: ShortcutBinding.modCtrl | ShortcutBinding.modOpt),
+                ShortcutBinding(keyCode: 1, modifiers: ShortcutBinding.modCtrl | ShortcutBinding.modOpt)
+            ]
+            if let alt = fallbacks.first(where: { $0 != pttShortcut && $0 != approveShortcut }) {
+                settingsShortcut = alt
+            }
+        }
     }
 
     private func setupStatusBar() {
@@ -715,8 +774,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(NSMenuItem.separator())
 
         // 3. Settings & Quit
-        settingsMenuItem = NSMenuItem(title: L("Settings...", "설정..."), action: #selector(openSettingsWindow), keyEquivalent: ",")
+        settingsMenuItem = NSMenuItem(title: L("Settings...", "설정..."), action: #selector(openSettingsWindow), keyEquivalent: "")
         settingsMenuItem.target = self
+        updateSettingsMenuShortcut()
         menu.addItem(settingsMenuItem)
 
         updateMenuItem = NSMenuItem(title: L("Check for Updates...", "업데이트 확인..."), action: #selector(checkUpdatesFromMenu), keyEquivalent: "")
@@ -1042,8 +1102,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 "pttIsDefault": pttShortcut == .defaultPtt,
                 "approve": approveShortcut.displayString,
                 "approveIsDefault": approveShortcut == .defaultApprove,
-                "settings": settingsShortcut?.displayString ?? "",
-                "settingsIsDefault": settingsShortcut == nil,
+                "settings": settingsShortcut.displayString,
+                "settingsIsDefault": settingsShortcut == .defaultSettings,
                 "recordingTarget": recordingShortcutTarget ?? "",
                 "errorMessage": shortcutErrorMessage
             ]
@@ -2006,19 +2066,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    private func updateSettingsMenuShortcut() {
+        guard settingsMenuItem != nil else { return }
+        let equiv = settingsShortcut.menuKeyEquivalent()
+        settingsMenuItem.keyEquivalent = equiv.key
+        settingsMenuItem.keyEquivalentModifierMask = equiv.key.isEmpty ? [] : equiv.modifiers
+    }
+
     private func saveShortcuts() {
         let ud = UserDefaults.standard
         ud.set(Int(pttShortcut.keyCode), forKey: PrefKey.pttShortcutKeyCode)
         ud.set(Int(pttShortcut.modifiers), forKey: PrefKey.pttShortcutModifiers)
         ud.set(Int(approveShortcut.keyCode), forKey: PrefKey.approveShortcutKeyCode)
         ud.set(Int(approveShortcut.modifiers), forKey: PrefKey.approveShortcutModifiers)
-        if let sc = settingsShortcut {
-            ud.set(Int(sc.keyCode), forKey: PrefKey.settingsShortcutKeyCode)
-            ud.set(Int(sc.modifiers), forKey: PrefKey.settingsShortcutModifiers)
-        } else {
-            ud.removeObject(forKey: PrefKey.settingsShortcutKeyCode)
-            ud.removeObject(forKey: PrefKey.settingsShortcutModifiers)
-        }
+        ud.set(Int(settingsShortcut.keyCode), forKey: PrefKey.settingsShortcutKeyCode)
+        ud.set(Int(settingsShortcut.modifiers), forKey: PrefKey.settingsShortcutModifiers)
     }
 
     private func startShortcutRecording(target: String) {
@@ -2051,18 +2113,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             approveShortcut = .defaultApprove
         }
         if target == "settings" || target == "all" {
-            settingsShortcut = nil
+            settingsShortcut = .defaultSettings
         }
-        if pttShortcut == approveShortcut {
+        if pttShortcut == approveShortcut || pttShortcut == settingsShortcut || approveShortcut == settingsShortcut {
             pttShortcut = .defaultPtt
             approveShortcut = .defaultApprove
-        }
-        if let sc = settingsShortcut, sc == pttShortcut || sc == approveShortcut {
-            settingsShortcut = nil
+            settingsShortcut = .defaultSettings
         }
         recordingShortcutTarget = nil
         shortcutErrorMessage = ""
         saveShortcuts()
+        updateSettingsMenuShortcut()
         syncAllUI()
     }
 
@@ -2095,7 +2156,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         var others: [ShortcutBinding] = []
         if target != "ptt" { others.append(pttShortcut) }
         if target != "approve" { others.append(approveShortcut) }
-        if target != "settings", let sc = settingsShortcut { others.append(sc) }
+        if target != "settings" { others.append(settingsShortcut) }
         if others.contains(candidate) {
             shortcutErrorMessage = L("Already used by another Softdive shortcut.", "다른 Softdive 단축키와 중복됩니다.")
             pushSettingsState()
@@ -2112,6 +2173,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         recordingShortcutTarget = nil
         shortcutErrorMessage = ""
         saveShortcuts()
+        updateSettingsMenuShortcut()
         syncAllUI()
     }
 
@@ -2192,11 +2254,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return false
         }
 
-        if let sc = settingsShortcut,
-           type == .keyDown,
+        if type == .keyDown,
            !isRepeat,
-           normKeyCode == sc.keyCode,
-           currentMods == sc.modifiers,
+           normKeyCode == settingsShortcut.keyCode,
+           currentMods == settingsShortcut.modifiers,
            currentState != "running",
            pendingApprovalRequestId == nil,
            !isPttActive,
@@ -2294,11 +2355,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return false
         }
 
-        if let sc = settingsShortcut,
-           event.type == .keyDown,
+        if event.type == .keyDown,
            !event.isARepeat,
-           normKeyCode == sc.keyCode,
-           currentMods == sc.modifiers,
+           normKeyCode == settingsShortcut.keyCode,
+           currentMods == settingsShortcut.modifiers,
            currentState != "running",
            pendingApprovalRequestId == nil,
            !isPttActive,
@@ -2825,6 +2885,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self.stopMenuItem.isEnabled = (self.currentState == "running" || self.pendingApprovalRequestId != nil)
 
             self.updateMenuBarIcon()
+            self.updateSettingsMenuShortcut()
             self.pushPresenceState()
             if self.settingsWindow.isVisible {
                 self.pushSettingsState()
