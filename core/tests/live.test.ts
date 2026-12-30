@@ -8,7 +8,8 @@ import {
   calculateLiveCostUsd,
   extractLiveTokenUsage,
 } from "../src/budget.ts";
-import { loadConfig } from "../src/config.ts";
+import { ProviderManager } from "../src/cli-runner.ts";
+import { loadConfig, shortModelName } from "../src/config.ts";
 import { startSoftdiveServer } from "../src/index.ts";
 import {
   buildLiveConnectConfig,
@@ -70,6 +71,10 @@ describe("live pricing & budget", () => {
     // total = 3.5475
     const cost = calculateLiveCostUsd("gemini-live-1", usage);
     expect(cost).toBeCloseTo(3.5475, 5);
+    expect(calculateLiveCostUsd("gemini-4-live", usage)).toBeCloseTo(3.5475, 5);
+    expect(loadConfig({ apiKey: "k" }).liveModel).toBe("gemini-4-live");
+    expect(shortModelName("gemini-4-live")).toBe("4 Live");
+    expect(shortModelName("gemini-live-1")).toBe("Live 1");
   });
 
   test("shares monthly warn ($30) and hard cap ($35) between Computer Use and Live", () => {
@@ -629,6 +634,98 @@ describe("live websocket integration (mock mode)", () => {
 
         ws.onerror = () => reject(new Error("live ws error"));
       });
+    } finally {
+      srv.stop();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("defaults liveModel to gemini-4-live, validates/persists selection, and resets active Live session on change", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "softdive-live-model-"));
+    const providerDir = join(dir, "providers");
+    const srv = startSoftdiveServer(
+      {
+        port: 0,
+        mockMode: true,
+        apiKey: "main-key",
+        liveIdleTimeoutMs: 5_000,
+        usageFilePath: join(dir, "usage.json"),
+      },
+      { providerBaseDir: providerDir },
+    );
+
+    try {
+      const provRes1 = await fetch(`http://${srv.host}:${srv.port}/providers`, {
+        headers: { Authorization: `Bearer ${srv.authToken}` },
+      });
+      const provJson1 = (await provRes1.json()) as {
+        live: { model: string; models: Array<{ id: string; label: string }> };
+      };
+      expect(provJson1.live.model).toBe("gemini-4-live");
+      expect(provJson1.live.models.map((m) => m.id)).toEqual([
+        "gemini-4-live",
+        "gemini-live-1",
+      ]);
+
+      const badRes = await fetch(`http://${srv.host}:${srv.port}/providers/select`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${srv.authToken}`,
+        },
+        body: JSON.stringify({ liveModel: "nonexistent-live-model" }),
+      });
+      expect(badRes.status).toBe(400);
+
+      await new Promise<void>((resolve, reject) => {
+        const ws = new WebSocket(`ws://${srv.host}:${srv.port}/live?token=${srv.authToken}`);
+        const timer = setTimeout(() => {
+          ws.close();
+          reject(new Error("Expected Live session disconnect on liveModel change"));
+        }, 4000);
+
+        let triggeredChange = false;
+
+        ws.onopen = () => {
+          ws.send(JSON.stringify({ type: "live_start", videoEnabled: false }));
+        };
+
+        ws.onmessage = (ev) => {
+          const msg = JSON.parse(String(ev.data)) as LiveCoreToClientMessage;
+          if (msg.type === "live_status" && msg.state === "active" && !triggeredChange) {
+            expect(msg.model).toBe("gemini-4-live");
+            triggeredChange = true;
+            void fetch(`http://${srv.host}:${srv.port}/providers/select`, {
+              method: "POST",
+              headers: {
+                "Content-Type": "application/json",
+                Authorization: `Bearer ${srv.authToken}`,
+              },
+              body: JSON.stringify({ liveModel: "gemini-live-1" }),
+            });
+          } else if (
+            triggeredChange &&
+            msg.type === "live_status" &&
+            msg.state === "disconnected"
+          ) {
+            clearTimeout(timer);
+            expect(msg.message).toContain("음성 모델 변경");
+            ws.close();
+            resolve();
+          }
+        };
+
+        ws.onerror = () => reject(new Error("live ws error"));
+      });
+
+      const healthRes = await fetch(`http://${srv.host}:${srv.port}/health`, {
+        headers: { Authorization: `Bearer ${srv.authToken}` },
+      });
+      const health = (await healthRes.json()) as { liveModel: string };
+      expect(health.liveModel).toBe("gemini-live-1");
+
+      const reloaded = new ProviderManager({ baseDir: providerDir, mockMode: true });
+      expect(reloaded.getLiveModel()).toBe("gemini-live-1");
     } finally {
       srv.stop();
       rmSync(dir, { recursive: true, force: true });

@@ -16,7 +16,12 @@ import {
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { AgyAcpClient, type AcpLiveSession } from "./acp-client.ts";
-import type { SoftdiveConfig } from "./config.ts";
+import {
+  DEFAULT_LIVE_MODEL,
+  LIVE_MODEL_CATALOG,
+  type LiveModelOption,
+  type SoftdiveConfig,
+} from "./config.ts";
 
 export type ActionProviderId = "antigravity" | "claude";
 export type ReasoningEffort = "low" | "medium" | "high" | "xhigh";
@@ -65,6 +70,7 @@ export interface ProviderSelectionPatch {
   escalationProvider?: ActionProviderId;
   escalationModel?: string;
   escalationEffort?: ReasoningEffort;
+  liveModel?: string;
 }
 
 export interface ProvidersSnapshot {
@@ -74,6 +80,7 @@ export interface ProvidersSnapshot {
     model: string;
     connected: boolean;
     freeTier: boolean;
+    models: LiveModelOption[];
   };
   providers: ProviderStatusEntry[];
   isolatedHomes: {
@@ -349,6 +356,7 @@ export class ProviderManager {
 
   private selection: ProviderSelection;
   private enabledProviders: ActionProviderId[] | null = null;
+  private liveModel: string | null = null;
   private agyAuthCache: CachedCliAuth | null = null;
   private claudeAuthCache: CachedCliAuth | null = null;
   private loginProcs = new Map<string, ReturnType<typeof Bun.spawn>>();
@@ -371,6 +379,7 @@ export class ProviderManager {
     const persisted = this.loadPersistedState();
     this.selection = persisted.selection;
     this.enabledProviders = persisted.enabledProviders;
+    this.liveModel = persisted.liveModel;
   }
 
   public getAgyBinary(): string | null {
@@ -421,27 +430,34 @@ export class ProviderManager {
   private loadPersistedState(): {
     selection: ProviderSelection;
     enabledProviders: ActionProviderId[] | null;
+    liveModel: string | null;
   } {
     const selection = this.loadSelection();
     try {
       if (!existsSync(this.settingsFilePath)) {
-        return { selection, enabledProviders: null };
+        return { selection, enabledProviders: null, liveModel: null };
       }
       const raw = JSON.parse(readFileSync(this.settingsFilePath, "utf8")) as Record<string, unknown>;
-      if (!Array.isArray(raw.enabledProviders)) {
-        return { selection, enabledProviders: null };
-      }
-      const seen = new Set<ActionProviderId>();
-      const valid: ActionProviderId[] = [];
-      for (const item of raw.enabledProviders) {
-        if ((item === "antigravity" || item === "claude") && !seen.has(item)) {
-          seen.add(item);
-          valid.push(item);
+      let enabledProviders: ActionProviderId[] | null = null;
+      if (Array.isArray(raw.enabledProviders)) {
+        const seen = new Set<ActionProviderId>();
+        const valid: ActionProviderId[] = [];
+        for (const item of raw.enabledProviders) {
+          if ((item === "antigravity" || item === "claude") && !seen.has(item)) {
+            seen.add(item);
+            valid.push(item);
+          }
         }
+        enabledProviders = valid;
       }
-      return { selection, enabledProviders: valid };
+      const liveModel =
+        typeof raw.liveModel === "string" &&
+        LIVE_MODEL_CATALOG.some((m) => m.id === raw.liveModel)
+          ? raw.liveModel
+          : null;
+      return { selection, enabledProviders, liveModel };
     } catch {
-      return { selection, enabledProviders: null };
+      return { selection, enabledProviders: null, liveModel: null };
     }
   }
 
@@ -450,8 +466,22 @@ export class ProviderManager {
     const payload = {
       ...this.selection,
       ...(this.enabledProviders !== null ? { enabledProviders: this.enabledProviders } : {}),
+      ...(this.liveModel !== null ? { liveModel: this.liveModel } : {}),
     };
     writeFileSync(this.settingsFilePath, JSON.stringify(payload, null, 2), "utf8");
+  }
+
+  public getLiveModel(fallback = DEFAULT_LIVE_MODEL): string {
+    return this.liveModel ?? fallback;
+  }
+
+  public setLiveModel(model: string): string {
+    const valid = LIVE_MODEL_CATALOG.some((m) => m.id === model)
+      ? model
+      : DEFAULT_LIVE_MODEL;
+    this.liveModel = valid;
+    this.persistState();
+    return valid;
   }
 
   public getEnabledProviders(
@@ -893,6 +923,7 @@ export class ProviderManager {
         model: config.liveModel,
         connected: liveConnected,
         freeTier: hasSeparateLiveKey,
+        models: LIVE_MODEL_CATALOG,
       },
       providers: [
         {

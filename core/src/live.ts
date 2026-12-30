@@ -1215,6 +1215,15 @@ export class LiveVoiceController {
     this.syncSettings();
   }
 
+  public handleModelUpdated(): void {
+    if (this.disposed) return;
+    if (this.state === "active" || this.state === "connecting") {
+      this.stop("disconnected", "음성 모델 변경으로 세션을 재설정했습니다.");
+      return;
+    }
+    this.syncSettings();
+  }
+
   private emitStatus(message: string): void {
     const shell = this.getShellSession();
     this.send({

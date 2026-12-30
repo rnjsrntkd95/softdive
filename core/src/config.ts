@@ -50,7 +50,30 @@ export interface LiveModelPricing {
   videoCachedPer1M: number;
 }
 
+export interface LiveModelOption {
+  id: string;
+  label: string;
+  badge?: string;
+}
+
+export const DEFAULT_LIVE_MODEL = "gemini-4-live";
+
+export const LIVE_MODEL_CATALOG: LiveModelOption[] = [
+  { id: "gemini-4-live", label: "Gemini 4 Live", badge: "추천" },
+  { id: "gemini-live-1", label: "Gemini Live 1" },
+];
+
 export const LIVE_MODEL_PRICING: Record<string, LiveModelPricing> = {
+  "gemini-4-live": {
+    textInputPer1M: 0.75,
+    textCachedPer1M: 0.0375,
+    textOutputPer1M: 4.5,
+    audioInputPer1M: 3.0,
+    audioCachedPer1M: 0.15,
+    audioOutputPer1M: 12.0,
+    videoInputPer1M: 1.0,
+    videoCachedPer1M: 0.05,
+  },
   "gemini-live-1": {
     textInputPer1M: 0.75,
     textCachedPer1M: 0.0375,
@@ -140,7 +163,7 @@ export function loadConfig(overrides?: Partial<SoftdiveConfig>): SoftdiveConfig 
     process.env.SOFTDIVE_ESCALATION_MODEL ??
     "gemini-helium";
   const liveModel =
-    overrides?.liveModel ?? process.env.SOFTDIVE_LIVE_MODEL ?? "gemini-live-1";
+    overrides?.liveModel ?? process.env.SOFTDIVE_LIVE_MODEL ?? DEFAULT_LIVE_MODEL;
   const liveIdleTimeoutMs =
     overrides?.liveIdleTimeoutMs !== undefined
       ? Math.min(300_000, Math.max(200, Math.round(overrides.liveIdleTimeoutMs)))
@@ -336,10 +359,11 @@ export function getModelPricing(model: string): ModelPricing {
 }
 
 export function getLiveModelPricing(model: string): LiveModelPricing {
-  return LIVE_MODEL_PRICING[model] ?? LIVE_MODEL_PRICING["gemini-live-1"];
+  return LIVE_MODEL_PRICING[model] ?? LIVE_MODEL_PRICING[DEFAULT_LIVE_MODEL];
 }
 
 export function shortModelName(model: string): string {
+  if (model.includes("4-live") || model.includes("live-4")) return "4 Live";
   if (model.includes("live")) return "Live 1";
   if (model.includes("helium")) return "Helium";
   if (model.includes("neon")) return "Neon";

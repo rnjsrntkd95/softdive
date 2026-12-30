@@ -15,7 +15,11 @@ import {
   ProviderManager,
   type ProviderSelectionPatch,
 } from "./cli-runner.ts";
-import { loadConfig, type SoftdiveConfig } from "./config.ts";
+import {
+  LIVE_MODEL_CATALOG,
+  loadConfig,
+  type SoftdiveConfig,
+} from "./config.ts";
 import type { DomAction } from "./dom.ts";
 import {
   GeminiComputerUseProvider,
@@ -74,6 +78,9 @@ export function startSoftdiveServer(
     mockMode: config.mockMode,
     baseDir: options?.providerBaseDir,
   });
+  if (!overrides?.liveModel && !process.env.SOFTDIVE_LIVE_MODEL) {
+    config.liveModel = providerManager.getLiveModel(config.liveModel);
+  }
   const cliRunner = new CliTaskRunner(providerManager);
 
   const authToken =
@@ -254,6 +261,7 @@ export function startSoftdiveServer(
           uiLanguage?: "en" | "ko";
           apiKey?: string;
           liveApiKey?: string;
+          liveModel?: string;
           warnUsd?: number;
           limitUsd?: number;
         } = {};
@@ -264,12 +272,23 @@ export function startSoftdiveServer(
             uiLanguage?: "en" | "ko";
             apiKey?: string;
             liveApiKey?: string;
+            liveModel?: string;
             warnUsd?: number;
             limitUsd?: number;
           };
         } catch {
           return jsonResp(
             { ok: false, error: "invalid_json" },
+            { status: 400 },
+          );
+        }
+        if (
+          body.liveModel !== undefined &&
+          (typeof body.liveModel !== "string" ||
+            !LIVE_MODEL_CATALOG.some((m) => m.id === body.liveModel))
+        ) {
+          return jsonResp(
+            { ok: false, error: "invalid_live_model" },
             { status: 400 },
           );
         }
@@ -283,6 +302,10 @@ export function startSoftdiveServer(
           uiLanguage = body.uiLanguage;
         }
         const prevLiveApiKey = config.liveApiKey;
+        const prevLiveModel = config.liveModel;
+        if (typeof body.liveModel === "string") {
+          config.liveModel = providerManager.setLiveModel(body.liveModel);
+        }
         if (typeof body.apiKey === "string") {
           config.apiKey = body.apiKey.trim();
           if (provider instanceof GeminiComputerUseProvider) {
@@ -318,9 +341,12 @@ export function startSoftdiveServer(
           budget.setLimits(nextWarn, nextLimit);
         }
         const liveKeyChanged = config.liveApiKey !== prevLiveApiKey;
+        const liveModelChanged = config.liveModel !== prevLiveModel;
         for (const lc of activeLiveControllers) {
           if (liveKeyChanged) {
             lc.handleApiKeyUpdated();
+          } else if (liveModelChanged) {
+            lc.handleModelUpdated();
           } else {
             lc.syncSettings();
           }
@@ -333,6 +359,7 @@ export function startSoftdiveServer(
           uiLanguage,
           hasApiKey: config.mockMode || Boolean(config.apiKey),
           hasSeparateLiveKey: Boolean(separateLiveKey),
+          liveModel: config.liveModel,
           liveFreeTier: config.liveFreeTier,
           warnUsd: budget.getWarnUsd(),
           limitUsd: budget.getLimitUsd(),
@@ -366,13 +393,39 @@ export function startSoftdiveServer(
         ) {
           return jsonResp({ ok: false, error: "invalid_escalation_provider" }, { status: 400 });
         }
-        const selection = providerManager.select(body);
-        if (!config.mockMode) {
-          cliRunner.prewarm(
-            selection.actionProvider,
-            selection.actionModel,
-            selection.actionEffort,
-          );
+        if (
+          body.liveModel !== undefined &&
+          (typeof body.liveModel !== "string" ||
+            !LIVE_MODEL_CATALOG.some((m) => m.id === body.liveModel))
+        ) {
+          return jsonResp({ ok: false, error: "invalid_live_model" }, { status: 400 });
+        }
+        if (typeof body.liveModel === "string") {
+          const prevLiveModel = config.liveModel;
+          config.liveModel = providerManager.setLiveModel(body.liveModel);
+          if (config.liveModel !== prevLiveModel) {
+            for (const lc of activeLiveControllers) {
+              lc.handleModelUpdated();
+            }
+          }
+        }
+        const hasActionPatch =
+          body.actionProvider !== undefined ||
+          body.actionModel !== undefined ||
+          body.actionEffort !== undefined ||
+          body.escalationEnabled !== undefined ||
+          body.escalationProvider !== undefined ||
+          body.escalationModel !== undefined ||
+          body.escalationEffort !== undefined;
+        if (hasActionPatch) {
+          const selection = providerManager.select(body);
+          if (!config.mockMode) {
+            cliRunner.prewarm(
+              selection.actionProvider,
+              selection.actionModel,
+              selection.actionEffort,
+            );
+          }
         }
         const snapshot = await providerManager.getProvidersSnapshot(config, false);
         return jsonResp({ ok: true, ...snapshot });

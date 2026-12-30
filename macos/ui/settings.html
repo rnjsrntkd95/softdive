@@ -280,6 +280,7 @@
       display: none;
     }
     .popover.effort-pop { width: 152px; padding: 4px; }
+    .popover.live-pop { min-width: 196px; padding: 4px; }
     .popover.menu-pop {
       width: 148px;
       padding: 4px;
@@ -1043,9 +1044,15 @@
                 <span class="model-row-title" data-i18n="voiceTitle">음성</span>
                 <span id="liveSubHint" class="model-row-sub">실시간 음성 입력</span>
               </div>
-              <div id="voiceReadout" class="voice-readout">
-                <span id="voiceDot" class="status-dot" aria-hidden="true"></span>
-                <span id="voiceText">Gemini Live 1</span>
+              <div id="voicePickerWrap" class="picker-wrap">
+                <button id="liveModelBtn" class="model-trigger" type="button" aria-haspopup="listbox" aria-expanded="false" aria-controls="liveModelPopover" aria-label="음성 모델 선택">
+                  <span id="voiceDot" class="status-dot ok" aria-hidden="true"></span>
+                  <span id="liveModelLabel" class="model-trigger-label">Gemini 4 Live</span>
+                  <svg class="caret-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                    <path d="M4.5 6.2L8 9.8l3.5-3.6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+                  </svg>
+                </button>
+                <div id="liveModelPopover" class="popover live-pop" role="listbox" aria-label="음성 모델 선택"></div>
               </div>
               <button id="btnGoLiveKey" class="btn-link" type="button" style="display:none;" data-i18n="addKeyLink">키 등록하기 →</button>
             </div>
@@ -1291,6 +1298,8 @@
           scSpeak: "말하기",
           scStop: "중단",
           effortHeader: "추론 깊이",
+          liveModelHeader: "음성 모델",
+          liveModelAria: "음성 모델 선택",
           efforts: { low: "낮음", medium: "보통", high: "높음", xhigh: "최대" },
           recommended: "추천",
           waitingCore: "연결 대기",
@@ -1409,6 +1418,8 @@
           scSpeak: "Speak",
           scStop: "Stop",
           effortHeader: "Reasoning Effort",
+          liveModelHeader: "Voice model",
+          liveModelAria: "Select voice model",
           efforts: { low: "Low", medium: "Medium", high: "High", xhigh: "Max" },
           recommended: "Recommended",
           waitingCore: "Waiting for Core",
@@ -1481,6 +1492,10 @@
         }
         var selEl = document.getElementById("languageSelect");
         if (selEl) selEl.value = currentLangPref;
+        var liveBtn = document.getElementById("liveModelBtn");
+        var livePop = document.getElementById("liveModelPopover");
+        if (liveBtn) liveBtn.setAttribute("aria-label", tr("liveModelAria"));
+        if (livePop) livePop.setAttribute("aria-label", tr("liveModelAria"));
         document.getElementById("liveKeyInput").placeholder = currentState.liveKeyMask
           ? tr("savedMask") + currentState.liveKeyMask
           : tr("pasteKey");
@@ -1526,7 +1541,15 @@
           escalationModel: "gemini-helium",
           escalationEffort: "medium"
         },
-        live: { model: "gemini-live-1", connected: false, freeTier: false },
+        live: {
+          model: "gemini-4-live",
+          connected: false,
+          freeTier: false,
+          models: [
+            { id: "gemini-4-live", label: "Gemini 4 Live", badge: "추천" },
+            { id: "gemini-live-1", label: "Gemini Live 1" }
+          ]
+        },
         providers: []
       };
 
@@ -1918,6 +1941,59 @@
         }
       }
 
+      function getLiveModels() {
+        var live = providerState.live || {};
+        if (Array.isArray(live.models) && live.models.length > 0) {
+          return live.models;
+        }
+        return [
+          { id: "gemini-4-live", label: "Gemini 4 Live", badge: "추천" },
+          { id: "gemini-live-1", label: "Gemini Live 1" }
+        ];
+      }
+
+      function findLiveModelLabel(modelId) {
+        var models = getLiveModels();
+        for (var i = 0; i < models.length; i++) {
+          if (models[i].id === modelId) return models[i].label;
+        }
+        if (modelId === "gemini-live-1") return "Gemini Live 1";
+        return "Gemini 4 Live";
+      }
+
+      function buildLiveModelPopoverHTML() {
+        var live = providerState.live || {};
+        var currentModel = live.model || "gemini-4-live";
+        var models = getLiveModels();
+        var html = '<div class="pop-header">' + esc(tr("liveModelHeader")) + '</div>';
+        for (var i = 0; i < models.length; i++) {
+          var m = models[i];
+          var isSelected = m.id === currentModel;
+          var badge = m.badge || "";
+          html += '<button class="pop-item' + (isSelected ? ' selected' : '') + '" type="button" role="option" aria-selected="' + isSelected + '" data-live-model="' + esc(m.id) + '">';
+          html += '<span>' + esc(m.label) + '</span>';
+          if (badge || isSelected) {
+            html += '<span class="pop-item-right">';
+            if (badge) html += '<span class="pop-tag">' + esc(translateBadge(badge)) + '</span>';
+            if (isSelected) html += CHECK_SVG;
+            html += '</span>';
+          }
+          html += '</button>';
+        }
+        return html;
+      }
+
+      function wireLiveModelPopover(popEl) {
+        var items = popEl.querySelectorAll("[data-live-model]");
+        for (var i = 0; i < items.length; i++) {
+          items[i].addEventListener("click", function () {
+            var modelId = this.getAttribute("data-live-model");
+            closePopovers(true);
+            patchSelection({ liveModel: modelId });
+          });
+        }
+      }
+
       function wireEffortPopover(popEl) {
         var items = popEl.querySelectorAll(".pop-item");
         for (var k = 0; k < items.length; k++) {
@@ -1966,10 +2042,10 @@
         }
 
         var liveConnected = isLiveKeyConnected();
-        document.getElementById("voiceReadout").style.display = liveConnected ? "inline-flex" : "none";
+        document.getElementById("voicePickerWrap").style.display = liveConnected ? "inline-flex" : "none";
         document.getElementById("btnGoLiveKey").style.display = liveConnected ? "none" : "inline-flex";
         document.getElementById("voiceDot").className = "status-dot " + (liveConnected ? "ok" : "warn");
-        document.getElementById("voiceText").textContent = "Gemini Live 1";
+        document.getElementById("liveModelLabel").textContent = findLiveModelLabel((providerState.live && providerState.live.model) || "gemini-4-live");
         document.getElementById("liveSubHint").textContent = liveConnected
           ? tr("voiceConnectedSub")
           : tr("voiceMissingSub");
@@ -1988,6 +2064,10 @@
           var actionEffPop = document.getElementById("actionEffortPopover");
           actionEffPop.innerHTML = buildEffortPopoverHTML();
           wireEffortPopover(actionEffPop);
+
+          var livePop = document.getElementById("liveModelPopover");
+          livePop.innerHTML = buildLiveModelPopoverHTML();
+          wireLiveModelPopover(livePop);
         }
 
         syncHeaderPill();
@@ -2401,6 +2481,7 @@
 
       togglePopover("actionModelBtn", "actionPopover");
       togglePopover("actionEffortBtn", "actionEffortPopover");
+      togglePopover("liveModelBtn", "liveModelPopover");
 
       document.getElementById("providerList").addEventListener("click", function (e) {
         var btn = e.target.closest("[data-action]");
