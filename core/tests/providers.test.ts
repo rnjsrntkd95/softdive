@@ -52,6 +52,12 @@ describe("ProviderManager & separated model/effort catalog", () => {
       }
     }
     expect(PROVIDER_MODEL_CATALOG.antigravity.some((m) => m.id === "gemini-4-hydrogen")).toBe(true);
+    expect(PROVIDER_MODEL_CATALOG.antigravity.some((m) => m.id.startsWith("claude-"))).toBe(false);
+    expect(PROVIDER_MODEL_CATALOG.claude.map((m) => m.label)).toEqual([
+      "Claude Sonnet 5.6",
+      "Claude Haiku 5.5",
+      "Claude Opus 5.6",
+    ]);
     expect(resolveProviderLabel("antigravity", "gemini-helium", "low")).toBe(
       "AGY · Gemini Helium (Low)",
     );
@@ -59,7 +65,7 @@ describe("ProviderManager & separated model/effort catalog", () => {
       "AGY · Gemini Hydrogen (Medium)",
     );
     expect(resolveProviderLabel("claude", "sonnet", "high")).toBe(
-      "Claude · Claude Sonnet (High)",
+      "Claude · Claude Sonnet 5.6 (High)",
     );
   });
 

@@ -1543,9 +1543,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     else if am.contains("hydrogen") { self.activeModelLabel = "Hydrogen" }
                     else if am.contains("carbon") { self.activeModelLabel = "Carbon" }
                     else if am.contains("neon") { self.activeModelLabel = "Neon" }
-                    else if am.contains("sonnet") { self.activeModelLabel = "Sonnet" }
-                    else if am.contains("opus") { self.activeModelLabel = "Opus" }
-                    else if am.contains("haiku") { self.activeModelLabel = "Haiku" }
+                    else if am.contains("sonnet") { self.activeModelLabel = "Sonnet 5.6" }
+                    else if am.contains("opus") { self.activeModelLabel = "Opus 5.6" }
+                    else if am.contains("haiku") { self.activeModelLabel = "Haiku 5.5" }
                     else { self.activeModelLabel = am }
                 }
                 if let mu = snap.monthlyUsd { self.currentMonthlyUsd = mu }

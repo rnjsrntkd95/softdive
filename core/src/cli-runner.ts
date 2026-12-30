@@ -104,32 +104,22 @@ export const PROVIDER_MODEL_CATALOG: Record<ActionProviderId, ProviderModelOptio
       label: "Gemini Neon",
       supportedEfforts: ["low", "medium", "high", "xhigh"],
     },
-    {
-      id: "claude-sonnet-5-5",
-      label: "Claude Sonnet 5.5",
-      supportedEfforts: ["low", "medium", "high"],
-    },
-    {
-      id: "claude-opus-5-5",
-      label: "Claude Opus 5.5",
-      supportedEfforts: ["low", "medium", "high"],
-    },
   ],
   claude: [
     {
       id: "sonnet",
-      label: "Claude Sonnet",
+      label: "Claude Sonnet 5.6",
       badge: "추천",
       supportedEfforts: ["low", "medium", "high"],
     },
     {
       id: "haiku",
-      label: "Claude Haiku",
+      label: "Claude Haiku 5.5",
       supportedEfforts: ["low", "medium", "high"],
     },
     {
       id: "opus",
-      label: "Claude Opus",
+      label: "Claude Opus 5.6",
       supportedEfforts: ["low", "medium", "high"],
     },
   ],
