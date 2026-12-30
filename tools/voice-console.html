@@ -368,7 +368,8 @@
   </main>
 
   <script>
-    const wsUrl = `ws://${location.host}/live`;
+    const token = new URLSearchParams(location.search).get("token") || "";
+    const wsUrl = `ws://${location.host}/live${token ? `?token=${encodeURIComponent(token)}` : ""}`;
     const livePill = document.getElementById("live-pill");
     const shellPill = document.getElementById("shell-pill");
     const taskPill = document.getElementById("task-pill");

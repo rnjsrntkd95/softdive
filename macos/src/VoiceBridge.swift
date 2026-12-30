@@ -2,6 +2,7 @@ import Foundation
 
 final class VoiceBridge: NSObject, URLSessionWebSocketDelegate {
     private let url: URL
+    private var authToken: String = ""
     private let queue = DispatchQueue(label: "com.smallstudio.softdive.voicebridge")
     private let delegateQueue: OperationQueue = {
         let q = OperationQueue()
@@ -34,6 +35,12 @@ final class VoiceBridge: NSObject, URLSessionWebSocketDelegate {
         let config = URLSessionConfiguration.default
         config.waitsForConnectivity = false
         self.session = URLSession(configuration: config, delegate: self, delegateQueue: delegateQueue)
+    }
+
+    func setAuthToken(_ token: String) {
+        queue.async { [weak self] in
+            self?.authToken = token
+        }
     }
 
     func connect() {
@@ -135,7 +142,11 @@ final class VoiceBridge: NSObject, URLSessionWebSocketDelegate {
         isConnected = false
         connectionId &+= 1
 
-        let wsTask = session.webSocketTask(with: url)
+        var req = URLRequest(url: url)
+        if !authToken.isEmpty {
+            req.setValue("Bearer \(authToken)", forHTTPHeaderField: "Authorization")
+        }
+        let wsTask = session.webSocketTask(with: req)
         self.task = wsTask
         wsTask.resume()
     }

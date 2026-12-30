@@ -113,9 +113,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Smart Launch: attach to existing dev Core if present, otherwise auto-spawn Core
         coreLauncher.ensureCoreRunningIfNeeded { [weak self] _ in
             DispatchQueue.main.async {
-                self?.setupBridge()
-                self?.setupVoiceBridge()
-                self?.syncAllUI()
+                guard let self = self else { return }
+                let token = self.coreLauncher.authToken
+                self.bridge.setAuthToken(token)
+                self.voiceBridge.setAuthToken(token)
+                self.setupBridge()
+                self.setupVoiceBridge()
+                self.syncAllUI()
             }
         }
 
@@ -363,6 +367,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func setupSettingsWindow() {
+        settingsWindow.authTokenProvider = { [weak self] in
+            return self?.coreLauncher.authToken ?? ""
+        }
         settingsWindow.onWindowShown = { [weak self] in
             self?.fetchHealthSnapshot()
             self?.pushSettingsState()
@@ -1525,7 +1532,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func fetchHealthSnapshot() {
         guard let url = URL(string: "http://127.0.0.1:4789/health") else { return }
-        URLSession.shared.dataTask(with: url) { [weak self] data, _, error in
+        var req = URLRequest(url: url)
+        let token = coreLauncher.authToken
+        if !token.isEmpty {
+            req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        }
+        URLSession.shared.dataTask(with: req) { [weak self] data, _, error in
             guard let self = self, error == nil, let data = data,
                   let snap = try? JSONDecoder().decode(CoreHealthSnapshot.self, from: data) else {
                 return
@@ -1588,6 +1600,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        let token = coreLauncher.authToken
+        if !token.isEmpty {
+            req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        }
         req.httpBody = body
         URLSession.shared.dataTask(with: req) { [weak self] _, _, _ in
             self?.fetchHealthSnapshot()

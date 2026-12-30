@@ -1188,7 +1188,45 @@
 
   <script>
     (function () {
-      var CORE_URL = "http://127.0.0.1:4789";
+      var coreFetchSeq = 0;
+      var pendingCoreFetch = {};
+      function coreFetch(path, options) {
+        options = options || {};
+        var method = (options.method || "GET").toUpperCase();
+        var body = typeof options.body === "string" ? options.body : null;
+        return new Promise(function (resolve, reject) {
+          var handler = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.softdiveSettings;
+          if (!handler) {
+            reject(new Error("native_bridge_unavailable"));
+            return;
+          }
+          var id = "cf-" + (++coreFetchSeq);
+          pendingCoreFetch[id] = { resolve: resolve, reject: reject };
+          handler.postMessage({
+            type: "core_fetch",
+            id: id,
+            path: path,
+            method: method,
+            body: body
+          });
+        });
+      }
+      function resolveCoreFetch(wrapper) {
+        if (!wrapper || !wrapper.id) return;
+        var entry = pendingCoreFetch[wrapper.id];
+        if (!entry) return;
+        delete pendingCoreFetch[wrapper.id];
+        var res = wrapper.res || {};
+        if (res.error && !res.status) {
+          entry.reject(new Error(res.error));
+          return;
+        }
+        entry.resolve({
+          ok: Boolean(res.ok),
+          status: res.status || 0,
+          json: function () { return Promise.resolve(res.data); }
+        });
+      }
       var I18N = {
         ko: {
           title: "Softdive 설정",
@@ -1957,7 +1995,7 @@
       }
 
       function fetchProviders(forceRefresh) {
-        fetch(CORE_URL + "/providers" + (forceRefresh ? "?refresh=1" : ""))
+        coreFetch("/providers" + (forceRefresh ? "?refresh=1" : ""))
           .then(function (r) { return r.json(); })
           .then(function (data) {
             if (!data || !data.ok) return;
@@ -1973,7 +2011,7 @@
       }
 
       function fetchHealthDom() {
-        fetch(CORE_URL + "/health")
+        coreFetch("/health")
           .then(function (r) { return r.json(); })
           .then(function (data) {
             if (typeof data.hybridDomEnabled === "boolean") {
@@ -1985,7 +2023,7 @@
       }
 
       function patchSelection(patch) {
-        fetch(CORE_URL + "/providers/select", {
+        coreFetch("/providers/select", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(patch)
@@ -2007,7 +2045,7 @@
       function addProvider(provider) {
         var prov = findProvider(provider);
         var provName = (prov && prov.name) || provider;
-        fetch(CORE_URL + "/providers/add", {
+        coreFetch("/providers/add", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ provider: provider, startLogin: true })
@@ -2038,7 +2076,7 @@
       function removeProvider(provider) {
         var prov = findProvider(provider);
         var provName = (prov && prov.name) || provider;
-        fetch(CORE_URL + "/providers/remove", {
+        coreFetch("/providers/remove", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ provider: provider })
@@ -2061,7 +2099,7 @@
       function startLogin(provider) {
         loginPending[provider] = true;
         renderProviders(true);
-        fetch(CORE_URL + "/providers/login", {
+        coreFetch("/providers/login", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ provider: provider })
@@ -2088,7 +2126,7 @@
       }
 
       function logoutProvider(provider) {
-        fetch(CORE_URL + "/providers/logout", {
+        coreFetch("/providers/logout", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ provider: provider })
@@ -2324,7 +2362,8 @@
           }
         },
         switchTab: switchTab,
-        toast: showToast
+        toast: showToast,
+        _resolveCoreFetch: resolveCoreFetch
       };
 
       function togglePopover(btnId, popId) {
@@ -2519,7 +2558,7 @@
         var prev = hybridDomEnabled;
         var next = !prev;
         setSwitch("toggleDom", next);
-        fetch(CORE_URL + "/settings", {
+        coreFetch("/settings", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ hybridDomEnabled: next })

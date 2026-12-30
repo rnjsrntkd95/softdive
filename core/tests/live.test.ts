@@ -302,7 +302,9 @@ describe("live websocket integration (mock mode)", () => {
       usageFilePath: join(dir, "usage.json"),
     });
     try {
-      const res = await fetch(`http://${srv.host}:${srv.port}/voice`);
+      const res = await fetch(`http://${srv.host}:${srv.port}/voice`, {
+        headers: { Authorization: `Bearer ${srv.authToken}` },
+      });
       expect(res.status).toBe(200);
       expect(res.headers.get("content-type")).toContain("text/html");
       const html = await res.text();
@@ -329,8 +331,8 @@ describe("live websocket integration (mock mode)", () => {
 
     try {
       await new Promise<void>((resolve, reject) => {
-        const shellWs = new WebSocket(`ws://${srv.host}:${srv.port}`);
-        const liveWs = new WebSocket(`ws://${srv.host}:${srv.port}/live`);
+        const shellWs = new WebSocket(`ws://${srv.host}:${srv.port}?token=${srv.authToken}`);
+        const liveWs = new WebSocket(`ws://${srv.host}:${srv.port}/live?token=${srv.authToken}`);
         const timer = setTimeout(() => {
           shellWs.close();
           liveWs.close();
@@ -463,7 +465,7 @@ describe("live websocket integration (mock mode)", () => {
     try {
       const silentChunk = makePcm16Base64(0);
       await new Promise<void>((resolve, reject) => {
-        const ws = new WebSocket(`ws://${srv.host}:${srv.port}/live`);
+        const ws = new WebSocket(`ws://${srv.host}:${srv.port}/live?token=${srv.authToken}`);
         let silenceInterval: ReturnType<typeof setInterval> | null = null;
         const timer = setTimeout(() => {
           if (silenceInterval) clearInterval(silenceInterval);
@@ -526,13 +528,15 @@ describe("live websocket integration (mock mode)", () => {
     });
 
     try {
-      const healthRes = await fetch(`http://${srv.host}:${srv.port}/health`);
+      const healthRes = await fetch(`http://${srv.host}:${srv.port}/health`, {
+        headers: { Authorization: `Bearer ${srv.authToken}` },
+      });
       const health = (await healthRes.json()) as { liveFreeTier: boolean };
       expect(health.liveFreeTier).toBe(true);
 
       const beforeMonthly = srv.budget.getMonthlyUsd();
       await new Promise<void>((resolve, reject) => {
-        const ws = new WebSocket(`ws://${srv.host}:${srv.port}/live`);
+        const ws = new WebSocket(`ws://${srv.host}:${srv.port}/live?token=${srv.authToken}`);
         const timer = setTimeout(() => {
           ws.close();
           reject(new Error("Free-tier Live test timed out"));
@@ -587,7 +591,7 @@ describe("live websocket integration (mock mode)", () => {
 
     try {
       await new Promise<void>((resolve, reject) => {
-        const ws = new WebSocket(`ws://${srv.host}:${srv.port}/live`);
+        const ws = new WebSocket(`ws://${srv.host}:${srv.port}/live?token=${srv.authToken}`);
         const timer = setTimeout(() => {
           ws.close();
           reject(new Error("Expected Live session disconnect on API key change"));
@@ -605,7 +609,10 @@ describe("live websocket integration (mock mode)", () => {
             triggeredChange = true;
             void fetch(`http://${srv.host}:${srv.port}/settings`, {
               method: "POST",
-              headers: { "Content-Type": "application/json" },
+              headers: {
+                "Content-Type": "application/json",
+                Authorization: `Bearer ${srv.authToken}`,
+              },
               body: JSON.stringify({ apiKey: "new-main-key" }),
             });
           } else if (

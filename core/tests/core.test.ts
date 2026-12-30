@@ -462,7 +462,7 @@ describe("mock websocket integration", () => {
     let frameCounter = 0;
 
     try {
-      const healthRes = await fetch(`http://${srv.host}:${srv.port}/health`);
+      const healthRes = await fetch(`http://${srv.host}:${srv.port}/health`, { headers: { Authorization: `Bearer ${srv.authToken}` } });
       const health = (await healthRes.json()) as {
         ok: boolean;
         mockMode: boolean;
@@ -473,7 +473,7 @@ describe("mock websocket integration", () => {
       expect(health.keepAwakeActive).toBe(false);
 
       await new Promise<void>((resolve, reject) => {
-        const ws = new WebSocket(`ws://${srv.host}:${srv.port}`);
+        const ws = new WebSocket(`ws://${srv.host}:${srv.port}?token=${srv.authToken}`);
         const timer = setTimeout(() => {
           ws.close();
           reject(new Error("Integration test timed out"));
@@ -573,7 +573,7 @@ describe("mock websocket integration", () => {
 
     try {
       const elapsedMs = await new Promise<number>((resolve, reject) => {
-        const ws = new WebSocket(`ws://${srv.host}:${srv.port}`);
+        const ws = new WebSocket(`ws://${srv.host}:${srv.port}?token=${srv.authToken}`);
         let killSentAt = 0;
 
         ws.onopen = () => {
@@ -631,13 +631,13 @@ describe("mock websocket integration", () => {
     let frameCounter = 0;
 
     try {
-      const healthRes = await fetch(`http://${srv.host}:${srv.port}/health`);
+      const healthRes = await fetch(`http://${srv.host}:${srv.port}/health`, { headers: { Authorization: `Bearer ${srv.authToken}` } });
       const health = (await healthRes.json()) as { ok: boolean; disableAX: boolean };
       expect(health.ok).toBe(true);
       expect(health.disableAX).toBe(true);
 
       await new Promise<void>((resolve, reject) => {
-        const ws = new WebSocket(`ws://${srv.host}:${srv.port}`);
+        const ws = new WebSocket(`ws://${srv.host}:${srv.port}?token=${srv.authToken}`);
         const timer = setTimeout(() => {
           ws.close();
           reject(new Error("no-ax integration test timed out"));
@@ -720,7 +720,9 @@ describe("mock websocket integration", () => {
     });
 
     try {
-      const res = await fetch(`http://${srv.host}:${srv.port}/bench`);
+      const res = await fetch(`http://${srv.host}:${srv.port}/bench`, {
+        headers: { Authorization: `Bearer ${srv.authToken}` },
+      });
       expect(res.status).toBe(200);
       expect(res.headers.get("content-type")).toContain("text/html");
       const html = await res.text();
@@ -755,7 +757,7 @@ describe("mock websocket integration", () => {
 
     try {
       await new Promise<void>((resolve, reject) => {
-        const ws = new WebSocket(`ws://${srv.host}:${srv.port}`);
+        const ws = new WebSocket(`ws://${srv.host}:${srv.port}?token=${srv.authToken}`);
         const timer = setTimeout(() => {
           ws.close();
           reject(new Error("drawing integration test timed out"));
@@ -860,7 +862,7 @@ describe("mock websocket integration", () => {
 
     try {
       await new Promise<void>((resolve, reject) => {
-        const ws = new WebSocket(`ws://${srv.host}:${srv.port}`);
+        const ws = new WebSocket(`ws://${srv.host}:${srv.port}?token=${srv.authToken}`);
         const timer = setTimeout(() => {
           ws.close();
           reject(new Error("batch integration test timed out"));
@@ -935,7 +937,7 @@ describe("mock websocket integration", () => {
 
     try {
       await new Promise<void>((resolve, reject) => {
-        const ws = new WebSocket(`ws://${srv.host}:${srv.port}`);
+        const ws = new WebSocket(`ws://${srv.host}:${srv.port}?token=${srv.authToken}`);
         const timer = setTimeout(() => {
           ws.close();
           reject(new Error("batch safety test timed out"));
@@ -1011,7 +1013,7 @@ describe("mock websocket integration", () => {
 
     try {
       await new Promise<void>((resolve, reject) => {
-        const ws = new WebSocket(`ws://${srv.host}:${srv.port}`);
+        const ws = new WebSocket(`ws://${srv.host}:${srv.port}?token=${srv.authToken}`);
         const timer = setTimeout(() => {
           ws.close();
           reject(new Error("batch AX mismatch test timed out"));
@@ -1510,7 +1512,7 @@ describe("keep-awake guard", () => {
       usageFilePath: join(dir, "usage.json"),
     });
     try {
-      const h1 = (await (await fetch(`http://${srv.host}:${srv.port}/health`)).json()) as {
+      const h1 = (await (await fetch(`http://${srv.host}:${srv.port}/health`, { headers: { Authorization: `Bearer ${srv.authToken}` } })).json()) as {
         keepAwakeEnabled: boolean;
         hybridDomEnabled: boolean;
       };
@@ -1520,7 +1522,10 @@ describe("keep-awake guard", () => {
       const s1 = (await (
         await fetch(`http://${srv.host}:${srv.port}/settings`, {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${srv.authToken}`,
+          },
           body: JSON.stringify({
             keepAwakeEnabled: false,
             hybridDomEnabled: false,
@@ -1535,7 +1540,7 @@ describe("keep-awake guard", () => {
       expect(s1.keepAwakeEnabled).toBe(false);
       expect(s1.hybridDomEnabled).toBe(false);
 
-      const h2 = (await (await fetch(`http://${srv.host}:${srv.port}/health`)).json()) as {
+      const h2 = (await (await fetch(`http://${srv.host}:${srv.port}/health`, { headers: { Authorization: `Bearer ${srv.authToken}` } })).json()) as {
         keepAwakeEnabled: boolean;
         hybridDomEnabled: boolean;
       };
@@ -1545,7 +1550,10 @@ describe("keep-awake guard", () => {
       const s2 = (await (
         await fetch(`http://${srv.host}:${srv.port}/settings`, {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${srv.authToken}`,
+          },
           body: JSON.stringify({ hybridDomEnabled: true }),
         })
       ).json()) as { ok: boolean; hybridDomEnabled: boolean };
@@ -1778,14 +1786,17 @@ describe("settings hot-reload & API key safety", () => {
     const fakeLiveKey = "TEST_LIVE_FREE_KEY_5432";
 
     try {
-      const h1Text = await (await fetch(`http://${srv.host}:${srv.port}/health`)).text();
+      const h1Text = await (await fetch(`http://${srv.host}:${srv.port}/health`, { headers: { Authorization: `Bearer ${srv.authToken}` } })).text();
       const h1 = JSON.parse(h1Text) as { hasApiKey: boolean; hasSeparateLiveKey: boolean };
       expect(h1.hasApiKey).toBe(false);
       expect(h1.hasSeparateLiveKey).toBe(false);
 
       const sRes = await fetch(`http://${srv.host}:${srv.port}/settings`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${srv.authToken}`,
+        },
         body: JSON.stringify({
           apiKey: fakeMainKey,
           liveApiKey: fakeLiveKey,
@@ -1811,7 +1822,7 @@ describe("settings hot-reload & API key safety", () => {
       expect(sJson.warnUsd).toBe(20);
       expect(sJson.limitUsd).toBe(40);
 
-      const h2Text = await (await fetch(`http://${srv.host}:${srv.port}/health`)).text();
+      const h2Text = await (await fetch(`http://${srv.host}:${srv.port}/health`, { headers: { Authorization: `Bearer ${srv.authToken}` } })).text();
       expect(h2Text.includes(fakeMainKey)).toBe(false);
       expect(h2Text.includes(fakeLiveKey)).toBe(false);
       const h2 = JSON.parse(h2Text) as { hasApiKey: boolean; liveFreeTier: boolean; warnUsd: number; limitUsd: number };

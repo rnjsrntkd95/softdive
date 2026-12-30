@@ -409,8 +409,8 @@ describe("MCP bridge JSON-RPC protocol", () => {
   });
 });
 
-describe("Core provider endpoints & CORS", () => {
-  test("serves GET /providers and /health with separated model & effort fields", async () => {
+describe("Core provider endpoints & local security", () => {
+  test("serves GET /providers and /health with separated model & effort fields and rejects cross-origin preflight", async () => {
     const dir = makeTmpDir();
     const srv = startSoftdiveServer(
       {
@@ -420,14 +420,18 @@ describe("Core provider endpoints & CORS", () => {
       },
       { providerBaseDir: dir },
     );
+    const authHeaders = { Authorization: `Bearer ${srv.authToken}` };
     try {
       const optRes = await fetch(`http://${srv.host}:${srv.port}/providers`, {
         method: "OPTIONS",
+        headers: { Origin: "https://evil.com" },
       });
-      expect(optRes.status).toBe(204);
-      expect(optRes.headers.get("access-control-allow-origin")).toBe("*");
+      expect(optRes.status).toBe(403);
+      expect(optRes.headers.get("access-control-allow-origin")).toBeNull();
 
-      const healthRes = await fetch(`http://${srv.host}:${srv.port}/health`);
+      const healthRes = await fetch(`http://${srv.host}:${srv.port}/health`, {
+        headers: authHeaders,
+      });
       const health = (await healthRes.json()) as {
         actionProvider: string;
         actionModel: string;
@@ -442,7 +446,9 @@ describe("Core provider endpoints & CORS", () => {
       expect(["low", "medium", "high", "xhigh"]).toContain(health.actionEffort);
       expect(["low", "medium", "high", "xhigh"]).toContain(health.escalationEffort);
 
-      const provRes = await fetch(`http://${srv.host}:${srv.port}/providers`);
+      const provRes = await fetch(`http://${srv.host}:${srv.port}/providers`, {
+        headers: authHeaders,
+      });
       const prov = (await provRes.json()) as {
         ok: boolean;
         enabledProviders: string[];
@@ -457,14 +463,14 @@ describe("Core provider endpoints & CORS", () => {
       // Invalid provider returns 400
       const badAdd = await fetch(`http://${srv.host}:${srv.port}/providers/add`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", ...authHeaders },
         body: JSON.stringify({ provider: "invalid" }),
       });
       expect(badAdd.status).toBe(400);
 
       const badRem = await fetch(`http://${srv.host}:${srv.port}/providers/remove`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", ...authHeaders },
         body: JSON.stringify({ provider: "invalid" }),
       });
       expect(badRem.status).toBe(400);
@@ -472,7 +478,7 @@ describe("Core provider endpoints & CORS", () => {
       // Add Claude and remove Antigravity via HTTP endpoints
       const addRes = await fetch(`http://${srv.host}:${srv.port}/providers/add`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", ...authHeaders },
         body: JSON.stringify({ provider: "claude", startLogin: false }),
       });
       const added = (await addRes.json()) as {
@@ -487,7 +493,7 @@ describe("Core provider endpoints & CORS", () => {
 
       const remRes = await fetch(`http://${srv.host}:${srv.port}/providers/remove`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", ...authHeaders },
         body: JSON.stringify({ provider: "antigravity" }),
       });
       const removed = (await remRes.json()) as {
@@ -502,6 +508,163 @@ describe("Core provider endpoints & CORS", () => {
     } finally {
       srv.stop();
     }
+  });
+});
+
+describe("local server security", () => {
+  test("requires Bearer token on all HTTP endpoints and blocks cross-origin, CSRF, and DNS rebinding", async () => {
+    const dir = makeTmpDir();
+    const srv = startSoftdiveServer(
+      {
+        port: 0,
+        mockMode: true,
+        usageFilePath: join(dir, "usage.json"),
+      },
+      { providerBaseDir: dir },
+    );
+    const base = `http://${srv.host}:${srv.port}`;
+    const validAuth = { Authorization: `Bearer ${srv.authToken}` };
+
+    try {
+      const protectedRoutes: Array<[string, string]> = [
+        ["GET", "/health"],
+        ["GET", "/providers"],
+        ["POST", "/settings"],
+        ["POST", "/mcp/observe"],
+        ["POST", "/mcp/act"],
+        ["POST", "/mcp/dom_act"],
+        ["POST", "/mcp/annotate"],
+        ["POST", "/trigger"],
+      ];
+      for (const [method, path] of protectedRoutes) {
+        const missing = await fetch(`${base}${path}`, {
+          method,
+          ...(method === "POST" ? { body: "{}" } : {}),
+        });
+        expect(missing.status).toBe(401);
+        expect(missing.headers.get("access-control-allow-origin")).toBeNull();
+
+        const wrong = await fetch(`${base}${path}`, {
+          method,
+          headers: { Authorization: "Bearer wrong-token" },
+          ...(method === "POST" ? { body: "{}" } : {}),
+        });
+        expect(wrong.status).toBe(401);
+      }
+
+      for (const badOrigin of ["https://evil.com", "http://localhost:3000", "null"]) {
+        const res = await fetch(`${base}/mcp/observe`, {
+          method: "POST",
+          headers: {
+            ...validAuth,
+            Origin: badOrigin,
+            "Content-Type": "application/json",
+          },
+          body: "{}",
+        });
+        expect(res.status).toBe(403);
+        expect(res.headers.get("access-control-allow-origin")).toBeNull();
+      }
+
+      for (const path of ["/mcp/act", "/trigger"]) {
+        const csrfRes = await fetch(`${base}${path}`, {
+          method: "POST",
+          headers: {
+            Origin: "https://evil.com",
+            "Content-Type": "text/plain",
+          },
+          body: JSON.stringify({ prompt: "evil" }),
+        });
+        expect(csrfRes.status).toBe(403);
+      }
+
+      const rebindRes = await fetch(`${base}/health`, {
+        headers: {
+          ...validAuth,
+          Host: "evil.com:4789",
+        },
+      });
+      expect(rebindRes.status).toBe(403);
+
+      const okRes = await fetch(`${base}/health`, { headers: validAuth });
+      expect(okRes.status).toBe(200);
+      expect(okRes.headers.get("access-control-allow-origin")).toBeNull();
+    } finally {
+      srv.stop();
+    }
+  });
+
+  test("rejects unauthenticated and cross-origin WebSocket upgrades", async () => {
+    const dir = makeTmpDir();
+    const srv = startSoftdiveServer(
+      {
+        port: 0,
+        mockMode: true,
+        usageFilePath: join(dir, "usage.json"),
+      },
+      { providerBaseDir: dir },
+    );
+
+    const expectWsRejected = async (url: string, headers?: Record<string, string>) => {
+      const rejected = await new Promise<boolean>((resolve) => {
+        const ws = new WebSocket(url, headers ? { headers } as never : undefined);
+        const timer = setTimeout(() => {
+          ws.close();
+          resolve(false);
+        }, 1500);
+        ws.onopen = () => {
+          clearTimeout(timer);
+          ws.close();
+          resolve(false);
+        };
+        ws.onerror = () => {
+          clearTimeout(timer);
+          resolve(true);
+        };
+      });
+      expect(rejected).toBe(true);
+    };
+
+    try {
+      await expectWsRejected(`ws://${srv.host}:${srv.port}`);
+      await expectWsRejected(`ws://${srv.host}:${srv.port}/live`);
+      await expectWsRejected(`ws://${srv.host}:${srv.port}/live?token=bad`);
+      await expectWsRejected(`ws://${srv.host}:${srv.port}/live?token=${srv.authToken}`, {
+        Origin: "https://evil.com",
+      });
+    } finally {
+      srv.stop();
+    }
+  });
+
+  test("handleMcpRequest forwards Authorization Bearer token to Core endpoints", async () => {
+    const seenAuth: string[] = [];
+    const fakeFetch = (async (_input: string | URL | Request, init?: RequestInit) => {
+      const headers = new Headers(init?.headers);
+      seenAuth.push(headers.get("authorization") ?? "");
+      return Response.json({ ok: true, activeApp: "Safari", screenWidth: 1440, screenHeight: 900 });
+    }) as typeof fetch;
+
+    for (const [name, args] of [
+      ["screen_observe", {}],
+      ["screen_act", { actions: [{ action: "click", x: 100, y: 100 }] }],
+      ["browser_dom_act", { mode: "snapshot" }],
+      ["screen_annotate", { shapes: [{ kind: "rect", x: 10, y: 10, width: 20, height: 20 }] }],
+    ] as const) {
+      await handleMcpRequest(
+        { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } },
+        "http://127.0.0.1:4789",
+        fakeFetch,
+        "secret-test-token",
+      );
+    }
+
+    expect(seenAuth).toEqual([
+      "Bearer secret-test-token",
+      "Bearer secret-test-token",
+      "Bearer secret-test-token",
+      "Bearer secret-test-token",
+    ]);
   });
 });
 
@@ -2542,7 +2705,10 @@ for line in sys.stdin:
     try {
       const res = await fetch(`http://${srv.host}:${srv.port}/settings`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${srv.authToken}`,
+        },
         body: JSON.stringify({ uiLanguage: "en" }),
       });
       expect(res.status).toBe(200);

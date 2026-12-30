@@ -1,4 +1,5 @@
 import {
+  chmodSync,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -604,21 +605,31 @@ export class ProviderManager {
     }
   }
 
-  public ensureIsolatedHomes(coreUrl: string, mcpBridgePath: string): void {
+  public ensureIsolatedHomes(
+    coreUrl: string,
+    mcpBridgePath: string,
+    authToken?: string,
+  ): void {
     // Migrate legacy ~/.softdive/agy-home/.gemini -> ~/.softdive/.gemini automatically
     const legacyAgyGemini = join(this.baseDir, "agy-home", ".gemini");
     const newAgyGemini = join(this.agyHome, ".gemini");
     if (existsSync(legacyAgyGemini) && !existsSync(newAgyGemini)) {
-      mkdirSync(this.agyHome, { recursive: true });
+      mkdirSync(this.agyHome, { recursive: true, mode: 0o700 });
       renameSync(legacyAgyGemini, newAgyGemini);
     }
 
     const agyCliDir = join(this.agyHome, ".gemini/antigravity-cli");
     const agyConfigDir = join(this.agyHome, ".gemini/config");
-    mkdirSync(agyCliDir, { recursive: true });
-    mkdirSync(agyConfigDir, { recursive: true });
-    mkdirSync(this.claudeConfigDir, { recursive: true });
+    mkdirSync(this.baseDir, { recursive: true, mode: 0o700 });
+    mkdirSync(agyCliDir, { recursive: true, mode: 0o700 });
+    mkdirSync(agyConfigDir, { recursive: true, mode: 0o700 });
+    mkdirSync(this.claudeConfigDir, { recursive: true, mode: 0o700 });
     mkdirSync(this.workspaceDir, { recursive: true });
+    for (const dir of [this.baseDir, this.agyHome, this.claudeConfigDir]) {
+      try {
+        chmodSync(dir, 0o700);
+      } catch {}
+    }
     this.ensureAgyKeychainLink();
 
     const bunPath = resolveBunBinary(this.userHome);
@@ -629,6 +640,7 @@ export class ProviderManager {
           args: [mcpBridgePath],
           env: {
             SOFTDIVE_CORE_URL: coreUrl,
+            ...(authToken ? { SOFTDIVE_AUTH_TOKEN: authToken } : {}),
           },
         },
       },
@@ -636,19 +648,34 @@ export class ProviderManager {
 
     const mcpJson = JSON.stringify(mcpConfig, null, 2) + "\n";
     // agy v1.6.4 symlinks antigravity-cli/mcp_config.json -> config/mcp_config.json
-    writeFileSync(join(agyConfigDir, "mcp_config.json"), mcpJson, "utf8");
+    const agyConfigMcpPath = join(agyConfigDir, "mcp_config.json");
+    writeFileSync(agyConfigMcpPath, mcpJson, { encoding: "utf8", mode: 0o600 });
+    try {
+      chmodSync(agyConfigMcpPath, 0o600);
+    } catch {}
     const agyCliMcpPath = join(agyCliDir, "mcp_config.json");
+    let agyCliIsSymlink = false;
     try {
       const stat = lstatSync(agyCliMcpPath);
-      if (stat.isSymbolicLink() && readlinkSync(agyCliMcpPath).includes("agy-home")) {
-        unlinkSync(agyCliMcpPath);
+      if (stat.isSymbolicLink()) {
+        if (readlinkSync(agyCliMcpPath).includes("agy-home")) {
+          unlinkSync(agyCliMcpPath);
+        } else {
+          agyCliIsSymlink = true;
+        }
       }
     } catch {
     }
-    if (!existsSync(agyCliMcpPath)) {
-      writeFileSync(agyCliMcpPath, mcpJson, "utf8");
+    if (!agyCliIsSymlink) {
+      writeFileSync(agyCliMcpPath, mcpJson, { encoding: "utf8", mode: 0o600 });
+      try {
+        chmodSync(agyCliMcpPath, 0o600);
+      } catch {}
     }
-    writeFileSync(this.claudeMcpConfigPath, mcpJson, "utf8");
+    writeFileSync(this.claudeMcpConfigPath, mcpJson, { encoding: "utf8", mode: 0o600 });
+    try {
+      chmodSync(this.claudeMcpConfigPath, 0o600);
+    } catch {}
 
     const agySettingsPath = join(agyCliDir, "settings.json");
     if (!existsSync(agySettingsPath)) {

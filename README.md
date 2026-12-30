@@ -98,6 +98,12 @@ Softdive results are the median of 3 runs. \*Published numbers from the [OpenAI 
 - Antigravity CLI (`agy`) or Claude Code CLI (`claude`)
 - Gemini API key for voice input (free tier supported via [Google AI Studio](https://aistudio.google.com/apikey))
 
+## Privacy & Security
+
+- Screen captures during tasks are sent to your selected AI provider (Claude or Antigravity) and voice audio to Google Gemini Live — avoid keeping credentials, admin consoles, or sensitive personal data visible while running tasks.
+- The local Core server (`127.0.0.1:4789`) requires a per-launch random bearer token and rejects cross-origin browser requests and WebSockets.
+- Local installation creates a self-signed certificate (`Softdive Local Dev`) in the login keychain solely for `codesign` so macOS permissions persist across updates.
+
 ## License
 
 [Apache License 2.0](LICENSE)

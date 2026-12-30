@@ -98,6 +98,12 @@ Softdive 수치는 3회 측정한 중앙값입니다. \*[OpenAI Skydive 발표 �
 - Antigravity CLI (`agy`) 또는 Claude Code CLI (`claude`)
 - 음성 입력용 Gemini API 키 ([Google AI Studio](https://aistudio.google.com/apikey) 무료 티어 사용 가능)
 
+## 보안 및 개인정보
+
+- 작업 중 화면 캡처는 선택한 AI 프로바이더(Claude 또는 Antigravity)로, 음성 입력은 Google Gemini Live로 전송됩니다. 자격 증명, 관리자 화면, 민감한 개인정보가 보이는 상태에서는 실행을 피해 주세요.
+- 로컬 코어 서버(`127.0.0.1:4789`)는 실행마다 생성되는 랜덤 Bearer 토큰을 요구하며, 외부 웹사이트(교차 출처)의 HTTP 및 WebSocket 요청을 차단합니다.
+- 설치 시 macOS 권한이 업데이트 후에도 유지되도록 로그인 키체인에 코드 서명 전용 자체 서명 인증서(`Softdive Local Dev`)를 생성합니다.
+
 ## 라이선스
 
 [Apache License 2.0](LICENSE)

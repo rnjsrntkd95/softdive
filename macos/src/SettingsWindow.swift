@@ -23,6 +23,19 @@ final class SettingsWindow: NSObject, WKScriptMessageHandler, WKNavigationDelega
     var onOpenExternalURL: ((String) -> Void)?
     var onCheckUpdates: (() -> Void)?
     var onInstallUpdate: (() -> Void)?
+    var authTokenProvider: (() -> String)?
+
+    private static let allowedCorePaths: Set<String> = [
+        "/health",
+        "/settings",
+        "/providers",
+        "/providers?refresh=1",
+        "/providers/select",
+        "/providers/add",
+        "/providers/remove",
+        "/providers/login",
+        "/providers/logout"
+    ]
 
     override init() {
         super.init()
@@ -256,9 +269,76 @@ final class SettingsWindow: NSObject, WKScriptMessageHandler, WKNavigationDelega
                 self.onCheckUpdates?()
             case "install_update":
                 self.onInstallUpdate?()
+            case "core_fetch":
+                if let reqId = body["id"] as? String,
+                   let path = body["path"] as? String,
+                   let method = body["method"] as? String {
+                    let bodyStr = body["body"] as? String
+                    self.performCoreFetch(reqId: reqId, path: path, method: method, bodyString: bodyStr)
+                }
             default:
                 break
             }
+        }
+    }
+
+    private func performCoreFetch(reqId: String, path: String, method: String, bodyString: String?) {
+        let upperMethod = method.uppercased()
+        guard (upperMethod == "GET" || upperMethod == "POST"),
+              Self.allowedCorePaths.contains(path),
+              let url = URL(string: "http://127.0.0.1:4789\(path)") else {
+            resolveCoreFetch(reqId: reqId, payload: [
+                "ok": false,
+                "status": 403,
+                "error": "forbidden_path"
+            ])
+            return
+        }
+
+        var req = URLRequest(url: url)
+        req.httpMethod = upperMethod
+        req.timeoutInterval = 10.0
+        if let token = authTokenProvider?(), !token.isEmpty {
+            req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        }
+        if upperMethod == "POST", let bodyString = bodyString {
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.httpBody = bodyString.data(using: .utf8)
+        }
+
+        URLSession.shared.dataTask(with: req) { [weak self] data, response, error in
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            if let error = error {
+                self?.resolveCoreFetch(reqId: reqId, payload: [
+                    "ok": false,
+                    "status": status,
+                    "error": error.localizedDescription
+                ])
+                return
+            }
+            var parsed: Any = NSNull()
+            if let data = data, !data.isEmpty,
+               let jsonObj = try? JSONSerialization.jsonObject(with: data, options: []) {
+                parsed = jsonObj
+            }
+            self?.resolveCoreFetch(reqId: reqId, payload: [
+                "ok": (200..<300).contains(status),
+                "status": status,
+                "data": parsed
+            ])
+        }.resume()
+    }
+
+    private func resolveCoreFetch(reqId: String, payload: [String: Any]) {
+        let wrapper: [String: Any] = ["id": reqId, "res": payload]
+        guard let data = try? JSONSerialization.data(withJSONObject: wrapper, options: []),
+              let json = String(data: data, encoding: .utf8) else {
+            return
+        }
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self, self.isLoaded else { return }
+            let js = "window.SoftdiveSettings && window.SoftdiveSettings._resolveCoreFetch && window.SoftdiveSettings._resolveCoreFetch(\(json));"
+            self.webView.evaluateJavaScript(js, completionHandler: nil)
         }
     }
 }

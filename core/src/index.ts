@@ -1,5 +1,13 @@
-import { existsSync } from "node:fs";
-import { resolve } from "node:path";
+import { randomBytes, timingSafeEqual } from "node:crypto";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { join, resolve } from "node:path";
 import { KeepAwakeGuard } from "./awake.ts";
 import { BudgetTracker } from "./budget.ts";
 import {
@@ -35,12 +43,14 @@ interface WsData {
 export interface RunningSoftdiveServer {
   port: number;
   host: string;
+  authToken: string;
   stop: () => void;
   budget: BudgetTracker;
 }
 
 export interface SoftdiveServerOptions {
   providerBaseDir?: string;
+  authToken?: string;
 }
 
 export function startSoftdiveServer(
@@ -66,16 +76,49 @@ export function startSoftdiveServer(
   });
   const cliRunner = new CliTaskRunner(providerManager);
 
-  const corsHeaders = {
-    "Access-Control-Allow-Origin": "*",
-    "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-    "Access-Control-Allow-Headers": "Content-Type",
+  const authToken =
+    options?.authToken?.trim() ||
+    process.env.SOFTDIVE_AUTH_TOKEN?.trim() ||
+    randomBytes(32).toString("hex");
+  const tokenFilePath = join(providerManager.baseDir, "core.token");
+  if (!config.mockMode) {
+    try {
+      mkdirSync(providerManager.baseDir, { recursive: true, mode: 0o700 });
+      try {
+        chmodSync(providerManager.baseDir, 0o700);
+      } catch {}
+      writeFileSync(tokenFilePath, `${authToken}\n`, { encoding: "utf8", mode: 0o600 });
+      try {
+        chmodSync(tokenFilePath, 0o600);
+      } catch {}
+    } catch (err) {
+      console.log(
+        `[Softdive Core] 토큰 파일 저장 건너뜀: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+  }
+
+  const isLocalHostHeader = (host: string): boolean =>
+    /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/i.test(host.trim());
+
+  let actualPort = config.port;
+  const isSameLocalOrigin = (origin: string): boolean => {
+    const normalized = origin.trim().toLowerCase();
+    return (
+      normalized === `http://127.0.0.1:${actualPort}` ||
+      normalized === `http://localhost:${actualPort}`
+    );
   };
-  const jsonCors = (data: unknown, init?: ResponseInit) =>
-    Response.json(data, {
-      ...init,
-      headers: { ...corsHeaders, ...(init?.headers ?? {}) },
-    });
+
+  const tokensMatch = (candidate: string): boolean => {
+    if (!candidate) return false;
+    const a = Buffer.from(candidate, "utf8");
+    const b = Buffer.from(authToken, "utf8");
+    if (a.length !== b.length) return false;
+    return timingSafeEqual(a, b);
+  };
+
+  const jsonResp = (data: unknown, init?: ResponseInit) => Response.json(data, init);
 
   if (!config.mockMode && !config.liveApiKey) {
     console.log(
@@ -120,13 +163,44 @@ export function startSoftdiveServer(
     port: config.port,
     async fetch(req, srv) {
       const url = new URL(req.url);
+      const hostHeader = req.headers.get("host");
+      if (hostHeader && !isLocalHostHeader(hostHeader)) {
+        return jsonResp({ ok: false, error: "forbidden_host" }, { status: 403 });
+      }
+      const secFetchSite = req.headers.get("sec-fetch-site")?.toLowerCase();
+      if (secFetchSite === "cross-site") {
+        return jsonResp({ ok: false, error: "forbidden_origin" }, { status: 403 });
+      }
+      const origin = req.headers.get("origin");
+      const sameOriginAllowedPath =
+        url.pathname === "/live" ||
+        url.pathname === "/voice" ||
+        url.pathname === "/bench" ||
+        url.pathname === "/bench-report";
+      if (origin !== null) {
+        if (!sameOriginAllowedPath || !isSameLocalOrigin(origin)) {
+          return jsonResp({ ok: false, error: "forbidden_origin" }, { status: 403 });
+        }
+      }
       if (req.method === "OPTIONS") {
-        return new Response(null, { status: 204, headers: corsHeaders });
+        return new Response(null, { status: 405 });
+      }
+      const authHeader = req.headers.get("authorization") ?? "";
+      const bearerToken = authHeader.toLowerCase().startsWith("bearer ")
+        ? authHeader.slice(7).trim()
+        : "";
+      const isWsUpgrade =
+        req.headers.get("upgrade")?.toLowerCase() === "websocket";
+      const allowsQueryToken =
+        isWsUpgrade || url.pathname === "/voice" || url.pathname === "/bench";
+      const queryToken = allowsQueryToken ? (url.searchParams.get("token")?.trim() ?? "") : "";
+      if (!tokensMatch(bearerToken || queryToken)) {
+        return jsonResp({ ok: false, error: "unauthorized" }, { status: 401 });
       }
       if (url.pathname === "/health") {
         const selection = providerManager.getSelection();
         const warmStatus = cliRunner.getWarmStatus();
-        return jsonCors({
+        return jsonResp({
           ok: true,
           service: "softdive-core",
           mockMode: config.mockMode,
@@ -194,7 +268,7 @@ export function startSoftdiveServer(
             limitUsd?: number;
           };
         } catch {
-          return jsonCors(
+          return jsonResp(
             { ok: false, error: "invalid_json" },
             { status: 400 },
           );
@@ -251,7 +325,7 @@ export function startSoftdiveServer(
             lc.syncSettings();
           }
         }
-        return jsonCors({
+        return jsonResp({
           ok: true,
           keepAwakeEnabled: keepAwake.isEnabled(),
           keepAwakeActive: keepAwake.isActive(),
@@ -268,7 +342,7 @@ export function startSoftdiveServer(
       if (url.pathname === "/providers" && req.method === "GET") {
         const refresh = url.searchParams.get("refresh") === "1";
         const snapshot = await providerManager.getProvidersSnapshot(config, refresh);
-        return jsonCors({ ok: true, ...snapshot });
+        return jsonResp({ ok: true, ...snapshot });
       }
 
       if (url.pathname === "/providers/select" && req.method === "POST") {
@@ -276,21 +350,21 @@ export function startSoftdiveServer(
         try {
           body = (await req.json()) as ProviderSelectionPatch;
         } catch {
-          return jsonCors({ ok: false, error: "invalid_json" }, { status: 400 });
+          return jsonResp({ ok: false, error: "invalid_json" }, { status: 400 });
         }
         if (
           body.actionProvider !== undefined &&
           body.actionProvider !== "antigravity" &&
           body.actionProvider !== "claude"
         ) {
-          return jsonCors({ ok: false, error: "invalid_provider" }, { status: 400 });
+          return jsonResp({ ok: false, error: "invalid_provider" }, { status: 400 });
         }
         if (
           body.escalationProvider !== undefined &&
           body.escalationProvider !== "antigravity" &&
           body.escalationProvider !== "claude"
         ) {
-          return jsonCors({ ok: false, error: "invalid_escalation_provider" }, { status: 400 });
+          return jsonResp({ ok: false, error: "invalid_escalation_provider" }, { status: 400 });
         }
         const selection = providerManager.select(body);
         if (!config.mockMode) {
@@ -301,7 +375,7 @@ export function startSoftdiveServer(
           );
         }
         const snapshot = await providerManager.getProvidersSnapshot(config, false);
-        return jsonCors({ ok: true, ...snapshot });
+        return jsonResp({ ok: true, ...snapshot });
       }
 
       if (url.pathname === "/providers/add" && req.method === "POST") {
@@ -309,10 +383,10 @@ export function startSoftdiveServer(
         try {
           body = (await req.json()) as { provider?: string; startLogin?: boolean };
         } catch {
-          return jsonCors({ ok: false, error: "invalid_json" }, { status: 400 });
+          return jsonResp({ ok: false, error: "invalid_json" }, { status: 400 });
         }
         if (body.provider !== "antigravity" && body.provider !== "claude") {
-          return jsonCors({ ok: false, error: "invalid_provider" }, { status: 400 });
+          return jsonResp({ ok: false, error: "invalid_provider" }, { status: 400 });
         }
         const before = await providerManager.getProvidersSnapshot(config, false);
         const loggedInMap = {
@@ -331,7 +405,7 @@ export function startSoftdiveServer(
           }
         }
         const after = await providerManager.getProvidersSnapshot(config, false);
-        return jsonCors({ ok: true, ...after, loginStarted, loginMessage });
+        return jsonResp({ ok: true, ...after, loginStarted, loginMessage });
       }
 
       if (url.pathname === "/providers/remove" && req.method === "POST") {
@@ -339,10 +413,10 @@ export function startSoftdiveServer(
         try {
           body = (await req.json()) as { provider?: string; logout?: boolean };
         } catch {
-          return jsonCors({ ok: false, error: "invalid_json" }, { status: 400 });
+          return jsonResp({ ok: false, error: "invalid_json" }, { status: 400 });
         }
         if (body.provider !== "antigravity" && body.provider !== "claude") {
-          return jsonCors({ ok: false, error: "invalid_provider" }, { status: 400 });
+          return jsonResp({ ok: false, error: "invalid_provider" }, { status: 400 });
         }
         const before = await providerManager.getProvidersSnapshot(config, false);
         const loggedInMap = {
@@ -362,7 +436,7 @@ export function startSoftdiveServer(
           );
         }
         const after = await providerManager.getProvidersSnapshot(config, false);
-        return jsonCors({ ok: true, ...after });
+        return jsonResp({ ok: true, ...after });
       }
 
       if (url.pathname === "/providers/login" && req.method === "POST") {
@@ -370,10 +444,10 @@ export function startSoftdiveServer(
         try {
           body = (await req.json()) as { provider?: string };
         } catch {
-          return jsonCors({ ok: false, error: "invalid_json" }, { status: 400 });
+          return jsonResp({ ok: false, error: "invalid_json" }, { status: 400 });
         }
         if (body.provider !== "antigravity" && body.provider !== "claude") {
-          return jsonCors({ ok: false, error: "invalid_provider" }, { status: 400 });
+          return jsonResp({ ok: false, error: "invalid_provider" }, { status: 400 });
         }
         const before = await providerManager.getProvidersSnapshot(config, false);
         const loggedInMap = {
@@ -382,10 +456,10 @@ export function startSoftdiveServer(
         };
         providerManager.addProvider(body.provider, loggedInMap);
         if (config.mockMode) {
-          return jsonCors({ ok: true, started: false, message: "Mock 모드에서는 로그인을 건너뜁니다." });
+          return jsonResp({ ok: true, started: false, message: "Mock 모드에서는 로그인을 건너뜁니다." });
         }
         const result = providerManager.startOfficialLogin(body.provider);
-        return jsonCors({ ok: result.started, ...result });
+        return jsonResp({ ok: result.started, ...result });
       }
 
       if (url.pathname === "/providers/logout" && req.method === "POST") {
@@ -393,19 +467,19 @@ export function startSoftdiveServer(
         try {
           body = (await req.json()) as { provider?: string };
         } catch {
-          return jsonCors({ ok: false, error: "invalid_json" }, { status: 400 });
+          return jsonResp({ ok: false, error: "invalid_json" }, { status: 400 });
         }
         if (body.provider !== "antigravity" && body.provider !== "claude") {
-          return jsonCors({ ok: false, error: "invalid_provider" }, { status: 400 });
+          return jsonResp({ ok: false, error: "invalid_provider" }, { status: 400 });
         }
         cliRunner.clearWarmPool(body.provider);
         const result = await providerManager.logout(body.provider);
-        return jsonCors(result);
+        return jsonResp(result);
       }
 
       if (url.pathname === "/mcp/observe" && req.method === "POST") {
         if (!latestSession) {
-          return jsonCors({ ok: false, error: "no_shell_connected" }, { status: 409 });
+          return jsonResp({ ok: false, error: "no_shell_connected" }, { status: 409 });
         }
         let body: { preferDom?: boolean; display?: number } = {};
         try {
@@ -413,7 +487,7 @@ export function startSoftdiveServer(
         } catch {
           body = {};
         }
-        return jsonCors(
+        return jsonResp(
           await latestSession.mcpObserveScreen(
             Boolean(body.preferDom),
             typeof body.display === "number" ? body.display : undefined,
@@ -423,7 +497,7 @@ export function startSoftdiveServer(
 
       if (url.pathname === "/mcp/act" && req.method === "POST") {
         if (!latestSession) {
-          return jsonCors({ ok: false, error: "no_shell_connected" }, { status: 409 });
+          return jsonResp({ ok: false, error: "no_shell_connected" }, { status: 409 });
         }
         let body: {
           actions?: Array<Record<string, unknown>>;
@@ -433,9 +507,9 @@ export function startSoftdiveServer(
         try {
           body = (await req.json()) as typeof body;
         } catch {
-          return jsonCors({ ok: false, error: "invalid_json" }, { status: 400 });
+          return jsonResp({ ok: false, error: "invalid_json" }, { status: 400 });
         }
-        return jsonCors(
+        return jsonResp(
           await latestSession.mcpExecuteActionBatch(
             body.actions ?? [],
             typeof body.display === "number" ? body.display : undefined,
@@ -446,7 +520,7 @@ export function startSoftdiveServer(
 
       if (url.pathname === "/mcp/dom_act" && req.method === "POST") {
         if (!latestSession) {
-          return jsonCors({ ok: false, error: "no_shell_connected" }, { status: 409 });
+          return jsonResp({ ok: false, error: "no_shell_connected" }, { status: 409 });
         }
         let body: {
           mode?: "snapshot" | "act";
@@ -457,14 +531,14 @@ export function startSoftdiveServer(
         try {
           body = (await req.json()) as typeof body;
         } catch {
-          return jsonCors({ ok: false, error: "invalid_json" }, { status: 400 });
+          return jsonResp({ ok: false, error: "invalid_json" }, { status: 400 });
         }
-        return jsonCors(await latestSession.mcpDomAct(body));
+        return jsonResp(await latestSession.mcpDomAct(body));
       }
 
       if (url.pathname === "/mcp/annotate" && req.method === "POST") {
         if (!latestSession) {
-          return jsonCors({ ok: false, error: "no_shell_connected" }, { status: 409 });
+          return jsonResp({ ok: false, error: "no_shell_connected" }, { status: 409 });
         }
         let body: {
           shapes?: Array<Record<string, unknown>>;
@@ -473,9 +547,9 @@ export function startSoftdiveServer(
         try {
           body = (await req.json()) as typeof body;
         } catch {
-          return jsonCors({ ok: false, error: "invalid_json" }, { status: 400 });
+          return jsonResp({ ok: false, error: "invalid_json" }, { status: 400 });
         }
-        return jsonCors(
+        return jsonResp(
           latestSession.mcpAnnotateScreen(
             body.shapes ?? [],
             typeof body.display === "number" ? body.display : undefined,
@@ -719,12 +793,13 @@ export function startSoftdiveServer(
     },
   });
 
-  const actualPort = server.port ?? config.port;
+  actualPort = server.port ?? config.port;
   if (!config.mockMode) {
     try {
       providerManager.ensureIsolatedHomes(
         `http://${config.host}:${actualPort}`,
         mcpBridgePath,
+        authToken,
       );
       const sel = providerManager.getSelection();
       cliRunner.prewarm(sel.actionProvider, sel.actionModel, sel.actionEffort);
@@ -738,6 +813,7 @@ export function startSoftdiveServer(
   return {
     port: actualPort,
     host: config.host,
+    authToken,
     stop: () => {
       for (const lc of activeLiveControllers) {
         lc.dispose();
@@ -746,6 +822,13 @@ export function startSoftdiveServer(
       cliRunner.dispose();
       providerManager.dispose();
       keepAwake.releaseAll();
+      if (!config.mockMode) {
+        try {
+          if (readFileSync(tokenFilePath, "utf8").trim() === authToken) {
+            unlinkSync(tokenFilePath);
+          }
+        } catch {}
+      }
       process.off("exit", onExitCleanup);
       server.stop(true);
     },

@@ -1,3 +1,7 @@
+import { existsSync, readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+
 export interface JsonRpcRequest {
   jsonrpc?: string;
   id?: string | number | null;
@@ -281,10 +285,15 @@ async function postCore<T>(
   path: string,
   body: Record<string, unknown>,
   fetchImpl: typeof fetch,
+  authToken?: string,
 ): Promise<T> {
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+    ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
+  };
   const res = await fetchImpl(`${coreUrl.replace(/\/$/, "")}${path}`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers,
     body: JSON.stringify(body),
   });
   const data = (await res.json().catch(() => ({ ok: false, error: `HTTP ${res.status}` }))) as T & {
@@ -301,6 +310,7 @@ export async function handleMcpRequest(
   req: JsonRpcRequest,
   coreUrl: string,
   fetchImpl: typeof fetch = fetch,
+  authToken?: string,
 ): Promise<JsonRpcResponse | null> {
   const method = req.method ?? "";
   if (req.id === undefined) {
@@ -355,6 +365,7 @@ export async function handleMcpRequest(
             ...(typeof args.display === "number" ? { display: args.display } : {}),
           },
           fetchImpl,
+          authToken,
         );
         if (!data.ok) {
           return {
@@ -411,6 +422,7 @@ export async function handleMcpRequest(
             ...(args.skip_screenshot ? { skipScreenshot: true } : {}),
           },
           fetchImpl,
+          authToken,
         );
         const baseText = data.ok
           ? data.summary || `Executed ${data.executed ?? 0}/${data.total ?? 0} actions`
@@ -446,6 +458,7 @@ export async function handleMcpRequest(
             riskReason: typeof args.risk_reason === "string" ? args.risk_reason : undefined,
           },
           fetchImpl,
+          authToken,
         );
         const parts: string[] = [];
         if (data.summary) parts.push(data.summary);
@@ -472,6 +485,7 @@ export async function handleMcpRequest(
             ...(typeof args.display === "number" ? { display: args.display } : {}),
           },
           fetchImpl,
+          authToken,
         );
         const baseText = data.ok
           ? data.summary || `Annotated ${data.count ?? 0} shape(s)`
@@ -520,8 +534,21 @@ export async function handleMcpRequest(
   };
 }
 
+function resolveCoreAuthToken(): string {
+  const fromEnv = process.env.SOFTDIVE_AUTH_TOKEN?.trim();
+  if (fromEnv) return fromEnv;
+  try {
+    const tokenPath = join(homedir(), ".softdive", "core.token");
+    if (existsSync(tokenPath)) {
+      return readFileSync(tokenPath, "utf8").trim();
+    }
+  } catch {}
+  return "";
+}
+
 async function runStdioServer(): Promise<void> {
   const coreUrl = process.env.SOFTDIVE_CORE_URL || "http://127.0.0.1:4789";
+  const authToken = resolveCoreAuthToken();
   const reader = Bun.stdin.stream().getReader();
   const decoder = new TextDecoder();
   let buf = "";
@@ -550,7 +577,7 @@ async function runStdioServer(): Promise<void> {
         });
         continue;
       }
-      const resp = await handleMcpRequest(req, coreUrl);
+      const resp = await handleMcpRequest(req, coreUrl, fetch, authToken);
       if (resp) writeResponse(resp);
     }
   }
