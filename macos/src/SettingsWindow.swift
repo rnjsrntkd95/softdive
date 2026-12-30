@@ -16,6 +16,7 @@ final class SettingsWindow: NSObject, WKScriptMessageHandler, WKNavigationDelega
     var onSaveBudget: ((Double, Double) -> Void)?
     var onToggleSetting: ((String, Bool) -> Void)?
     var onSetLanguage: ((String) -> Void)?
+    var onUpdateWakeWord: ((Bool?, String?, String?) -> Void)?
     var onOpenPermission: ((String) -> Void)?
     var onWindowShown: (() -> Void)?
     var onPermissionsRefresh: (() -> Void)?
@@ -255,6 +256,11 @@ final class SettingsWindow: NSObject, WKScriptMessageHandler, WKNavigationDelega
                 if let val = body["value"] as? String {
                     self.onSetLanguage?(val)
                 }
+            case "wake_word_update":
+                let enabled = body["enabled"] as? Bool
+                let keyword = body["keyword"] as? String
+                let language = body["language"] as? String
+                self.onUpdateWakeWord?(enabled, keyword, language)
             case "permission":
                 if let target = body["target"] as? String {
                     self.onOpenPermission?(target)

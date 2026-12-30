@@ -20,11 +20,17 @@ final class AudioEngine {
     private var captureBuffer = Data()
     private let chunkByteSize = 3200 // 100ms of 16kHz Int16 mono PCM
     private var onPcmChunkWithLevel: ((String, Float) -> Void)?
+    private var onRawPcmChunkWithLevel: ((Data, Float) -> Void)?
     private var latestChunkLevel: Float = 0.0
     private var isCapturing = false
+    private var wantsCaptureRestart = false
     private var captureConfigObserver: NSObjectProtocol?
     private var playbackConfigObserver: NSObjectProtocol?
     private var pendingRestartWorkItem: DispatchWorkItem?
+
+    var isCaptureActive: Bool {
+        return isCapturing
+    }
 
     deinit {
         pendingRestartWorkItem?.cancel()
@@ -47,13 +53,26 @@ final class AudioEngine {
     private var isPlaybackConfigured = false
 
     var onInputLevel: ((Float) -> Void)?
+    var onCaptureRestartFailed: (() -> Void)?
 
     func startCapture(onChunk: @escaping (String, Float) -> Void) -> Bool {
+        return startCaptureInternal(onBase64Chunk: onChunk, onRawChunk: nil, resetRestart: true)
+    }
+
+    func startCaptureRaw(onChunk: @escaping (Data, Float) -> Void) -> Bool {
+        return startCaptureInternal(onBase64Chunk: nil, onRawChunk: onChunk, resetRestart: true)
+    }
+
+    private func startCaptureInternal(
+        onBase64Chunk: ((String, Float) -> Void)?,
+        onRawChunk: ((Data, Float) -> Void)?,
+        resetRestart: Bool
+    ) -> Bool {
         guard AVCaptureDevice.authorizationStatus(for: .audio) == .authorized else {
             return false
         }
 
-        stopCapture()
+        _ = stopCaptureInternal(flushRemaining: false, cancelRestart: resetRestart)
 
         let engine = AVAudioEngine()
         let inputNode = engine.inputNode
@@ -71,7 +90,8 @@ final class AudioEngine {
             return false
         }
 
-        self.onPcmChunkWithLevel = onChunk
+        self.onPcmChunkWithLevel = onBase64Chunk
+        self.onRawPcmChunkWithLevel = onRawChunk
         self.captureConverter = converter
         audioQueue.sync {
             self.captureBuffer.removeAll(keepingCapacity: true)
@@ -124,10 +144,14 @@ final class AudioEngine {
                 while self.captureBuffer.count >= self.chunkByteSize {
                     let slice = self.captureBuffer.subdata(in: 0..<self.chunkByteSize)
                     self.captureBuffer.removeSubrange(0..<self.chunkByteSize)
-                    let base64 = slice.base64EncodedString()
                     let levelToEmit = self.latestChunkLevel
                     self.latestChunkLevel = 0.0
-                    self.onPcmChunkWithLevel?(base64, levelToEmit)
+                    if let rawCb = self.onRawPcmChunkWithLevel {
+                        rawCb(slice, levelToEmit)
+                    }
+                    if let b64Cb = self.onPcmChunkWithLevel {
+                        b64Cb(slice.base64EncodedString(), levelToEmit)
+                    }
                 }
             }
         }
@@ -137,6 +161,7 @@ final class AudioEngine {
             try engine.start()
             captureEngine = engine
             isCapturing = true
+            wantsCaptureRestart = false
             if let oldObs = captureConfigObserver {
                 NotificationCenter.default.removeObserver(oldObs)
                 captureConfigObserver = nil
@@ -146,32 +171,68 @@ final class AudioEngine {
                 object: engine,
                 queue: .main
             ) { [weak self] _ in
-                guard let self = self, self.isCapturing, let savedCallback = self.onPcmChunkWithLevel else {
+                guard let self = self, self.isCapturing else {
                     return
                 }
-                self.pendingRestartWorkItem?.cancel()
-                let work = DispatchWorkItem { [weak self] in
-                    guard let self = self, self.isCapturing else { return }
-                    _ = self.startCapture(onChunk: savedCallback)
-                }
-                self.pendingRestartWorkItem = work
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: work)
+                let savedB64 = self.onPcmChunkWithLevel
+                let savedRaw = self.onRawPcmChunkWithLevel
+                guard savedB64 != nil || savedRaw != nil else { return }
+                self.wantsCaptureRestart = true
+                self.scheduleCaptureRestart(b64: savedB64, raw: savedRaw, attempt: 0)
             }
             return true
         } catch {
             inputNode.removeTap(onBus: 0)
             captureConverter = nil
             self.onPcmChunkWithLevel = nil
+            self.onRawPcmChunkWithLevel = nil
             isCapturing = false
             return false
         }
     }
 
+    private func scheduleCaptureRestart(
+        b64: ((String, Float) -> Void)?,
+        raw: ((Data, Float) -> Void)?,
+        attempt: Int
+    ) {
+        let delays: [TimeInterval] = [0.25, 0.75, 1.5]
+        pendingRestartWorkItem?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self = self, self.wantsCaptureRestart else { return }
+            let ok = self.startCaptureInternal(onBase64Chunk: b64, onRawChunk: raw, resetRestart: false)
+            if ok {
+                return
+            }
+            guard self.wantsCaptureRestart else { return }
+            if attempt + 1 < delays.count {
+                self.scheduleCaptureRestart(b64: b64, raw: raw, attempt: attempt + 1)
+            } else {
+                self.wantsCaptureRestart = false
+                self.isCapturing = false
+                self.pendingRestartWorkItem = nil
+                DispatchQueue.main.async { [weak self] in
+                    self?.onCaptureRestartFailed?()
+                }
+            }
+        }
+        pendingRestartWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + delays[attempt], execute: work)
+    }
+
     @discardableResult
     func stopCapture(flushRemaining: Bool = true) -> String? {
+        return stopCaptureInternal(flushRemaining: flushRemaining, cancelRestart: true)
+    }
+
+    @discardableResult
+    private func stopCaptureInternal(flushRemaining: Bool, cancelRestart: Bool) -> String? {
         isCapturing = false
-        pendingRestartWorkItem?.cancel()
-        pendingRestartWorkItem = nil
+        if cancelRestart {
+            wantsCaptureRestart = false
+            pendingRestartWorkItem?.cancel()
+            pendingRestartWorkItem = nil
+        }
         if let obs = captureConfigObserver {
             NotificationCenter.default.removeObserver(obs)
             captureConfigObserver = nil
@@ -183,6 +244,7 @@ final class AudioEngine {
         }
         captureConverter = nil
         self.onPcmChunkWithLevel = nil
+        self.onRawPcmChunkWithLevel = nil
 
         var trailingBase64: String? = nil
         audioQueue.sync {

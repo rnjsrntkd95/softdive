@@ -51,6 +51,7 @@ SWIFT_SOURCES=(
   src/AppOpener.swift
   src/InputDriver.swift
   src/AudioEngine.swift
+  src/WakeWordEngine.swift
   src/CoreLauncher.swift
   src/UpdateManager.swift
   src/CoreBridge.swift
@@ -75,14 +76,16 @@ SWIFT_FRAMEWORKS=(
 if [ "${SOFTDIVE_UNIVERSAL:-0}" = "1" ]; then
   echo "    (universal binary build: arm64 + x86_64)"
   swiftc -O -module-cache-path "${MODULE_CACHE}" -target arm64-apple-macosx14.0 \
+    -import-objc-header src/SherpaOnnxBridge.h \
     "${SWIFT_FRAMEWORKS[@]}" "${SWIFT_SOURCES[@]}" -o "${BUILD_DIR}/${APP_NAME}-arm64"
   swiftc -O -module-cache-path "${MODULE_CACHE}" -target x86_64-apple-macosx14.0 \
+    -import-objc-header src/SherpaOnnxBridge.h \
     "${SWIFT_FRAMEWORKS[@]}" "${SWIFT_SOURCES[@]}" -o "${BUILD_DIR}/${APP_NAME}-x86_64"
   lipo -create -output "${MACOS_DIR}/${APP_NAME}" \
     "${BUILD_DIR}/${APP_NAME}-arm64" "${BUILD_DIR}/${APP_NAME}-x86_64"
   rm -f "${BUILD_DIR}/${APP_NAME}-arm64" "${BUILD_DIR}/${APP_NAME}-x86_64"
 else
-  SWIFT_FLAGS=(-O -module-cache-path "${MODULE_CACHE}")
+  SWIFT_FLAGS=(-O -module-cache-path "${MODULE_CACHE}" -import-objc-header src/SherpaOnnxBridge.h)
   if [[ "${SDK_MAJOR}" =~ ^[0-9]+$ ]] && [ "${SDK_MAJOR}" -ge 15 ]; then
     SWIFT_FLAGS+=(-target "${ARCH}-apple-macosx14.0")
     echo "    (macOS ${SDK_VERSION} SDK detected -> using -target ${ARCH}-apple-macosx14.0)"

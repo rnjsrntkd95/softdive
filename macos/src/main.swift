@@ -16,6 +16,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         static let uiLanguage = "softdive.uiLanguage"
         static let warnUsd = "softdive.warnUsd"
         static let limitUsd = "softdive.limitUsd"
+        static let wakeWordEnabled = "softdive.wakeWordEnabled"
+        static let wakeWordKeyword = "softdive.wakeWordKeyword"
+        static let wakeWordLanguage = "softdive.wakeWordLanguage"
     }
 
     private let coreLauncher = CoreLauncher()
@@ -25,6 +28,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let presencePanel = PresencePanel()
     private let settingsWindow = SettingsWindow()
     private let audioEngine = AudioEngine()
+    private let wakeWordEngine = WakeWordEngine()
     private let axSensor = AXSensor()
     private lazy var screenSensor = ScreenSensor(axSensor: axSensor)
     private lazy var killSwitch = KillSwitch { [weak self] reason in
@@ -45,6 +49,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var currentState: String = "disconnected"
     private var currentStatusMessage: String = "Waiting for Core"
     private var voiceState: String = "disconnected"
+    private var isVoiceSocketConnected: Bool = false
     private var uiLanguagePref: String = "auto"
 
     private func resolvedLanguage() -> String {
@@ -59,12 +64,40 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private var isPttActive: Bool = false
+    private var isScreenLocked: Bool = false
+    private var wakeWordEnabled: Bool = false
+    private var wakeWordKeyword: String = ""
+    private var wakeWordLanguagePref: String = "en"
+    private var isWakeCaptureArmed: Bool = false
+    private var wakeCommandActive: Bool = false
+    private var wakeCommandSpeechDetected: Bool = false
+    private var wakeCommandStartedAt: TimeInterval = 0
+    private var wakeCommandLastSpeechAt: TimeInterval = 0
+    private let wakeCommandSpeechThreshold: Float = 0.035
+    private let wakeCommandNoSpeechTimeout: TimeInterval = 4.5
+    private let wakeCommandSilenceEndTimeout: TimeInterval = 1.3
+    private let wakeCommandMaxDuration: TimeInterval = 12.0
     private var currentInputLevel: Float = 0.0
+
+    private func isVoiceListeningActive() -> Bool {
+        return isPttActive || wakeCommandActive
+    }
+
+    private func resolvedWakeWordLanguage() -> String {
+        return wakeWordLanguagePref == "ko" ? "ko" : "en"
+    }
+
+    private func effectiveWakeWordKeyword() -> String {
+        let trimmed = wakeWordKeyword.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty { return trimmed }
+        return WakeWordEngine.defaultKeyword(for: resolvedWakeWordLanguage())
+    }
 
     private var preRollChunks: [String] = []
     private let maxPttPreRollChunks = 150
     private var pendingVoiceConnectForPtt = false
     private var pendingPttReleaseFlush = false
+    private var pendingFlushTimeoutWorkItem: DispatchWorkItem?
 
     private var pendingApprovalRequestId: String?
     private var pendingApprovalTitle: String = ""
@@ -107,6 +140,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         setupPresencePanel()
         setupSettingsWindow()
         setupAudioEngine()
+        setupWakeWordEngine()
         killSwitch.start()
         startHotkeyMonitors()
 
@@ -129,6 +163,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             name: NSApplication.didChangeScreenParametersNotification,
             object: nil
         )
+        let dnc = DistributedNotificationCenter.default()
+        dnc.addObserver(self, selector: #selector(handleScreenLocked), name: Notification.Name("com.apple.screenIsLocked"), object: nil)
+        dnc.addObserver(self, selector: #selector(handleScreenUnlocked), name: Notification.Name("com.apple.screenIsUnlocked"), object: nil)
 
         updateManager.onStateChanged = { [weak self] in
             self?.syncUpdateUI()
@@ -156,7 +193,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         updateCheckTimer?.invalidate()
         updateCheckTimer = nil
+        DistributedNotificationCenter.default().removeObserver(self)
         stopHotkeyMonitors()
+        wakeWordEngine.disable()
         audioEngine.stopAll()
         killSwitch.stop()
         voiceBridge.disconnect()
@@ -167,6 +206,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func screensChanged() {
         overlay.updateScreenFrame()
         presencePanel.updateScreenPosition()
+    }
+
+    @objc private func handleScreenLocked() {
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self else { return }
+            self.isScreenLocked = true
+            if self.wakeCommandActive {
+                self.finishWakeCommand(sendAudioEnd: false)
+            }
+            if self.isPttActive {
+                self.endPtt(sendAudioEnd: false)
+            }
+            self.clearPendingVoiceFlush()
+            self.stopArmedWakeCaptureIfNeeded()
+            self.syncAllUI()
+        }
+    }
+
+    @objc private func handleScreenUnlocked() {
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self else { return }
+            self.isScreenLocked = false
+            if self.wakeWordEnabled && self.wakeWordEngine.isReady {
+                self.startArmedWakeCaptureIfNeeded()
+            }
+        }
     }
 
     // MARK: - Minimal Hidden Main Menu (enables ⌘V/⌘C/⌘X/⌘A/⌘Z and ⌘W in WKWebView)
@@ -290,6 +355,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 currentLimitUsd = savedLimit
             }
         }
+        if ud.object(forKey: PrefKey.wakeWordEnabled) != nil {
+            wakeWordEnabled = ud.bool(forKey: PrefKey.wakeWordEnabled)
+        }
+        if let savedKw = ud.string(forKey: PrefKey.wakeWordKeyword) {
+            wakeWordKeyword = savedKw
+        }
+        if let savedWakeLang = ud.string(forKey: PrefKey.wakeWordLanguage) {
+            wakeWordLanguagePref = (savedWakeLang == "ko") ? "ko" : "en"
+        }
     }
 
     private func setupStatusBar() {
@@ -341,7 +415,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         } else if currentState == "running" || pendingApprovalRequestId != nil {
             iconMode = "acting"
             tip = L("Softdive (Running · Esc×2 to stop)", "Softdive (작업 실행 중 · Esc×2 중단)")
-        } else if isPttActive {
+        } else if isVoiceListeningActive() {
             iconMode = "listening"
             tip = L("Softdive (Listening)", "Softdive (듣는 중)")
         } else {
@@ -456,6 +530,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self.refreshLocalizedChrome()
             self.postSettingsUpdate(uiLanguage: self.resolvedLanguage())
             self.syncAllUI()
+        }
+        settingsWindow.onUpdateWakeWord = { [weak self] enabled, keyword, language in
+            self?.applyWakeWordSettings(enabled: enabled, keyword: keyword, language: language)
         }
         settingsWindow.onOpenPermission = { [weak self] target in
             self?.handlePermissionAction(target)
@@ -577,7 +654,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             "permAx": axSensor.isAccessibilityTrusted(prompt: false),
             "permScreen": CGPreflightScreenCaptureAccess(),
             "permMic": micStr,
-            "update": updateManager.stateDict()
+            "update": updateManager.stateDict(),
+            "wakeWord": wakeWordEngine.stateDict(languagePref: wakeWordLanguagePref, configuredKeyword: wakeWordKeyword)
         ]
         settingsWindow.render(state: state)
     }
@@ -684,10 +762,120 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func setupAudioEngine() {
         audioEngine.onInputLevel = { [weak self] level in
             guard let self = self else { return }
-            self.currentInputLevel = level
-            if self.isPttActive {
+            if self.isVoiceListeningActive() {
+                self.currentInputLevel = level
                 self.pushPresenceState()
+            } else {
+                self.currentInputLevel = 0.0
             }
+        }
+        audioEngine.onCaptureRestartFailed = { [weak self] in
+            guard let self = self else { return }
+            self.isWakeCaptureArmed = false
+            guard self.wakeWordEnabled && self.wakeWordEngine.isReady else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { [weak self] in
+                guard let self = self, self.wakeWordEnabled && self.wakeWordEngine.isReady else { return }
+                self.startArmedWakeCaptureIfNeeded()
+            }
+        }
+    }
+
+    private func setupWakeWordEngine() {
+        wakeWordEngine.onStateChange = { [weak self] in
+            guard let self = self else { return }
+            if self.wakeWordEnabled && self.wakeWordEngine.isReady {
+                self.startArmedWakeCaptureIfNeeded()
+            } else {
+                self.stopArmedWakeCaptureIfNeeded()
+            }
+            if self.settingsWindow.isVisible {
+                self.pushSettingsState()
+            }
+        }
+        wakeWordEngine.onWakeWordDetected = { [weak self] _ in
+            guard let self = self else { return }
+            self.beginWakeCommand()
+        }
+        if wakeWordEnabled {
+            if AudioEngine.microphoneAuthorizationStatus() == .authorized {
+                wakeWordEngine.enable(language: resolvedWakeWordLanguage(), keyword: effectiveWakeWordKeyword())
+            } else {
+                wakeWordEnabled = false
+                UserDefaults.standard.set(false, forKey: PrefKey.wakeWordEnabled)
+            }
+        }
+    }
+
+    private func applyWakeWordSettings(enabled: Bool?, keyword: String?, language: String?) {
+        let ud = UserDefaults.standard
+        if let kw = keyword {
+            let trimmed = kw.trimmingCharacters(in: .whitespacesAndNewlines)
+            wakeWordKeyword = trimmed
+            ud.set(trimmed, forKey: PrefKey.wakeWordKeyword)
+        }
+        if let lang = language {
+            let normalized = (lang == "ko") ? "ko" : "en"
+            wakeWordLanguagePref = normalized
+            ud.set(normalized, forKey: PrefKey.wakeWordLanguage)
+        }
+        if let nextEnabled = enabled {
+            wakeWordEnabled = nextEnabled
+            ud.set(nextEnabled, forKey: PrefKey.wakeWordEnabled)
+        }
+
+        if wakeWordEnabled {
+            let micStatus = AudioEngine.microphoneAuthorizationStatus()
+            if micStatus == .notDetermined {
+                NSApp.activate(ignoringOtherApps: true)
+                AudioEngine.requestMicrophoneAccess { [weak self] granted in
+                    guard let self = self else { return }
+                    if granted {
+                        self.wakeWordEngine.enable(language: self.resolvedWakeWordLanguage(), keyword: self.effectiveWakeWordKeyword())
+                    } else {
+                        self.wakeWordEnabled = false
+                        ud.set(false, forKey: PrefKey.wakeWordEnabled)
+                        self.showFloatingNotice(self.L("Microphone permission is required for Wake Word.", "호출어 자동 듣기를 쓰려면 마이크 권한이 필요합니다."))
+                    }
+                    self.pushSettingsState()
+                }
+            } else if micStatus == .authorized {
+                wakeWordEngine.enable(language: resolvedWakeWordLanguage(), keyword: effectiveWakeWordKeyword())
+            } else {
+                wakeWordEnabled = false
+                ud.set(false, forKey: PrefKey.wakeWordEnabled)
+                showFloatingNotice(L("Microphone permission is required for Wake Word.", "호출어 자동 듣기를 쓰려면 마이크 권한이 필요합니다."))
+            }
+        } else {
+            if wakeCommandActive {
+                finishWakeCommand(sendAudioEnd: false)
+            }
+            wakeWordEngine.disable()
+            stopArmedWakeCaptureIfNeeded()
+        }
+        pushSettingsState()
+    }
+
+    private func startArmedWakeCaptureIfNeeded() {
+        guard !isScreenLocked else { return }
+        guard wakeWordEnabled, wakeWordEngine.isReady else { return }
+        if isWakeCaptureArmed && audioEngine.isCaptureActive { return }
+        guard !isPttActive else {
+            isWakeCaptureArmed = true
+            return
+        }
+        let ok = audioEngine.startCaptureRaw { [weak self] rawData, level in
+            self?.handleCapturedRawAudioChunk(rawData: rawData, level: level)
+        }
+        isWakeCaptureArmed = ok
+        if !ok {
+            showFloatingNotice(L("Unable to open microphone. Check your input device.", "마이크를 열 수 없습니다. 입력 장치를 확인해 주세요."))
+        }
+    }
+
+    private func stopArmedWakeCaptureIfNeeded() {
+        isWakeCaptureArmed = false
+        if !isPttActive && !wakeCommandActive {
+            _ = audioEngine.stopCapture(flushRemaining: false)
         }
     }
 
@@ -729,13 +917,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func setupVoiceBridge() {
         voiceBridge.onSocketStateChanged = { [weak self] connected in
             guard let self = self else { return }
+            self.isVoiceSocketConnected = connected
             if !connected {
                 self.voiceState = "disconnected"
-                self.pendingPttReleaseFlush = false
-                self.pendingVoiceConnectForPtt = false
-                self.preRollChunks.removeAll()
+                self.clearPendingVoiceFlush()
                 if self.isPttActive {
                     self.endPtt(sendAudioEnd: false)
+                }
+                if self.wakeCommandActive {
+                    self.finishWakeCommand(sendAudioEnd: false)
                 }
             }
             self.syncAllUI()
@@ -751,21 +941,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if let lu = msg.limitUsd { self.currentLimitUsd = lu }
 
             if self.voiceState == "active" {
+                self.pendingFlushTimeoutWorkItem?.cancel()
+                self.pendingFlushTimeoutWorkItem = nil
                 if self.pendingPttReleaseFlush {
                     self.pendingPttReleaseFlush = false
                     self.pendingVoiceConnectForPtt = false
                     self.flushPreRollChunks()
                     self.voiceBridge.sendAudioEnd()
-                } else if self.pendingVoiceConnectForPtt && self.isPttActive {
+                } else if self.pendingVoiceConnectForPtt && self.isVoiceListeningActive() {
                     self.pendingVoiceConnectForPtt = false
                     self.flushPreRollChunks()
                 }
             } else if self.voiceState == "error" || self.voiceState == "blocked_budget" {
-                self.pendingPttReleaseFlush = false
-                self.pendingVoiceConnectForPtt = false
-                self.preRollChunks.removeAll()
+                self.clearPendingVoiceFlush()
                 if self.isPttActive {
                     self.endPtt(sendAudioEnd: false)
+                }
+                if self.wakeCommandActive {
+                    self.finishWakeCommand(sendAudioEnd: false)
                 }
                 let errMsg = msg.message?.trimmingCharacters(in: .whitespacesAndNewlines)
                 self.showFloatingNotice(
@@ -794,7 +987,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 let rawJoin = self.liveTranscriptText + text.trimmingCharacters(in: .newlines)
                 self.liveTranscriptText = rawJoin.trimmingCharacters(in: .whitespacesAndNewlines)
             }
-            if self.isPttActive {
+            if self.isVoiceListeningActive() {
                 self.pushPresenceState()
             }
         }
@@ -1259,6 +1452,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
 
+        if pendingApprovalRequestId == nil && type == .keyDown && !isRepeat && keyCode == 53 && wakeCommandActive {
+            DispatchQueue.main.async { [weak self] in
+                self?.finishWakeCommand(sendAudioEnd: false)
+            }
+            return true
+        }
+
         if pendingApprovalRequestId == nil && type == .keyDown && !isRepeat && keyCode == 53 && !noticeText.isEmpty {
             DispatchQueue.main.async { [weak self] in
                 self?.clearFloatingNotice()
@@ -1323,6 +1523,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
                 return true
             }
+        }
+
+        if pendingApprovalRequestId == nil && event.type == .keyDown && !event.isARepeat && event.keyCode == 53 && wakeCommandActive {
+            DispatchQueue.main.async { [weak self] in
+                self?.finishWakeCommand(sendAudioEnd: false)
+            }
+            return true
         }
 
         if pendingApprovalRequestId == nil && event.type == .keyDown && !event.isARepeat && event.keyCode == 53 && !noticeText.isEmpty {
@@ -1403,6 +1610,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func beginPtt() {
         guard !isPttActive else { return }
+        if wakeCommandActive {
+            finishWakeCommand(sendAudioEnd: false)
+        }
         ensureMicrophonePermission { [weak self] in
             guard let self = self, !self.isPttActive else { return }
             self.isPttActive = true
@@ -1419,8 +1629,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self.pendingVoiceConnectForPtt = false
             }
 
-            let started = self.audioEngine.startCapture { [weak self] chunk, level in
-                self?.handleCapturedAudioChunk(chunk: chunk, level: level)
+            if self.isWakeCaptureArmed && self.audioEngine.isCaptureActive {
+                self.syncAllUI()
+                return
+            }
+
+            let started = self.audioEngine.startCaptureRaw { [weak self] rawData, level in
+                self?.handleCapturedRawAudioChunk(rawData: rawData, level: level)
             }
             if !started {
                 self.isPttActive = false
@@ -1433,30 +1648,114 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    private func clearPendingVoiceFlush() {
+        pendingFlushTimeoutWorkItem?.cancel()
+        pendingFlushTimeoutWorkItem = nil
+        pendingPttReleaseFlush = false
+        pendingVoiceConnectForPtt = false
+        preRollChunks.removeAll()
+    }
+
+    private func schedulePendingVoiceFlushTimeout() {
+        pendingFlushTimeoutWorkItem?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self = self else { return }
+            guard self.pendingPttReleaseFlush && self.voiceState != "active" else { return }
+            self.clearPendingVoiceFlush()
+            self.wakeWordEngine.resetStream()
+            self.showFloatingNotice(self.L("Voice connection timed out. Please check your Gemini Live key.", "음성 연결 시간이 초과되었습니다. Gemini Live 키를 확인해 주세요."))
+            self.syncAllUI()
+        }
+        pendingFlushTimeoutWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 6.0, execute: work)
+    }
+
+    private func beginWakeCommand() {
+        guard !isScreenLocked else { return }
+        guard wakeWordEnabled, !isPttActive, !wakeCommandActive else { return }
+        guard currentState != "disconnected" && isVoiceSocketConnected else {
+            showFloatingNotice(L("Waiting for Core connection.", "코어 연결을 기다리는 중입니다."))
+            return
+        }
+        let now = Date().timeIntervalSince1970
+        wakeCommandActive = true
+        wakeCommandSpeechDetected = false
+        wakeCommandStartedAt = now
+        wakeCommandLastSpeechAt = now
+        clearPendingVoiceFlush()
+        liveTranscriptText = ""
+        clearFloatingResult()
+        overlay.clearTarget()
+
+        if voiceState != "active" {
+            pendingVoiceConnectForPtt = true
+            voiceBridge.startLive(videoEnabled: videoEnabled)
+        } else {
+            pendingVoiceConnectForPtt = false
+        }
+        syncAllUI()
+    }
+
+    private func finishWakeCommand(sendAudioEnd: Bool) {
+        guard wakeCommandActive else { return }
+        wakeCommandActive = false
+        wakeCommandSpeechDetected = false
+        currentInputLevel = 0.0
+
+        if sendAudioEnd && currentState != "running" {
+            firePreCaptureForUtterance()
+        }
+
+        if sendAudioEnd && pendingVoiceConnectForPtt && voiceState != "active" {
+            pendingPttReleaseFlush = true
+            schedulePendingVoiceFlushTimeout()
+            wakeWordEngine.resetStream()
+            syncAllUI()
+            return
+        }
+
+        clearPendingVoiceFlush()
+        if sendAudioEnd {
+            voiceBridge.sendAudioEnd()
+        }
+        wakeWordEngine.resetStream()
+        syncAllUI()
+    }
+
+    private func firePreCaptureForUtterance() {
+        // Fire non-blocking pre-capture while Gemini Live routes the utterance (~400ms)
+        screenSensor.capture(displayIndex: nil) { [weak self] frame in
+            guard let self = self, let f = frame, !f.base64Jpeg.isEmpty else { return }
+            self.bridge.send(PreCaptureFramePayload(
+                base64Jpeg: f.base64Jpeg,
+                frameHash: f.frameHash,
+                activeApp: f.activeApp,
+                windowId: f.windowId,
+                screenWidth: f.screenWidth,
+                screenHeight: f.screenHeight,
+                displayIndex: f.displayIndex,
+                originX: f.originX,
+                originY: f.originY,
+                displays: f.displays
+            ))
+        }
+    }
+
     private func endPtt(sendAudioEnd: Bool = true) {
         guard isPttActive else { return }
         isPttActive = false
         currentInputLevel = 0.0
 
-        let finalChunk = audioEngine.stopCapture(flushRemaining: sendAudioEnd)
+        let finalChunk: String?
+        if isWakeCaptureArmed {
+            finalChunk = nil
+            wakeWordEngine.resetStream()
+        } else {
+            finalChunk = audioEngine.stopCapture(flushRemaining: sendAudioEnd)
+        }
 
         if sendAudioEnd && currentState != "running" {
-            // Fire non-blocking pre-capture while Gemini Live routes the utterance (~400ms)
-            screenSensor.capture(displayIndex: nil) { [weak self] frame in
-                guard let self = self, let f = frame, !f.base64Jpeg.isEmpty else { return }
-                self.bridge.send(PreCaptureFramePayload(
-                    base64Jpeg: f.base64Jpeg,
-                    frameHash: f.frameHash,
-                    activeApp: f.activeApp,
-                    windowId: f.windowId,
-                    screenWidth: f.screenWidth,
-                    screenHeight: f.screenHeight,
-                    displayIndex: f.displayIndex,
-                    originX: f.originX,
-                    originY: f.originY,
-                    displays: f.displays
-                ))
-            }
+            firePreCaptureForUtterance()
         }
 
         if sendAudioEnd && pendingVoiceConnectForPtt && voiceState != "active" {
@@ -1465,10 +1764,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             // Live socket is still connecting — preserve captured audio and flush once active
             pendingPttReleaseFlush = true
+            schedulePendingVoiceFlushTimeout()
             syncAllUI()
             return
         }
 
+        pendingFlushTimeoutWorkItem?.cancel()
+        pendingFlushTimeoutWorkItem = nil
         pendingPttReleaseFlush = false
         pendingVoiceConnectForPtt = false
         if sendAudioEnd {
@@ -1481,23 +1783,53 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         syncAllUI()
     }
 
-    private func handleCapturedAudioChunk(chunk: String, level: Float) {
+    private func handleCapturedRawAudioChunk(rawData: Data, level: Float) {
         DispatchQueue.main.async { [weak self] in
             guard let self = self else { return }
 
             if self.isPttActive {
+                let b64 = rawData.base64EncodedString()
                 if self.voiceState == "active" {
-                    self.voiceBridge.sendAudio(base64Pcm16k: chunk)
+                    self.voiceBridge.sendAudio(base64Pcm16k: b64)
                 } else {
-                    self.appendPreRoll(chunk, limit: self.maxPttPreRollChunks)
+                    self.appendPreRoll(b64, limit: self.maxPttPreRollChunks)
                 }
                 self.pushPresenceState()
                 return
             }
 
-            if self.pendingPttReleaseFlush && self.voiceState != "active" {
-                self.appendPreRoll(chunk, limit: self.maxPttPreRollChunks)
+            if self.wakeCommandActive {
+                let now = Date().timeIntervalSince1970
+                if level >= self.wakeCommandSpeechThreshold {
+                    self.wakeCommandSpeechDetected = true
+                    self.wakeCommandLastSpeechAt = now
+                }
+                let b64 = rawData.base64EncodedString()
+                if self.voiceState == "active" {
+                    self.voiceBridge.sendAudio(base64Pcm16k: b64)
+                } else {
+                    self.appendPreRoll(b64, limit: self.maxPttPreRollChunks)
+                }
+                self.pushPresenceState()
+
+                let elapsed = now - self.wakeCommandStartedAt
+                if !self.wakeCommandSpeechDetected && elapsed >= self.wakeCommandNoSpeechTimeout {
+                    self.finishWakeCommand(sendAudioEnd: false)
+                } else if self.wakeCommandSpeechDetected && (now - self.wakeCommandLastSpeechAt >= self.wakeCommandSilenceEndTimeout) {
+                    self.finishWakeCommand(sendAudioEnd: true)
+                } else if elapsed >= self.wakeCommandMaxDuration {
+                    self.finishWakeCommand(sendAudioEnd: true)
+                }
                 return
+            }
+
+            if self.pendingPttReleaseFlush && self.voiceState != "active" {
+                // Utterance already ended; do not append trailing room noise while awaiting Live connect
+                return
+            }
+
+            if self.wakeWordEnabled && self.wakeWordEngine.isReady {
+                self.wakeWordEngine.feedPcm16(data: rawData)
             }
         }
     }
@@ -1628,6 +1960,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func handleKillSwitch(reason: String) {
+        if wakeCommandActive {
+            finishWakeCommand(sendAudioEnd: false)
+        }
+        clearPendingVoiceFlush()
         inputDriver.cancelPending()
         audioEngine.interruptPlayback()
         overlay.clearTarget()
@@ -1652,13 +1988,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         var outcome = "none"
         var captionText = ""
         var captionTone = "default"
+        let listening = isVoiceListeningActive()
         if pendingApprovalRequestId != nil {
             mode = "approval"
-            level = isPttActive ? max(0.18, currentInputLevel) : 0.0
-        } else if !noticeText.isEmpty && !isTaskRunning && !isPttActive {
+            level = listening ? max(0.18, currentInputLevel) : 0.0
+        } else if !noticeText.isEmpty && !isTaskRunning && !listening {
             mode = "notice"
             level = 0.0
-        } else if isPttActive {
+        } else if listening {
             mode = "voice_active"
             level = max(0.18, currentInputLevel)
             let spoken = cleanCaptionText(liveTranscriptText)
@@ -1694,7 +2031,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         presencePanel.update(
             mode: mode,
             level: level,
-            isListening: isPttActive,
+            isListening: listening,
             approvalTitle: pendingApprovalTitle,
             approvalReason: pendingApprovalReason,
             outcome: outcome,

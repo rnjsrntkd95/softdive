@@ -515,7 +515,8 @@
       align-items: center;
       gap: 6px;
     }
-    input[type="password"] {
+    input[type="password"],
+    input[type="text"] {
       flex: 1;
       min-width: 0;
       height: 28px;
@@ -528,8 +529,38 @@
       color: #0F172A;
       transition: border-color 120ms ease;
     }
-    input[type="password"]::placeholder { color: #64748B; }
-    input[type="password"]:focus { border-color: #0D9488; }
+    input[type="password"]::placeholder,
+    input[type="text"]::placeholder { color: #64748B; }
+    input[type="password"]:focus,
+    input[type="text"]:focus { border-color: #0D9488; }
+    .wake-drawer {
+      display: none;
+      padding: 8px 0 6px;
+      flex-direction: column;
+      gap: 7px;
+    }
+    .wake-drawer.open { display: flex; }
+    .wake-meta-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .wake-status {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 11.5px;
+      color: #475569;
+      min-width: 0;
+    }
+    .wake-status span {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .wake-status.error { color: #991B1B; }
+    .wake-status.ready { color: #047857; }
     .key-error {
       font-size: 12px;
       color: #991B1B;
@@ -1115,6 +1146,29 @@
               </div>
               <button id="toggleAwake" class="switch on" type="button" role="switch" aria-checked="true" aria-label="작업 중 화면 잠금 방지"></button>
             </div>
+            <div class="row">
+              <div class="row-label-group">
+                <span class="row-label" data-i18n="wakeLabel">호출어 자동 듣기</span>
+                <span class="row-sub" data-i18n="wakeSub">키보드 없이 호출어로 말하기 · 로컬 처리 (Sherpa-ONNX)</span>
+              </div>
+              <button id="toggleWakeWord" class="switch" type="button" role="switch" aria-checked="false" aria-label="호출어 자동 듣기"></button>
+            </div>
+            <div id="wakeWordDrawer" class="wake-drawer">
+              <div class="input-row">
+                <input id="wakeWordInput" type="text" maxlength="64" placeholder="Hey Dive" autocomplete="off" />
+                <select id="wakeWordLang" class="lang-select" aria-label="호출어 언어">
+                  <option value="en" selected>English</option>
+                  <option value="ko">한국어</option>
+                </select>
+                <button id="saveWakeWord" class="btn btn-primary" type="button" data-i18n="save">저장</button>
+              </div>
+              <div class="wake-meta-row">
+                <span id="wakeWordStatus" class="wake-status">
+                  <span id="wakeWordDot" class="status-dot" aria-hidden="true"></span>
+                  <span id="wakeWordStatusText">꺼짐</span>
+                </span>
+              </div>
+            </div>
             <div class="row" style="padding-bottom: 2px;">
               <div class="row-label-group">
                 <span class="row-label" data-i18n="langLabel">언어</span>
@@ -1259,6 +1313,13 @@
           inputLockSub: "마우스·키보드 차단 (끄면 사용자 조작 시 잠시 대기 후 재개 · Esc×2 중단)",
           awakeLabel: "작업 중 화면 잠금 방지",
           awakeSub: "긴 작업 중 디스플레이 절전 차단",
+          wakeLabel: "호출어 자동 듣기",
+          wakeSub: "키보드 없이 호출어로 말하기 · 로컬 처리 (Sherpa-ONNX)",
+          wakeOff: "꺼짐",
+          wakeDownloading: "모델 다운로드 중… ",
+          wakeReadyPrefix: "로컬 대기 중 · ",
+          wakeErrorPrefix: "오류: ",
+          tWakeSaved: "호출어 설정 저장됨",
           langLabel: "언어",
           langSub: "앱 UI와 기본 상태 캡션 언어",
           langAuto: "자동 (시스템)",
@@ -1379,6 +1440,13 @@
           inputLockSub: "Blocks mouse & keyboard (off: yields briefly on user input · Esc×2 stops)",
           awakeLabel: "Prevent sleep while running",
           awakeSub: "Keeps display awake during long tasks",
+          wakeLabel: "Wake Word",
+          wakeSub: "Hands-free local detection (Sherpa-ONNX)",
+          wakeOff: "Off",
+          wakeDownloading: "Downloading model… ",
+          wakeReadyPrefix: "Listening locally · ",
+          wakeErrorPrefix: "Error: ",
+          tWakeSaved: "Wake word settings saved",
           langLabel: "Language",
           langSub: "App UI and default status caption language",
           langAuto: "Auto (System)",
@@ -2405,6 +2473,60 @@
         closePopovers(false);
       }
 
+      function applyWakeWord(w) {
+        var ww = w || { enabled: false, status: "disabled", progress: 0, statusMessage: "", activeLanguage: "en", languagePreference: "en", keyword: "", effectiveKeyword: "Hey Dive" };
+        var enabled = Boolean(ww.enabled);
+        setSwitch("toggleWakeWord", enabled);
+        document.getElementById("wakeWordDrawer").classList.toggle("open", enabled);
+
+        var resolvedLang = (ww.languagePreference === "ko") ? "ko" : "en";
+        var langSel = document.getElementById("wakeWordLang");
+        if (langSel && document.activeElement !== langSel) {
+          langSel.value = resolvedLang;
+        }
+        var inp = document.getElementById("wakeWordInput");
+        if (inp) {
+          inp.placeholder = resolvedLang === "ko" ? (ww.defaultKoKeyword || "소프트다이브") : (ww.defaultEnKeyword || "Hey Dive");
+          if (document.activeElement !== inp && typeof ww.keyword === "string") {
+            inp.value = ww.keyword;
+          }
+        }
+
+        var statusWrap = document.getElementById("wakeWordStatus");
+        var dot = document.getElementById("wakeWordDot");
+        var textEl = document.getElementById("wakeWordStatusText");
+        if (!statusWrap || !dot || !textEl) return;
+
+        statusWrap.className = "wake-status";
+        if (!enabled || ww.status === "disabled") {
+          dot.className = "status-dot";
+          textEl.textContent = tr("wakeOff");
+        } else if (ww.status === "downloading") {
+          dot.className = "status-dot warn";
+          textEl.textContent = tr("wakeDownloading") + String(ww.progress || 0) + "%";
+        } else if (ww.status === "ready") {
+          statusWrap.className = "wake-status ready";
+          dot.className = "status-dot ok";
+          textEl.textContent = tr("wakeReadyPrefix") + "\"" + (ww.effectiveKeyword || (resolvedLang === "ko" ? "소프트다이브" : "Hey Dive")) + "\"";
+        } else if (ww.status === "error") {
+          statusWrap.className = "wake-status error";
+          dot.className = "status-dot warn";
+          textEl.textContent = tr("wakeErrorPrefix") + (ww.statusMessage || "error");
+        } else {
+          dot.className = "status-dot";
+          textEl.textContent = tr("wakeOff");
+        }
+
+        if (pendingWakeSaveToast) {
+          if (enabled && ww.status === "ready") {
+            pendingWakeSaveToast = false;
+            showToast(tr("tWakeSaved"));
+          } else if (!enabled || ww.status === "error") {
+            pendingWakeSaveToast = false;
+          }
+        }
+      }
+
       window.SoftdiveSettings = {
         render: function (s) {
           if (!s) return;
@@ -2421,6 +2543,7 @@
           setSwitch("toggleAwake", Boolean(s.keepAwake));
           setSwitch("toggleInputLock", s.inputLock !== false);
 
+          applyWakeWord(currentState.wakeWord);
           applyPermissions(currentState);
           applyUpdateState(currentState.update);
           renderProviders(false);
@@ -2634,6 +2757,46 @@
       });
       document.getElementById("toggleAwake").addEventListener("click", function () {
         post({ type: "toggle", key: "keepAwake", value: !currentState.keepAwake });
+      });
+      var pendingWakeSaveToast = false;
+      document.getElementById("toggleWakeWord").addEventListener("click", function () {
+        var ww = currentState.wakeWord || {};
+        var next = !Boolean(ww.enabled);
+        pendingWakeSaveToast = false;
+        ww.enabled = next;
+        currentState.wakeWord = ww;
+        applyWakeWord(ww);
+        post({
+          type: "wake_word_update",
+          enabled: next,
+          keyword: document.getElementById("wakeWordInput").value.trim(),
+          language: document.getElementById("wakeWordLang").value
+        });
+      });
+      document.getElementById("wakeWordInput").addEventListener("keydown", function (e) {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          document.getElementById("saveWakeWord").click();
+        }
+      });
+      document.getElementById("saveWakeWord").addEventListener("click", function () {
+        var kw = document.getElementById("wakeWordInput").value.trim();
+        var lang = document.getElementById("wakeWordLang").value;
+        pendingWakeSaveToast = true;
+        post({ type: "wake_word_update", keyword: kw, language: lang });
+      });
+      document.getElementById("wakeWordLang").addEventListener("change", function () {
+        var inp = document.getElementById("wakeWordInput");
+        var kw = inp.value.trim();
+        var lang = this.value;
+        var hasHangul = /[ㄱ-ㅎㅏ-ㅣ가-힣]/.test(kw);
+        var hasLatin = /[A-Za-z]/.test(kw);
+        if ((lang === "en" && hasHangul) || (lang === "ko" && hasLatin && !hasHangul)) {
+          kw = "";
+          inp.value = "";
+        }
+        pendingWakeSaveToast = true;
+        post({ type: "wake_word_update", keyword: kw, language: lang });
       });
       document.getElementById("toggleDom").addEventListener("click", function () {
         var prev = hybridDomEnabled;
