@@ -352,6 +352,7 @@
       line-height: 1.38;
       color: #0F172A;
       word-break: keep-all;
+      overflow-wrap: break-word;
       flex: 1;
       min-width: 0;
     }
@@ -378,6 +379,7 @@
       letter-spacing: -0.01em;
       color: #0F172A;
       word-break: keep-all;
+      overflow-wrap: break-word;
       user-select: text;
       -webkit-user-select: text;
     }
@@ -394,6 +396,7 @@
       overflow-y: auto;
       overscroll-behavior: contain;
       word-break: keep-all;
+      overflow-wrap: break-word;
       user-select: text;
       -webkit-user-select: text;
     }
@@ -586,7 +589,7 @@
 
     .caption-pill.is-result {
       pointer-events: auto;
-      align-items: center;
+      align-items: flex-start;
       text-align: left;
       padding: 9px 10px 9px 13px;
       gap: 10px;
@@ -603,16 +606,8 @@
     .caption-pill.is-result .caption-main {
       align-items: flex-start;
       gap: 9px;
-    }
-
-    .caption-pill.is-result.is-truncated.is-hovered,
-    .caption-pill.is-result.is-truncated:hover {
-      border-color: rgba(15, 23, 42, 0.18);
-      box-shadow:
-        0 16px 36px rgba(15, 23, 42, 0.17),
-        0 3px 8px rgba(15, 23, 42, 0.08),
-        inset 0 1px 0 rgba(255, 255, 255, 0.98),
-        inset 0 0 0 0.5px rgba(255, 255, 255, 0.58);
+      padding-top: 4px;
+      padding-bottom: 4px;
     }
 
     .caption-pill.under-orb {
@@ -666,15 +661,18 @@
       flex-direction: column;
     }
 
-    .caption-text {
+    .caption-pill:not(.is-result) .caption-text {
       display: -webkit-box;
       -webkit-line-clamp: 2;
       -webkit-box-orient: vertical;
       overflow: hidden;
-      line-height: 1.42;
       max-height: 36px;
-      transition: max-height 200ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    .caption-text {
+      line-height: 1.42;
       word-break: keep-all;
+      overflow-wrap: break-word;
     }
 
     html[lang="ko"] .caption-text {
@@ -683,38 +681,23 @@
     }
 
     .caption-pill.is-result .caption-text {
+      display: block;
+      -webkit-line-clamp: unset;
+      max-height: 120px;
+      overflow-y: auto;
+      overscroll-behavior: contain;
       user-select: text;
       -webkit-user-select: text;
     }
 
-    .caption-pill.is-result.is-hovered .caption-text,
-    .caption-pill.is-result:hover .caption-text {
-      display: block;
-      -webkit-line-clamp: unset;
-      max-height: 164px;
-      overflow-y: auto;
-      overscroll-behavior: contain;
-      padding-right: 8px;
+    .caption-pill.is-result .caption-text.is-scrollable {
+      padding-right: 6px;
     }
 
-    .caption-more-cue {
-      display: none;
-      align-items: center;
-      gap: 3px;
-      margin-top: 3px;
-      font-size: 11px;
-      font-weight: 500;
-      line-height: 1.2;
-      color: #475569;
-    }
-
-    .caption-more-cue svg {
-      display: block;
-      flex-shrink: 0;
-    }
-
-    .caption-pill.is-result.is-truncated:not(.is-hovered):not(:hover) .caption-more-cue {
-      display: inline-flex;
+    .caption-text.has-scroll-bottom,
+    .approval-reason.has-scroll-bottom {
+      -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 calc(100% - 18px), transparent 100%);
+      mask-image: linear-gradient(to bottom, #000 0%, #000 calc(100% - 18px), transparent 100%);
     }
 
     .btn-caption-dismiss {
@@ -724,7 +707,7 @@
       padding: 0 9px;
       border-radius: 7px;
       flex-shrink: 0;
-      align-self: center;
+      align-self: flex-start;
       background: rgba(255, 255, 255, 0.88);
       color: #334155;
       border: 0.75px solid rgba(15, 23, 42, 0.13);
@@ -845,10 +828,6 @@
         background: #34D399;
       }
 
-      .caption-more-cue {
-        color: #94A3B8;
-      }
-
       button:focus-visible {
         outline-color: #2DD4BF;
       }
@@ -914,15 +893,6 @@
         border-color: rgba(255, 255, 255, 0.28);
       }
 
-      .caption-pill.is-result.is-truncated.is-hovered,
-      .caption-pill.is-result.is-truncated:hover {
-        border-color: rgba(255, 255, 255, 0.28);
-        box-shadow:
-          0 16px 38px rgba(0, 0, 0, 0.50),
-          0 3px 8px rgba(0, 0, 0, 0.28),
-          inset 0 1px 0 rgba(255, 255, 255, 0.18);
-      }
-
       .approval-reason::-webkit-scrollbar-thumb,
       .caption-text::-webkit-scrollbar-thumb {
         background: rgba(255, 255, 255, 0.26);
@@ -986,10 +956,6 @@
         <span id="captionDot" class="caption-dot" aria-hidden="true"></span>
         <div class="caption-body">
           <span id="captionText" class="caption-text"></span>
-          <span id="captionMoreCue" class="caption-more-cue" aria-hidden="true">
-            <svg width="10" height="10" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M3 4.5 6 7.5 9 4.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
-            <span id="captionMoreText">전체 보기</span>
-          </span>
         </div>
       </div>
       <button id="btnCaptionDismiss" class="btn-caption-dismiss" type="button" aria-label="Dismiss (Esc)" title="Dismiss (Esc)">
@@ -1022,7 +988,6 @@
       var captionPill = document.getElementById("captionPill");
       var captionDot = document.getElementById("captionDot");
       var captionText = document.getElementById("captionText");
-      var captionMoreText = document.getElementById("captionMoreText");
       var btnCaptionDismiss = document.getElementById("btnCaptionDismiss");
       var srStatus = document.getElementById("srStatus");
 
@@ -1046,7 +1011,7 @@
         el.classList.toggle("visible", !hidden);
         el.setAttribute("aria-hidden", hidden ? "true" : "false");
         if (hidden) {
-          el.classList.remove("is-hovered", "is-truncated", "is-listening");
+          el.classList.remove("is-listening");
           el.setAttribute("inert", "");
         } else {
           el.removeAttribute("inert");
@@ -1094,27 +1059,29 @@
         requestAnimationFrame(reportInteractiveRect);
       }
 
-      function isElementOverflowing(el) {
-        if (!el) return false;
-        return el.scrollHeight > el.clientHeight + 1;
-      }
-
-      function updateTruncationState() {
-        if (captionPill.classList.contains("visible") && captionPill.classList.contains("is-result") && !captionPill.classList.contains("is-hovered")) {
-          captionPill.classList.toggle("is-truncated", isElementOverflowing(captionText));
-        }
+      function syncScrollAffordance(el) {
+        if (!el) return;
+        var canScroll = el.scrollHeight > el.clientHeight + 2;
+        el.classList.toggle("is-scrollable", canScroll);
+        var hasMoreBelow = canScroll && (el.scrollHeight - el.scrollTop > el.clientHeight + 2);
+        el.classList.toggle("has-scroll-bottom", hasMoreBelow);
       }
 
       function setCaption(text, opts) {
         var clean = (text || "").trim();
         if (!clean) {
-          captionPill.classList.remove("visible", "muted", "is-result", "is-hovered", "is-truncated");
+          captionPill.classList.remove("visible", "muted", "is-result");
+          captionText.classList.remove("is-scrollable", "has-scroll-bottom");
+          captionText.scrollTop = 0;
           captionPill.setAttribute("aria-hidden", "true");
           return;
         }
         var position = (opts && opts.position) || "bar";
         var tone = (opts && opts.tone) || "default";
         var isResult = Boolean(opts && opts.isResult);
+        if (captionText.textContent !== clean) {
+          captionText.scrollTop = 0;
+        }
         captionText.textContent = clean;
         if (tone === "done" || tone === "stopped" || tone === "error") {
           captionDot.className = "caption-dot " + tone;
@@ -1126,7 +1093,8 @@
         captionPill.classList.toggle("muted", tone === "muted");
         captionPill.classList.toggle("is-result", isResult);
         if (!isResult) {
-          captionPill.classList.remove("is-hovered", "is-truncated");
+          captionText.classList.remove("is-scrollable", "has-scroll-bottom");
+          captionText.scrollTop = 0;
         }
         captionPill.classList.add("visible");
         captionPill.setAttribute("aria-hidden", "false");
@@ -1172,32 +1140,18 @@
         });
       }
 
-      function applyHover(el, hovered) {
-        if (!el) return;
-        if (hovered) {
-          el.classList.add("is-hovered");
-        } else {
-          el.classList.remove("is-hovered");
-        }
-        scheduleInteractiveRectReport();
-      }
-
       btnCancel.addEventListener("click", function () { postApproval(false); });
       btnApprove.addEventListener("click", function () { postApproval(true); });
       btnNoticeAction.addEventListener("click", postOpenSettings);
       btnCaptionDismiss.addEventListener("click", postDismissResult);
 
-      captionPill.addEventListener("mouseenter", function () {
-        if (captionPill.classList.contains("visible") && captionPill.classList.contains("is-result")) {
-          applyHover(captionPill, true);
-        }
-      });
-      captionPill.addEventListener("mouseleave", function () {
-        applyHover(captionPill, false);
-      });
+      captionText.addEventListener("scroll", function () { syncScrollAffordance(captionText); });
+      approvalReason.addEventListener("scroll", function () { syncScrollAffordance(approvalReason); });
 
       if (typeof ResizeObserver !== "undefined") {
         var ro = new ResizeObserver(function () {
+          syncScrollAffordance(captionText);
+          syncScrollAffordance(approvalReason);
           scheduleInteractiveRectReport();
         });
         ro.observe(approvalCard);
@@ -1206,16 +1160,6 @@
       }
 
       window.SoftdivePresence = {
-        setPointerInside: function (inside) {
-          var el = getInteractiveElement();
-          var isInside = Boolean(inside);
-          if (el === captionPill) {
-            applyHover(captionPill, isInside);
-          } else {
-            captionPill.classList.remove("is-hovered");
-            scheduleInteractiveRectReport();
-          }
-        },
         update: function (payload) {
           if (!payload) return;
           var prevMode = currentMode;
@@ -1229,7 +1173,6 @@
           btnCancel.innerHTML = (isEn ? "Stop" : "중단") + ' <span class="key-hint"><span class="key-hint-text">Esc</span></span>';
           btnApprove.innerHTML = (isEn ? "Approve" : "승인") + ' <span class="key-hint"><span class="key-hint-text">⌘</span>' + RETURN_SVG + '</span>';
           approvalListeningText.textContent = isEn ? "Listening…" : "듣는 중…";
-          captionMoreText.textContent = isEn ? "Show more" : "전체 보기";
           var dismissLabel = isEn ? "Dismiss (Esc)" : "닫기 (Esc)";
           btnCaptionDismiss.setAttribute("aria-label", dismissLabel);
           btnCaptionDismiss.setAttribute("title", dismissLabel);
@@ -1310,7 +1253,7 @@
                 captionPill.classList.add("under-empty-orb");
                 completeTimer = null;
                 requestAnimationFrame(function () {
-                  updateTruncationState();
+                  syncScrollAffordance(captionText);
                   reportInteractiveRect();
                 });
               }, 240);
@@ -1383,7 +1326,8 @@
           }
 
           requestAnimationFrame(function () {
-            updateTruncationState();
+            syncScrollAffordance(captionText);
+            syncScrollAffordance(approvalReason);
             reportInteractiveRect();
           });
         }
