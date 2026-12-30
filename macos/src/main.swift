@@ -364,6 +364,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         presencePanel.onDismissResult = { [weak self] in
             self?.dismissFloatingResultIfNeeded()
         }
+        presencePanel.onDismissNotice = { [weak self] in
+            self?.clearFloatingNotice()
+        }
     }
 
     private func setupSettingsWindow() {
@@ -1256,6 +1259,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
 
+        if pendingApprovalRequestId == nil && type == .keyDown && !isRepeat && keyCode == 53 && !noticeText.isEmpty {
+            DispatchQueue.main.async { [weak self] in
+                self?.clearFloatingNotice()
+            }
+            return true
+        }
+
         if pendingApprovalRequestId == nil && type == .keyDown && !isRepeat && keyCode == 53 && !resultCaptionText.isEmpty {
             if Date().timeIntervalSince1970 - resultShownAt >= 0.20 {
                 DispatchQueue.main.async { [weak self] in
@@ -1313,6 +1323,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
                 return true
             }
+        }
+
+        if pendingApprovalRequestId == nil && event.type == .keyDown && !event.isARepeat && event.keyCode == 53 && !noticeText.isEmpty {
+            DispatchQueue.main.async { [weak self] in
+                self?.clearFloatingNotice()
+            }
+            return true
         }
 
         if pendingApprovalRequestId == nil && event.type == .keyDown && !event.isARepeat && event.keyCode == 53 && !resultCaptionText.isEmpty {

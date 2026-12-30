@@ -316,8 +316,8 @@
     .notice-card {
       position: absolute;
       top: 12px;
-      max-width: 440px;
-      padding: 9px 10px 9px 13px;
+      max-width: 428px;
+      padding: 8px 9px 8px 13px;
       box-sizing: border-box;
       border-radius: 14px;
       background: linear-gradient(180deg, rgba(255, 255, 255, 0.88) 0%, rgba(246, 249, 253, 0.82) 100%);
@@ -392,13 +392,46 @@
       font-weight: 400;
       line-height: 1.46;
       color: #475569;
-      max-height: 132px;
-      overflow-y: auto;
-      overscroll-behavior: contain;
+      display: -webkit-box;
+      -webkit-line-clamp: 1;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
       word-break: keep-all;
       overflow-wrap: break-word;
       user-select: text;
       -webkit-user-select: text;
+    }
+
+    .approval-card.is-expanded .approval-reason {
+      display: block;
+      -webkit-line-clamp: unset;
+      max-height: 110px;
+      overflow-y: auto;
+      overscroll-behavior: contain;
+    }
+
+    .btn-reason-toggle {
+      display: none;
+      align-self: flex-start;
+      margin-top: 3px;
+      margin-left: 16px;
+      height: auto;
+      padding: 2px 0;
+      border-radius: 4px;
+      background: transparent;
+      border: none;
+      box-shadow: none;
+      font-size: 11.5px;
+      font-weight: 500;
+      line-height: 1.3;
+      color: #0F766E;
+      gap: 3px;
+    }
+
+    .btn-reason-toggle:hover {
+      color: #0B5D56;
+      text-decoration: underline;
+      text-underline-offset: 2px;
     }
 
     .approval-footer {
@@ -415,9 +448,9 @@
       display: inline-flex;
       align-items: center;
       gap: 6px;
-      font-size: 11.5px;
+      font-size: 12px;
       font-weight: 500;
-      color: #0F766E;
+      color: #0B5D56;
       opacity: 0;
       visibility: hidden;
       transition: opacity 150ms ease;
@@ -481,7 +514,7 @@
       padding: 0 5px;
       border-radius: 4.5px;
       font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
-      font-size: 10.5px;
+      font-size: 11px;
       font-weight: 600;
       line-height: 1;
     }
@@ -536,7 +569,7 @@
     }
 
     .btn-notice {
-      height: 28px;
+      height: 26px;
       padding: 0 10px;
       border-radius: 8px;
       background: #0F172A;
@@ -551,11 +584,18 @@
       border-color: #1E293B;
     }
 
-    /* Frosted Liquid Glass live caption pill under orb / micro-orb / result */
+    .btn-notice-dismiss {
+      height: 26px;
+      padding: 0 8px;
+      border-radius: 8px;
+      gap: 5px;
+    }
+
+    /* Frosted Liquid Glass live caption pill under orb / micro-orb / adaptive result */
     .caption-pill {
       position: absolute;
       top: 68px;
-      max-width: 444px;
+      max-width: 428px;
       padding: 6px 12px;
       box-sizing: border-box;
       border-radius: 14px;
@@ -587,12 +627,37 @@
       will-change: transform, opacity, top;
     }
 
-    .caption-pill.is-result {
+    /* Option 1: 1-line compact result pill */
+    .caption-pill.is-result:not(.is-multiline) {
       pointer-events: auto;
-      align-items: flex-start;
+      display: inline-flex;
+      flex-direction: row;
+      align-items: center;
+      gap: 8px;
+      width: fit-content;
+      max-width: 428px;
+      min-width: unset;
+      padding: 6px 7px 6px 13px;
+      border-radius: 14px;
       text-align: left;
-      padding: 9px 10px 9px 13px;
-      gap: 10px;
+    }
+
+    /* Option 1: Multi-line 2-row Liquid Glass sheet matching .approval-card */
+    .caption-pill.is-result.is-multiline {
+      pointer-events: auto;
+      display: flex;
+      flex-direction: column;
+      align-items: stretch;
+      gap: 0;
+      width: 428px;
+      max-width: 428px;
+      padding: 13px 15px 11px;
+      border-radius: 16px;
+      text-align: left;
+    }
+
+    .caption-pill.is-result.is-error {
+      border-color: rgba(217, 119, 6, 0.30);
     }
 
     .caption-main {
@@ -603,19 +668,25 @@
       gap: 7px;
     }
 
-    .caption-pill.is-result .caption-main {
+    .caption-pill.is-result:not(.is-multiline) .caption-main {
+      align-items: center;
+      gap: 7px;
+      padding: 0;
+    }
+
+    .caption-pill.is-result.is-multiline .caption-main {
+      width: 100%;
       align-items: flex-start;
-      gap: 9px;
-      padding-top: 4px;
-      padding-bottom: 4px;
+      gap: 0;
+      padding: 0;
     }
 
     .caption-pill.under-orb {
-      top: 88px;
+      top: 82px;
     }
 
     .caption-pill.under-empty-orb {
-      top: 84px;
+      top: 81px;
     }
 
     .caption-pill.visible {
@@ -627,29 +698,51 @@
       color: #475569;
     }
 
+    .caption-status-icon {
+      display: none;
+      width: 13px;
+      height: 13px;
+      flex-shrink: 0;
+    }
+
+    .caption-pill.is-result:not(.is-multiline) .caption-status-icon {
+      display: block;
+    }
+
+    .caption-pill.is-result.is-done .caption-status-icon,
+    .caption-pill.is-result.is-done .caption-status-badge {
+      color: #047857;
+    }
+
+    .caption-pill.is-result.is-error .caption-status-icon,
+    .caption-pill.is-result.is-error .caption-status-badge {
+      color: #B45309;
+    }
+
+    .caption-pill.is-result.is-stopped .caption-status-icon,
+    .caption-pill.is-result.is-stopped .caption-status-badge {
+      color: #475569;
+    }
+
     .caption-dot {
+      display: none;
       width: 7px;
       height: 7px;
       border-radius: 9999px;
       flex-shrink: 0;
-      display: none;
     }
 
-    .caption-pill.is-result .caption-dot {
-      margin-top: 5.5px;
-    }
-
-    .caption-dot.done {
+    .caption-pill:not(.is-result) .caption-dot.done {
       display: inline-block;
       background: #059669;
     }
 
-    .caption-dot.stopped {
+    .caption-pill:not(.is-result) .caption-dot.stopped {
       display: inline-block;
       background: #64748B;
     }
 
-    .caption-dot.error {
+    .caption-pill:not(.is-result) .caption-dot.error {
       display: inline-block;
       background: #D97706;
     }
@@ -680,12 +773,27 @@
       top: -1px;
     }
 
-    .caption-pill.is-result .caption-text {
+    .caption-pill.is-result:not(.is-multiline) .caption-text {
       display: block;
       -webkit-line-clamp: unset;
-      max-height: 120px;
+      max-height: none;
+      overflow: visible;
+      font-weight: 500;
+      line-height: 1.42;
+      user-select: text;
+      -webkit-user-select: text;
+    }
+
+    .caption-pill.is-result.is-multiline .caption-text {
+      display: block;
+      -webkit-line-clamp: unset;
+      font-weight: 400;
+      line-height: 1.5;
+      max-height: 132px;
       overflow-y: auto;
       overscroll-behavior: contain;
+      position: static;
+      top: 0;
       user-select: text;
       -webkit-user-select: text;
     }
@@ -700,45 +808,108 @@
       mask-image: linear-gradient(to bottom, #000 0%, #000 calc(100% - 18px), transparent 100%);
     }
 
-    .btn-caption-dismiss {
+    .caption-v-divider {
       display: none;
-      height: 26px;
-      min-width: 38px;
-      padding: 0 9px;
-      border-radius: 7px;
+      width: 1px;
+      height: 16px;
+      background: rgba(15, 23, 42, 0.11);
       flex-shrink: 0;
-      align-self: flex-start;
-      background: rgba(255, 255, 255, 0.88);
-      color: #334155;
-      border: 0.75px solid rgba(15, 23, 42, 0.13);
-      box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
-      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+      margin: 0 1px 0 3px;
     }
 
-    .caption-pill.is-result .btn-caption-dismiss {
+    .caption-pill.is-result:not(.is-multiline) .caption-v-divider {
+      display: inline-block;
+    }
+
+    .caption-footer {
+      display: none;
+    }
+
+    .caption-pill.is-result:not(.is-multiline) .caption-footer {
       display: inline-flex;
       align-items: center;
-      justify-content: center;
+      margin: 0;
+      padding: 0;
+      border-top: none;
+      flex-shrink: 0;
     }
 
-    .btn-caption-dismiss .key-hint {
-      height: auto;
-      padding: 0;
-      background: transparent;
-      border: none;
-      color: inherit;
-      font-size: 11px;
+    .caption-pill.is-result:not(.is-multiline) #captionStatusBadge,
+    .caption-pill.is-result:not(.is-multiline) #btnCaptionCopy {
+      display: none;
+    }
+
+    .caption-pill.is-result:not(.is-multiline) #btnCaptionDismiss {
+      height: 26px;
+      padding: 0 9px;
+      border-radius: 8px;
+      gap: 5px;
+    }
+
+    .caption-pill.is-result.is-multiline .caption-footer {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-top: 11px;
+      padding-top: 9px;
+      border-top: 0.5px solid rgba(15, 23, 42, 0.08);
+    }
+
+    .caption-status-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 12px;
       font-weight: 600;
       line-height: 1;
-      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+      white-space: nowrap;
+    }
+
+    .caption-status-badge svg {
+      width: 13px;
+      height: 13px;
+      flex-shrink: 0;
+      display: block;
+    }
+
+    .caption-status-badge span {
       position: relative;
       top: -0.5px;
     }
 
-    .btn-caption-dismiss:hover {
+    .btn-copy-chip {
+      background: rgba(255, 255, 255, 0.76);
+      color: #334155;
+      border: 0.75px solid rgba(15, 23, 42, 0.12);
+      box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
+      padding: 0 9px;
+      gap: 4.5px;
+      font-weight: 600;
+    }
+
+    .btn-copy-chip:hover {
       background: #FFFFFF;
       color: #0F172A;
       border-color: rgba(15, 23, 42, 0.22);
+    }
+
+    .btn-copy-chip.is-copied {
+      color: #047857;
+      border-color: rgba(5, 150, 105, 0.30);
+      background: rgba(236, 253, 245, 0.92);
+    }
+
+    .btn-copy-chip svg {
+      width: 12px;
+      height: 12px;
+      flex-shrink: 0;
+      display: block;
+    }
+
+    .btn-label-ko {
+      position: relative;
+      top: -0.5px;
+      line-height: 1;
     }
 
     .approval-reason::-webkit-scrollbar,
@@ -803,8 +974,59 @@
         color: #F8FAFC;
       }
 
-      .approval-footer {
+      .approval-footer,
+      .caption-pill.is-result.is-multiline .caption-footer {
         border-top-color: rgba(255, 255, 255, 0.10);
+      }
+
+      .caption-pill.is-result.is-error {
+        border-color: rgba(251, 191, 36, 0.32);
+      }
+
+      .caption-v-divider {
+        background: rgba(255, 255, 255, 0.14);
+      }
+
+      .caption-pill.is-result.is-done .caption-status-icon,
+      .caption-pill.is-result.is-done .caption-status-badge {
+        color: #34D399;
+      }
+
+      .caption-pill.is-result.is-error .caption-status-icon,
+      .caption-pill.is-result.is-error .caption-status-badge {
+        color: #FBBF24;
+      }
+
+      .caption-pill.is-result.is-stopped .caption-status-icon,
+      .caption-pill.is-result.is-stopped .caption-status-badge {
+        color: #94A3B8;
+      }
+
+      .btn-reason-toggle {
+        color: #5EEAD4;
+      }
+
+      .btn-reason-toggle:hover {
+        color: #99F6E4;
+      }
+
+      .btn-copy-chip {
+        background: rgba(255, 255, 255, 0.09);
+        color: #E2E8F0;
+        border-color: rgba(255, 255, 255, 0.16);
+        box-shadow: none;
+      }
+
+      .btn-copy-chip:hover {
+        background: rgba(255, 255, 255, 0.16);
+        color: #FFFFFF;
+        border-color: rgba(255, 255, 255, 0.24);
+      }
+
+      .btn-copy-chip.is-copied {
+        color: #34D399;
+        border-color: rgba(52, 211, 153, 0.35);
+        background: rgba(6, 78, 59, 0.42);
       }
 
       .approval-listening-badge {
@@ -880,19 +1102,6 @@
         border-color: #FFFFFF;
       }
 
-      .btn-caption-dismiss {
-        background: rgba(255, 255, 255, 0.10);
-        color: #E2E8F0;
-        border-color: rgba(255, 255, 255, 0.18);
-        box-shadow: none;
-      }
-
-      .btn-caption-dismiss:hover {
-        background: rgba(255, 255, 255, 0.17);
-        color: #FFFFFF;
-        border-color: rgba(255, 255, 255, 0.28);
-      }
-
       .approval-reason::-webkit-scrollbar-thumb,
       .caption-text::-webkit-scrollbar-thumb {
         background: rgba(255, 255, 255, 0.26);
@@ -914,6 +1123,31 @@
   </style>
 </head>
 <body>
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <defs>
+      <symbol id="ico-done" viewBox="0 0 16 16">
+        <circle cx="8" cy="8" r="6.8" fill="currentColor" fill-opacity="0.14" stroke="currentColor" stroke-width="1.25"/>
+        <path d="M5.1 8.2L7.1 10.2L11 5.9" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+      </symbol>
+      <symbol id="ico-error" viewBox="0 0 16 16">
+        <path d="M8 2.1L14.2 13H1.8L8 2.1Z" fill="currentColor" fill-opacity="0.14" stroke="currentColor" stroke-width="1.25" stroke-linejoin="round"/>
+        <path d="M8 6.1V9.2" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round"/>
+        <circle cx="8" cy="11.35" r="0.85" fill="currentColor"/>
+      </symbol>
+      <symbol id="ico-stopped" viewBox="0 0 16 16">
+        <circle cx="8" cy="8" r="6.8" fill="currentColor" fill-opacity="0.14" stroke="currentColor" stroke-width="1.25"/>
+        <rect x="5.7" y="5.7" width="4.6" height="4.6" rx="1" fill="currentColor"/>
+      </symbol>
+      <symbol id="ico-copy" viewBox="0 0 16 16">
+        <rect x="5.5" y="5.5" width="7.5" height="7.5" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.35"/>
+        <path d="M10.5 5.5V4.2A1.2 1.2 0 0 0 9.3 3H4.2A1.2 1.2 0 0 0 3 4.2v5.1a1.2 1.2 0 0 0 1.2 1.2h1.3" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/>
+      </symbol>
+      <symbol id="ico-copied" viewBox="0 0 16 16">
+        <path d="M3.6 8.3L6.6 11.3L12.6 4.8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+      </symbol>
+    </defs>
+  </svg>
+
   <div class="stage">
     <div id="orbWrap" class="orb-wrap" aria-hidden="true">
       <div id="ring1" class="ripple ring-1"></div>
@@ -932,6 +1166,7 @@
           <div id="approvalTitle" class="approval-title">확인 필요</div>
         </div>
         <div id="approvalReason" class="approval-reason"></div>
+        <button id="btnApprovalReasonToggle" class="btn-reason-toggle" type="button" aria-expanded="false" aria-controls="approvalReason">상세 보기 ▾</button>
       </div>
       <div class="approval-footer">
         <span id="approvalListeningBadge" class="approval-listening-badge" aria-hidden="true">
@@ -948,19 +1183,31 @@
     <div id="noticeCard" class="notice-card" role="alert" aria-hidden="true" inert>
       <span class="amber-dot" aria-hidden="true"></span>
       <span id="noticeText" class="notice-text"></span>
-      <button id="btnNoticeAction" class="btn-notice" type="button">설정 열기</button>
+      <div class="btn-group">
+        <button id="btnNoticeAction" class="btn-notice" type="button">설정 열기</button>
+        <button id="btnNoticeDismiss" class="btn-cancel btn-notice-dismiss" type="button" aria-label="닫기 (Esc)" title="닫기 (Esc)"><span class="btn-label-ko">닫기</span> <span class="key-hint"><span class="key-hint-text">Esc</span></span></button>
+      </div>
     </div>
 
-    <div id="captionPill" class="caption-pill" aria-hidden="true">
+    <div id="captionPill" class="caption-pill" aria-hidden="true" inert>
       <div class="caption-main">
+        <svg id="captionStatusIcon" class="caption-status-icon" aria-hidden="true"><use id="captionStatusIconUse" href="#ico-done"/></svg>
         <span id="captionDot" class="caption-dot" aria-hidden="true"></span>
         <div class="caption-body">
           <span id="captionText" class="caption-text"></span>
         </div>
       </div>
-      <button id="btnCaptionDismiss" class="btn-caption-dismiss" type="button" aria-label="Dismiss (Esc)" title="Dismiss (Esc)">
-        <span class="key-hint">Esc</span>
-      </button>
+      <span class="caption-v-divider" aria-hidden="true"></span>
+      <div class="caption-footer">
+        <span id="captionStatusBadge" class="caption-status-badge" aria-hidden="true">
+          <svg aria-hidden="true"><use id="captionStatusBadgeUse" href="#ico-done"/></svg>
+          <span id="captionStatusLabel">완료</span>
+        </span>
+        <div class="btn-group">
+          <button id="btnCaptionCopy" class="btn-copy-chip" type="button" aria-label="복사"><svg aria-hidden="true"><use id="captionCopyUse" href="#ico-copy"/></svg><span id="captionCopyLabel" class="btn-label-ko">복사</span></button>
+          <button id="btnCaptionDismiss" class="btn-cancel" type="button" aria-label="닫기 (Esc)" title="닫기 (Esc)"><span class="btn-label-ko">닫기</span> <span class="key-hint"><span class="key-hint-text">Esc</span></span></button>
+        </div>
+      </div>
     </div>
 
     <div id="srStatus" class="sr-only" role="status" aria-live="polite"></div>
@@ -982,24 +1229,38 @@
       var approvalListeningText = document.getElementById("approvalListeningText");
       var btnCancel = document.getElementById("btnCancel");
       var btnApprove = document.getElementById("btnApprove");
+      var btnApprovalReasonToggle = document.getElementById("btnApprovalReasonToggle");
       var noticeCard = document.getElementById("noticeCard");
       var noticeText = document.getElementById("noticeText");
       var btnNoticeAction = document.getElementById("btnNoticeAction");
+      var btnNoticeDismiss = document.getElementById("btnNoticeDismiss");
       var captionPill = document.getElementById("captionPill");
+      var captionStatusIconUse = document.getElementById("captionStatusIconUse");
       var captionDot = document.getElementById("captionDot");
       var captionText = document.getElementById("captionText");
+      var captionStatusBadgeUse = document.getElementById("captionStatusBadgeUse");
+      var captionStatusLabel = document.getElementById("captionStatusLabel");
+      var btnCaptionCopy = document.getElementById("btnCaptionCopy");
+      var captionCopyUse = document.getElementById("captionCopyUse");
+      var captionCopyLabel = document.getElementById("captionCopyLabel");
       var btnCaptionDismiss = document.getElementById("btnCaptionDismiss");
       var srStatus = document.getElementById("srStatus");
 
       var reducedMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
       var currentMode = "idle";
       var currentOutcome = "none";
+      var currentLang = "ko";
       var completeTimer = null;
+      var copyFeedbackTimer = null;
+      var rectFallbackTimer = null;
       var rafId = null;
       var targetLevel = 0;
       var smoothLevel = 0;
       var phase = 0;
       var lastReportedRectKey = "";
+      var lastApprovalKey = "";
+      var lastMeasuredResultText = null;
+      var lastResultWasMultiline = false;
 
       function postNative(payload) {
         if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.softdiveUI) {
@@ -1057,6 +1318,13 @@
 
       function scheduleInteractiveRectReport() {
         requestAnimationFrame(reportInteractiveRect);
+        if (rectFallbackTimer !== null) {
+          clearTimeout(rectFallbackTimer);
+        }
+        rectFallbackTimer = setTimeout(function () {
+          rectFallbackTimer = null;
+          reportInteractiveRect();
+        }, 300);
       }
 
       function syncScrollAffordance(el) {
@@ -1067,20 +1335,84 @@
         el.classList.toggle("has-scroll-bottom", hasMoreBelow);
       }
 
+      function resetCopyButton() {
+        if (copyFeedbackTimer !== null) {
+          clearTimeout(copyFeedbackTimer);
+          copyFeedbackTimer = null;
+        }
+        var isEn = currentLang === "en";
+        btnCaptionCopy.classList.remove("is-copied");
+        captionCopyUse.setAttribute("href", "#ico-copy");
+        captionCopyLabel.textContent = isEn ? "Copy" : "복사";
+        btnCaptionCopy.setAttribute("aria-label", isEn ? "Copy result" : "복사");
+      }
+
+      function applyResultStatusChrome(tone) {
+        var isEn = currentLang === "en";
+        var normalized = (tone === "error") ? "error" : (tone === "stopped" ? "stopped" : "done");
+        var iconHref = "#ico-" + normalized;
+        captionPill.classList.remove("is-done", "is-error", "is-stopped");
+        captionPill.classList.add("is-" + normalized);
+        captionStatusIconUse.setAttribute("href", iconHref);
+        captionStatusBadgeUse.setAttribute("href", iconHref);
+        if (normalized === "error") {
+          captionStatusLabel.textContent = isEn ? "Error" : "오류";
+          captionPill.setAttribute("role", "alert");
+          captionPill.setAttribute("aria-label", isEn ? "Task error" : "작업 오류");
+        } else if (normalized === "stopped") {
+          captionStatusLabel.textContent = isEn ? "Stopped" : "중단됨";
+          captionPill.setAttribute("role", "status");
+          captionPill.setAttribute("aria-label", isEn ? "Task stopped" : "작업 중단됨");
+        } else {
+          captionStatusLabel.textContent = isEn ? "Done" : "완료";
+          captionPill.setAttribute("role", "region");
+          captionPill.setAttribute("aria-label", isEn ? "Task result" : "작업 결과");
+        }
+      }
+
+      function updateApprovalToggleVisibility() {
+        var isEn = currentLang === "en";
+        var hasReason = approvalReason.style.display !== "none" && approvalReason.textContent.trim().length > 0;
+        if (!hasReason) {
+          btnApprovalReasonToggle.style.display = "none";
+          return;
+        }
+        var expanded = approvalCard.classList.contains("is-expanded");
+        if (expanded) {
+          btnApprovalReasonToggle.style.display = "inline-flex";
+          btnApprovalReasonToggle.textContent = isEn ? "Hide ▴" : "접기 ▴";
+          btnApprovalReasonToggle.setAttribute("aria-expanded", "true");
+        } else {
+          var isClamped = approvalReason.scrollHeight > approvalReason.clientHeight + 2;
+          btnApprovalReasonToggle.style.display = isClamped ? "inline-flex" : "none";
+          btnApprovalReasonToggle.textContent = isEn ? "Details ▾" : "상세 보기 ▾";
+          btnApprovalReasonToggle.setAttribute("aria-expanded", "false");
+        }
+      }
+
       function setCaption(text, opts) {
         var clean = (text || "").trim();
         if (!clean) {
-          captionPill.classList.remove("visible", "muted", "is-result");
+          captionPill.classList.remove("visible", "muted", "is-result", "is-multiline", "is-done", "is-error", "is-stopped");
+          captionPill.removeAttribute("role");
+          captionPill.removeAttribute("aria-label");
+          captionPill.setAttribute("aria-hidden", "true");
+          captionPill.setAttribute("inert", "");
           captionText.classList.remove("is-scrollable", "has-scroll-bottom");
           captionText.scrollTop = 0;
-          captionPill.setAttribute("aria-hidden", "true");
+          lastMeasuredResultText = null;
+          lastResultWasMultiline = false;
+          resetCopyButton();
           return;
         }
         var position = (opts && opts.position) || "bar";
         var tone = (opts && opts.tone) || "default";
         var isResult = Boolean(opts && opts.isResult);
-        if (captionText.textContent !== clean) {
+        var wasResult = captionPill.classList.contains("is-result");
+        var textChanged = captionText.textContent !== clean;
+        if (textChanged) {
           captionText.scrollTop = 0;
+          resetCopyButton();
         }
         captionText.textContent = clean;
         if (tone === "done" || tone === "stopped" || tone === "error") {
@@ -1092,10 +1424,29 @@
         captionPill.classList.toggle("under-empty-orb", position === "empty-orb");
         captionPill.classList.toggle("muted", tone === "muted");
         captionPill.classList.toggle("is-result", isResult);
-        if (!isResult) {
+
+        if (isResult) {
+          applyResultStatusChrome(tone);
+          captionPill.removeAttribute("inert");
+          if (textChanged || !wasResult || lastMeasuredResultText !== clean) {
+            captionPill.classList.remove("is-multiline");
+            var lineHeight = parseFloat(getComputedStyle(captionText).lineHeight) || 18;
+            var isMulti = clean.indexOf("\n") !== -1 || captionText.scrollHeight > lineHeight * 1.45;
+            lastMeasuredResultText = clean;
+            lastResultWasMultiline = isMulti;
+          }
+          captionPill.classList.toggle("is-multiline", lastResultWasMultiline);
+        } else {
+          captionPill.classList.remove("is-multiline", "is-done", "is-error", "is-stopped");
+          captionPill.removeAttribute("role");
+          captionPill.removeAttribute("aria-label");
+          captionPill.setAttribute("inert", "");
           captionText.classList.remove("is-scrollable", "has-scroll-bottom");
           captionText.scrollTop = 0;
+          lastMeasuredResultText = null;
+          lastResultWasMultiline = false;
         }
+
         captionPill.classList.add("visible");
         captionPill.setAttribute("aria-hidden", "false");
       }
@@ -1134,15 +1485,73 @@
         });
       }
 
+      function postDismissNotice() {
+        postNative({
+          type: "dismiss_notice"
+        });
+      }
+
       function postDismissResult() {
         postNative({
           type: "dismiss_result"
         });
       }
 
+      function postCopyResult() {
+        var text = (captionText.textContent || "").trim();
+        if (!text) return;
+        postNative({
+          type: "copy_result",
+          text: text
+        });
+        var isEn = currentLang === "en";
+        btnCaptionCopy.classList.add("is-copied");
+        captionCopyUse.setAttribute("href", "#ico-copied");
+        captionCopyLabel.textContent = isEn ? "Copied" : "복사됨";
+        btnCaptionCopy.setAttribute("aria-label", isEn ? "Copied" : "복사됨");
+        if (copyFeedbackTimer !== null) {
+          clearTimeout(copyFeedbackTimer);
+        }
+        copyFeedbackTimer = setTimeout(function () {
+          copyFeedbackTimer = null;
+          resetCopyButton();
+        }, 1400);
+      }
+
+      function toggleApprovalReason() {
+        var willExpand = !approvalCard.classList.contains("is-expanded");
+        approvalCard.classList.toggle("is-expanded", willExpand);
+        if (!willExpand) {
+          approvalReason.scrollTop = 0;
+          approvalReason.classList.remove("is-scrollable", "has-scroll-bottom");
+        }
+        updateApprovalToggleVisibility();
+        requestAnimationFrame(function () {
+          if (willExpand) {
+            syncScrollAffordance(approvalReason);
+          }
+          reportInteractiveRect();
+        });
+      }
+
+      function bindTransitionRectSync(el) {
+        el.addEventListener("transitionend", function (e) {
+          if (e.target === el && (e.propertyName === "top" || e.propertyName === "transform")) {
+            reportInteractiveRect();
+          }
+        });
+      }
+
+      bindTransitionRectSync(captionPill);
+      bindTransitionRectSync(approvalCard);
+      bindTransitionRectSync(noticeCard);
+
       btnCancel.addEventListener("click", function () { postApproval(false); });
       btnApprove.addEventListener("click", function () { postApproval(true); });
+      btnApprovalReasonToggle.addEventListener("click", toggleApprovalReason);
       btnNoticeAction.addEventListener("click", postOpenSettings);
+      btnNoticeDismiss.addEventListener("click", postDismissNotice);
+      btnCaptionCopy.addEventListener("click", postCopyResult);
       btnCaptionDismiss.addEventListener("click", postDismissResult);
 
       captionText.addEventListener("scroll", function () { syncScrollAffordance(captionText); });
@@ -1151,12 +1560,19 @@
       if (typeof ResizeObserver !== "undefined") {
         var ro = new ResizeObserver(function () {
           syncScrollAffordance(captionText);
-          syncScrollAffordance(approvalReason);
+          if (approvalCard.classList.contains("is-expanded")) {
+            syncScrollAffordance(approvalReason);
+          }
           scheduleInteractiveRectReport();
         });
         ro.observe(approvalCard);
         ro.observe(noticeCard);
         ro.observe(captionPill);
+      }
+
+      function announceStatus(text, assertive) {
+        srStatus.setAttribute("aria-live", assertive ? "assertive" : "polite");
+        srStatus.textContent = text;
       }
 
       window.SoftdivePresence = {
@@ -1169,13 +1585,28 @@
             ? payload.language
             : ((navigator.language || "").toLowerCase().indexOf("ko") === 0 ? "ko" : "en");
           var isEn = lang === "en";
+          currentLang = lang;
           document.documentElement.lang = lang;
-          btnCancel.innerHTML = (isEn ? "Stop" : "중단") + ' <span class="key-hint"><span class="key-hint-text">Esc</span></span>';
-          btnApprove.innerHTML = (isEn ? "Approve" : "승인") + ' <span class="key-hint"><span class="key-hint-text">⌘</span>' + RETURN_SVG + '</span>';
+
+          btnCancel.innerHTML = '<span class="btn-label-ko">' + (isEn ? "Stop" : "중단") + '</span> <span class="key-hint"><span class="key-hint-text">Esc</span></span>';
+          btnCancel.setAttribute("aria-label", isEn ? "Stop (Esc)" : "중단 (Esc)");
+          btnApprove.innerHTML = '<span class="btn-label-ko">' + (isEn ? "Approve" : "승인") + '</span> <span class="key-hint"><span class="key-hint-text">⌘</span>' + RETURN_SVG + '</span>';
+          btnApprove.setAttribute("aria-label", isEn ? "Approve (Command+Return)" : "승인 (Command+Return)");
           approvalListeningText.textContent = isEn ? "Listening…" : "듣는 중…";
-          var dismissLabel = isEn ? "Dismiss (Esc)" : "닫기 (Esc)";
+
+          var dismissText = isEn ? "Close" : "닫기";
+          var dismissLabel = isEn ? "Close (Esc)" : "닫기 (Esc)";
+          btnCaptionDismiss.innerHTML = '<span class="btn-label-ko">' + dismissText + '</span> <span class="key-hint"><span class="key-hint-text">Esc</span></span>';
           btnCaptionDismiss.setAttribute("aria-label", dismissLabel);
           btnCaptionDismiss.setAttribute("title", dismissLabel);
+          btnNoticeDismiss.innerHTML = '<span class="btn-label-ko">' + dismissText + '</span> <span class="key-hint"><span class="key-hint-text">Esc</span></span>';
+          btnNoticeDismiss.setAttribute("aria-label", dismissLabel);
+          btnNoticeDismiss.setAttribute("title", dismissLabel);
+          if (!btnCaptionCopy.classList.contains("is-copied")) {
+            captionCopyLabel.textContent = isEn ? "Copy" : "복사";
+            btnCaptionCopy.setAttribute("aria-label", isEn ? "Copy result" : "복사");
+          }
+
           currentMode = nextMode;
           currentOutcome = outcome;
           targetLevel = Math.max(0, Math.min(1, Number(payload.level) || 0));
@@ -1191,10 +1622,18 @@
             stopLoop();
             setCardHidden(noticeCard, true);
             setCaption("");
-            approvalTitle.textContent = payload.approvalTitle || (isEn ? "Approve this action?" : "실행을 승인할까요?");
+            var title = payload.approvalTitle || (isEn ? "Approve this action?" : "실행을 승인할까요?");
             var reason = (payload.approvalReason || "").trim();
+            var nextApprovalKey = title + "\n" + reason;
+            if (nextApprovalKey !== lastApprovalKey) {
+              lastApprovalKey = nextApprovalKey;
+              approvalCard.classList.remove("is-expanded");
+              approvalReason.scrollTop = 0;
+              approvalReason.classList.remove("is-scrollable", "has-scroll-bottom");
+            }
+            approvalTitle.textContent = title;
             approvalReason.textContent = reason;
-            approvalReason.style.display = reason ? "block" : "none";
+            approvalReason.style.display = reason ? "" : "none";
             var listeningNow = Boolean(payload.isListening);
             approvalCard.classList.toggle("is-listening", listeningNow);
             approvalListeningBadge.setAttribute("aria-hidden", listeningNow ? "false" : "true");
@@ -1211,12 +1650,18 @@
               approvalCard.classList.remove("with-bar");
             }
             setCardHidden(approvalCard, false);
-            srStatus.textContent = listeningNow
-              ? (isEn ? "Waiting for approval · Listening" : "승인 대기 중 · 듣는 중")
-              : (isEn ? "Approval required: " : "승인 필요: ") + approvalTitle.textContent + (reason ? ". " + reason : "");
+            var shortcutHint = isEn ? " Approve: Command+Return, Stop: Escape." : " 승인: Command+Return, 중단: Escape.";
+            announceStatus(
+              listeningNow
+                ? (isEn ? "Waiting for approval · Listening." : "승인 대기 중 · 듣는 중.") + shortcutHint
+                : (isEn ? "Approval required: " : "승인 필요: ") + title + (reason ? ". " + reason : "") + shortcutHint,
+              true
+            );
           } else if (nextMode === "notice") {
             clearCompleteTimer();
             stopLoop();
+            lastApprovalKey = "";
+            approvalCard.classList.remove("is-expanded");
             orbWrap.classList.remove("approval-pinned", "approval-listening");
             approvalCard.classList.remove("with-bar", "is-listening");
             setCardHidden(approvalCard, true);
@@ -1228,8 +1673,10 @@
             btnNoticeAction.style.display = actLabel === "" ? "none" : "inline-flex";
             setCardHidden(noticeCard, false);
             orbWrap.classList.remove("visible", "acting");
-            srStatus.textContent = msg;
+            announceStatus(msg + (isEn ? " Close: Escape." : " 닫기: Escape."), true);
           } else if (nextMode === "result") {
+            lastApprovalKey = "";
+            approvalCard.classList.remove("is-expanded");
             orbWrap.classList.remove("approval-pinned", "approval-listening");
             approvalCard.classList.remove("with-bar", "is-listening");
             setCardHidden(approvalCard, true);
@@ -1242,32 +1689,41 @@
             var doneFallback = isEn ? "Done" : "작업 완료";
             var errFallback = isEn ? "Stopped due to an error" : "작업 오류로 중단됨";
             var stopFallback = isEn ? "Stopped" : "작업 중단됨";
+            var finalResultText = resultText || (outcome === "error" ? errFallback : (outcome === "completed" ? doneFallback : stopFallback));
+            var statusPrefix = resultTone === "error"
+              ? (isEn ? "Error: " : "오류: ")
+              : (resultTone === "stopped" ? (isEn ? "Stopped: " : "중단됨: ") : (isEn ? "Done: " : "완료: "));
+            var closeHint = isPersistentResult ? (isEn ? " Close: Escape." : " 닫기: Escape.") : "";
+
             if (prevMode === "acting" && outcome === "completed") {
+              // F7: Hold compact acting orb during 230ms emerald sweep, then reveal empty orb + result in one synchronized frame.
               clearCompleteTimer();
               orbWrap.classList.add("visible", "acting", "completing");
-              setCaption(resultText || doneFallback, { position: "bar", tone: "done", isResult: isPersistentResult });
+              setCaption("");
               completeTimer = setTimeout(function () {
                 orbWrap.classList.remove("acting", "completing", "fading");
                 orbWrap.classList.add("visible");
-                captionPill.classList.remove("under-orb");
-                captionPill.classList.add("under-empty-orb");
+                setCaption(finalResultText, { position: "empty-orb", tone: "done", isResult: isPersistentResult });
                 completeTimer = null;
                 requestAnimationFrame(function () {
                   syncScrollAffordance(captionText);
                   reportInteractiveRect();
                 });
+                scheduleInteractiveRectReport();
               }, 240);
             } else if (prevMode !== "result") {
               clearCompleteTimer();
               orbWrap.classList.remove("acting", "completing", "fading");
               orbWrap.classList.add("visible");
-              setCaption(resultText || (outcome === "error" ? errFallback : stopFallback), { position: "empty-orb", tone: resultTone, isResult: isPersistentResult });
+              setCaption(finalResultText, { position: "empty-orb", tone: resultTone, isResult: isPersistentResult });
             } else {
               var keepPos = orbWrap.classList.contains("acting") ? "bar" : "empty-orb";
               setCaption(resultText, { position: keepPos, tone: resultTone, isResult: isPersistentResult });
             }
-            srStatus.textContent = resultText || doneFallback;
+            announceStatus(statusPrefix + finalResultText + closeHint, resultTone === "error");
           } else if (nextMode === "idle") {
+            lastApprovalKey = "";
+            approvalCard.classList.remove("is-expanded");
             orbWrap.classList.remove("approval-pinned", "approval-listening");
             approvalCard.classList.remove("with-bar", "is-listening");
             setCardHidden(approvalCard, true);
@@ -1278,7 +1734,7 @@
             if (prevMode === "acting" && outcome === "completed") {
               clearCompleteTimer();
               orbWrap.classList.add("visible", "acting", "completing");
-              srStatus.textContent = isEn ? "Done" : "작업 완료";
+              announceStatus(isEn ? "Done" : "작업 완료", false);
               completeTimer = setTimeout(function () {
                 orbWrap.classList.add("fading");
                 completeTimer = setTimeout(function () {
@@ -1290,12 +1746,14 @@
               clearCompleteTimer();
               orbWrap.classList.remove("visible", "acting", "completing", "fading");
               if (outcome === "aborted") {
-                srStatus.textContent = isEn ? "Stopped" : "작업 중단됨";
+                announceStatus(isEn ? "Stopped" : "작업 중단됨", false);
               } else if (outcome === "error") {
-                srStatus.textContent = isEn ? "Stopped due to an error" : "작업 오류로 중단됨";
+                announceStatus(isEn ? "Stopped due to an error" : "작업 오류로 중단됨", true);
               }
             }
           } else if (nextMode === "acting") {
+            lastApprovalKey = "";
+            approvalCard.classList.remove("is-expanded");
             clearCompleteTimer();
             orbWrap.classList.remove("approval-pinned", "approval-listening");
             approvalCard.classList.remove("with-bar", "is-listening");
@@ -1306,9 +1764,11 @@
             orbWrap.classList.add("visible", "acting");
             var actingCaption = (payload.captionText || "").trim();
             setCaption(actingCaption, { position: "bar", tone: "default" });
-            srStatus.textContent = actingCaption || (isEn ? "Working" : "작업 실행 중");
+            announceStatus(actingCaption || (isEn ? "Working" : "작업 실행 중"), false);
           } else {
             // voice_active
+            lastApprovalKey = "";
+            approvalCard.classList.remove("is-expanded");
             clearCompleteTimer();
             orbWrap.classList.remove("approval-pinned", "approval-listening");
             approvalCard.classList.remove("with-bar", "is-listening");
@@ -1321,15 +1781,21 @@
             var isMutedListening = (voiceCaption === "듣는 중" || voiceCaption === "Listening");
             var voiceTone = payload.captionTone || (isMutedListening ? "muted" : "default");
             setCaption(voiceCaption, { position: "orb", tone: voiceTone });
-            srStatus.textContent = voiceCaption;
+            announceStatus(voiceCaption, false);
             startLoop();
           }
 
           requestAnimationFrame(function () {
+            if (nextMode === "approval") {
+              updateApprovalToggleVisibility();
+              if (approvalCard.classList.contains("is-expanded")) {
+                syncScrollAffordance(approvalReason);
+              }
+            }
             syncScrollAffordance(captionText);
-            syncScrollAffordance(approvalReason);
             reportInteractiveRect();
           });
+          scheduleInteractiveRectReport();
         }
       };
 

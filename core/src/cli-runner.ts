@@ -146,8 +146,8 @@ export const SOFTDIVE_CLI_SYSTEM_PROMPT = [
   "- For curves, circles, arcs, or multi-segment strokes, use `screen_act` `action='draw_path'` with `points=[{x,y},...]` (up to 32 points per stroke) instead of short straight drags. Batch intermediate strokes with `skip_screenshot: true` and inspect after major phases to refine proportions and details.",
   "- When multiple displays are listed, pass `display=1|2|...` to view or act on a specific monitor.",
   "- If any tool response includes '[사용자 실시간 수정 지시]', immediately apply that new user instruction from the current screen without repeating prior steps.",
-  "- Set `risk='irreversible'` and a brief `risk_reason` in the user's language before payment, deletion, or final submission.",
-  "- Always verify the requested outcome actually took effect on screen before declaring completion, then reply with a single short confirmation line in the user's language.",
+  "- Set `risk='irreversible'` and a brief `risk_reason` (1 line, <=40 chars, naming the concrete target, command, or amount) in the user's language before payment, deletion, or final submission.",
+  "- Always verify the requested outcome actually took effect on screen before declaring completion, then reply in the user's language with 1 plain sentence (<=60 chars, no markdown, no bullets, no line breaks); use 2-3 short lines ONLY if the user explicitly asked a question or requested a summary/comparison.",
 ].join("\n");
 
 export const SOFTDIVE_ACP_DIRECT_SYSTEM_PROMPT = [
@@ -158,7 +158,7 @@ export const SOFTDIVE_ACP_DIRECT_SYSTEM_PROMPT = [
   "- Observe (switch display or read macOS Accessibility UI tree): `{\"observe\":{\"preferDom\":false,\"display\":1}}`",
   "- Fast UI (control by name via macOS Accessibility UI tree): `{\"dom\":{\"mode\":\"snapshot|act\",\"actions\":[{\"op\":\"click|fill|select|press|goto|scroll|scroll_collect|wait|wait_for\",\"ref\":\"...\",\"matchText\":\"...\",\"matchRole\":\"input|search|button|link|select|any\",\"value\":\"...\",\"key\":\"...\",\"url\":\"...\",\"intent\":\"...\"}],\"risk\":\"safe|irreversible\",\"risk_reason\":\"...\"}}`",
   "- Visual guide annotation (highlight without clicking): `{\"annotate\":[{\"kind\":\"rect|circle|arrow|polyline\",\"x\":500,\"y\":300,\"width\":80,\"height\":40,\"radius\":30,\"x1\":...,\"y1\":...,\"x2\":...,\"y2\":...,\"points\":[{\"x\":...,\"y\":...}],\"label\":\"short label in the user's language\",\"color\":\"#2DD4BF\"}],\"display\":1,\"done\":true,\"summary\":\"short summary in the user's language\"}`",
-  "- Complete: `{\"done\":true,\"summary\":\"one-line completion summary in the user's language\"}`",
+  "- Complete: `{\"done\":true,\"summary\":\"1 plain sentence <=60 chars in user's language (no markdown/bullets); 2-3 short lines only for explicit questions/summaries\"}`",
   "",
   "Rules:",
   "- All coordinates are normalized 0..1000 relative to the attached display.",
@@ -169,7 +169,7 @@ export const SOFTDIVE_ACP_DIRECT_SYSTEM_PROMPT = [
   "- For curves/circles/arcs, use `action:\"draw_path\"` with `points` (up to 32 points). Set `skip_screenshot:true` ONLY for intermediate blind drawing strokes (`draw_path`/`drag`); never set it on clicks or interactive steps.",
   "- When the user asks to point at or explain where something is without clicking, use `annotate`.",
   "- If a turn includes '[사용자 실시간 수정 지시]', immediately follow that new instruction from the current attached screenshot.",
-  "- Set `risk:\"irreversible\"` and a brief `risk_reason` in the user's language before payment, deletion, or final submission.",
+  "- Set `risk:\"irreversible\"` and a brief `risk_reason` (1 line, <=40 chars, naming the concrete target, command, or amount) in the user's language before payment, deletion, or final submission.",
   "- Always verify completion from the latest attached screenshot before returning `{\"done\":true,...}`.",
 ].join("\n");
 

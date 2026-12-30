@@ -32,6 +32,7 @@ final class PresencePanel: NSObject, WKScriptMessageHandler, WKNavigationDelegat
     var onApprovalResponse: ((Bool) -> Void)?
     var onOpenSettings: (() -> Void)?
     var onDismissResult: (() -> Void)?
+    var onDismissNotice: (() -> Void)?
 
     override init() {
         super.init()
@@ -285,6 +286,16 @@ final class PresencePanel: NSObject, WKScriptMessageHandler, WKNavigationDelegat
         } else if type == "dismiss_result" {
             DispatchQueue.main.async { [weak self] in
                 self?.onDismissResult?()
+            }
+        } else if type == "dismiss_notice" {
+            DispatchQueue.main.async { [weak self] in
+                self?.onDismissNotice?()
+            }
+        } else if type == "copy_result", let text = body["text"] as? String, !text.isEmpty {
+            DispatchQueue.main.async {
+                let pb = NSPasteboard.general
+                pb.clearContents()
+                pb.setString(text, forType: .string)
             }
         } else if type == "interactive_rect" {
             let x = (body["x"] as? NSNumber)?.doubleValue ?? 0
