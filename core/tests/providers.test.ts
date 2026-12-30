@@ -594,6 +594,65 @@ describe("local server security", () => {
     }
   });
 
+  test("disables dev/benchmark endpoints by default unless devEndpointsEnabled is true", async () => {
+    const dir = makeTmpDir();
+    const srvOff = startSoftdiveServer(
+      {
+        port: 0,
+        mockMode: true,
+        usageFilePath: join(dir, "usage-off.json"),
+      },
+      { providerBaseDir: dir },
+    );
+    const baseOff = `http://${srvOff.host}:${srvOff.port}`;
+    const authOff = { Authorization: `Bearer ${srvOff.authToken}` };
+
+    try {
+      const devRoutes: Array<[string, string]> = [
+        ["POST", "/trigger"],
+        ["POST", "/preview"],
+        ["GET", "/bench"],
+        ["GET", "/voice"],
+        ["GET", "/bench-report"],
+        ["POST", "/bench-report"],
+      ];
+      for (const [method, path] of devRoutes) {
+        const res = await fetch(`${baseOff}${path}`, {
+          method,
+          headers: authOff,
+          ...(method === "POST" ? { body: "{}" } : {}),
+        });
+        expect(res.status).toBe(404);
+      }
+
+      for (const path of ["/bench", "/voice"]) {
+        const qRes = await fetch(`${baseOff}${path}?token=${srvOff.authToken}`);
+        expect(qRes.status).toBe(401);
+      }
+    } finally {
+      srvOff.stop();
+    }
+
+    const srvOn = startSoftdiveServer(
+      {
+        port: 0,
+        mockMode: true,
+        devEndpointsEnabled: true,
+        usageFilePath: join(dir, "usage-on.json"),
+      },
+      { providerBaseDir: dir },
+    );
+    const baseOn = `http://${srvOn.host}:${srvOn.port}`;
+    const authOn = { Authorization: `Bearer ${srvOn.authToken}` };
+
+    try {
+      expect((await fetch(`${baseOn}/bench`, { headers: authOn })).status).toBe(200);
+      expect((await fetch(`${baseOn}/voice`, { headers: authOn })).status).toBe(200);
+    } finally {
+      srvOn.stop();
+    }
+  });
+
   test("rejects unauthenticated and cross-origin WebSocket upgrades", async () => {
     const dir = makeTmpDir();
     const srv = startSoftdiveServer(

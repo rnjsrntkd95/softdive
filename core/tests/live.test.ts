@@ -304,6 +304,7 @@ describe("live websocket integration (mock mode)", () => {
     const srv = startSoftdiveServer({
       port: 0,
       mockMode: true,
+      devEndpointsEnabled: true,
       usageFilePath: join(dir, "usage.json"),
     });
     try {

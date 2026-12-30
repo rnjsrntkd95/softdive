@@ -179,11 +179,18 @@ export function startSoftdiveServer(
         return jsonResp({ ok: false, error: "forbidden_origin" }, { status: 403 });
       }
       const origin = req.headers.get("origin");
+      const isDevEndpoint =
+        url.pathname === "/trigger" ||
+        url.pathname === "/preview" ||
+        url.pathname === "/bench" ||
+        url.pathname === "/voice" ||
+        url.pathname === "/bench-report";
       const sameOriginAllowedPath =
         url.pathname === "/live" ||
-        url.pathname === "/voice" ||
-        url.pathname === "/bench" ||
-        url.pathname === "/bench-report";
+        (config.devEndpointsEnabled &&
+          (url.pathname === "/voice" ||
+            url.pathname === "/bench" ||
+            url.pathname === "/bench-report"));
       if (origin !== null) {
         if (!sameOriginAllowedPath || !isSameLocalOrigin(origin)) {
           return jsonResp({ ok: false, error: "forbidden_origin" }, { status: 403 });
@@ -199,10 +206,15 @@ export function startSoftdiveServer(
       const isWsUpgrade =
         req.headers.get("upgrade")?.toLowerCase() === "websocket";
       const allowsQueryToken =
-        isWsUpgrade || url.pathname === "/voice" || url.pathname === "/bench";
+        isWsUpgrade ||
+        (config.devEndpointsEnabled &&
+          (url.pathname === "/voice" || url.pathname === "/bench"));
       const queryToken = allowsQueryToken ? (url.searchParams.get("token")?.trim() ?? "") : "";
       if (!tokensMatch(bearerToken || queryToken)) {
         return jsonResp({ ok: false, error: "unauthorized" }, { status: 401 });
+      }
+      if (isDevEndpoint && !config.devEndpointsEnabled) {
+        return jsonResp({ ok: false, error: "not_found" }, { status: 404 });
       }
       if (url.pathname === "/health") {
         const selection = providerManager.getSelection();
@@ -247,6 +259,7 @@ export function startSoftdiveServer(
           keepAwakeEnabled: keepAwake.isEnabled(),
           keepAwakeActive: keepAwake.isActive(),
           hybridDomEnabled,
+          devEndpointsEnabled: config.devEndpointsEnabled,
           pendingApproval: latestSession?.getPendingApproval() ?? null,
           monthlyUsd: budget.getMonthlyUsd(),
           warnUsd: budget.getWarnUsd(),
@@ -612,7 +625,7 @@ export function startSoftdiveServer(
 
       if (url.pathname === "/trigger" && req.method === "POST") {
         if (!latestSession) {
-          return Response.json(
+          return jsonResp(
             { ok: false, error: "no_shell_connected" },
             { status: 409 },
           );
@@ -621,26 +634,26 @@ export function startSoftdiveServer(
         try {
           body = (await req.json()) as { prompt?: string; taskId?: string };
         } catch {
-          return Response.json(
+          return jsonResp(
             { ok: false, error: "invalid_json" },
             { status: 400 },
           );
         }
         const prompt = (body.prompt ?? "").trim();
         if (!prompt) {
-          return Response.json(
+          return jsonResp(
             { ok: false, error: "missing_prompt" },
             { status: 400 },
           );
         }
         const taskId = body.taskId?.trim() || `trigger-${Date.now()}`;
         void latestSession.startTask(taskId, prompt);
-        return Response.json({ ok: true, taskId, prompt });
+        return jsonResp({ ok: true, taskId, prompt });
       }
 
       if (url.pathname === "/preview" && req.method === "POST") {
         if (!latestShellSend) {
-          return Response.json(
+          return jsonResp(
             { ok: false, error: "no_shell_connected" },
             { status: 409 },
           );
@@ -657,7 +670,7 @@ export function startSoftdiveServer(
             openSettings?: boolean;
           };
         } catch {
-          return Response.json(
+          return jsonResp(
             { ok: false, error: "invalid_json" },
             { status: 400 },
           );
@@ -668,7 +681,7 @@ export function startSoftdiveServer(
           level: typeof body.level === "number" ? body.level : undefined,
           openSettings: Boolean(body.openSettings),
         });
-        return Response.json({ ok: true });
+        return jsonResp({ ok: true });
       }
 
       if (url.pathname === "/bench") {
@@ -687,12 +700,12 @@ export function startSoftdiveServer(
         if (req.method === "POST") {
           try {
             lastBenchReport = await req.json();
-            return Response.json({ ok: true });
+            return jsonResp({ ok: true });
           } catch {
-            return Response.json({ ok: false, error: "invalid_json" }, { status: 400 });
+            return jsonResp({ ok: false, error: "invalid_json" }, { status: 400 });
           }
         }
-        return Response.json({ ok: true, report: lastBenchReport });
+        return jsonResp({ ok: true, report: lastBenchReport });
       }
 
       if (url.pathname === "/live") {
@@ -893,8 +906,12 @@ if (import.meta.main) {
   const srv = startSoftdiveServer();
   const modeLabel = process.argv.includes("--mock") ? "MOCK" : "LIVE";
   const axLabel = process.argv.includes("--no-ax") ? "AX=OFF (Pure Pixel)" : "AX=ON (Hybrid)";
+  const devSuffix =
+    process.env.SOFTDIVE_DEV_ENDPOINTS === "1"
+      ? `, bench: http://${srv.host}:${srv.port}/bench, voice: http://${srv.host}:${srv.port}/voice`
+      : "";
   console.log(
-    `[Softdive Core] ${modeLabel} · ${axLabel} server listening on ws://${srv.host}:${srv.port} (health: /health, bench: http://${srv.host}:${srv.port}/bench, voice: http://${srv.host}:${srv.port}/voice)`,
+    `[Softdive Core] ${modeLabel} · ${axLabel} server listening on ws://${srv.host}:${srv.port} (health: /health${devSuffix})`,
   );
   console.log(
     `[Softdive Core] Monthly usage: $${srv.budget.getMonthlyUsd().toFixed(4)}`,
