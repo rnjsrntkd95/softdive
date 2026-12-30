@@ -7,10 +7,8 @@ import { BudgetTracker, calculateCostUsd } from "../src/budget.ts";
 import { loadConfig, shortModelName } from "../src/config.ts";
 import { normalizedToScreen } from "../src/coordinates.ts";
 import {
-  compactDomHistory,
   compactVisionHistory,
   pruneOldScreenshots,
-  SOFTDIVE_DOM_SYSTEM_INSTRUCTION,
   SOFTDIVE_SYSTEM_INSTRUCTION,
   type ComputerUseProvider,
 } from "../src/gemini.ts";
@@ -77,7 +75,6 @@ describe("budget", () => {
       "SOFTDIVE_CRUISE_THINKING_LEVEL",
       "SOFTDIVE_ADAPTIVE_THINKING",
       "SOFTDIVE_RECOVERY_THINKING_LEVEL",
-      "SOFTDIVE_FAST_DOM_MODEL",
       "SOFTDIVE_STEP_TIMEOUT_MS",
       "SOFTDIVE_MEDIA_RESOLUTION",
       "SOFTDIVE_ALLOW_ESCALATION",
@@ -101,12 +98,9 @@ describe("budget", () => {
       expect(def.stepTimeoutMs).toBe(25_000);
       expect(def.adaptiveThinking).toBe(true);
       expect(def.recoveryThinkingLevel).toBe("HIGH");
-      expect(def.fastDomModel).toBe("");
       expect(def.mediaResolution).toBe("MEDIUM");
       expect(def.maxScreenshotsInContext).toBe(16);
       expect(def.pruneKeepScreenshots).toBe(3);
-      expect(def.maxDomSnapshotsInContext).toBe(14);
-      expect(def.pruneKeepDomSnapshots).toBe(3);
       expect(def.maxStepsPerTask).toBe(100);
       expect(def.maxUsdPerTask).toBe(1.0);
       expect(def.maxConsecutiveStuckSteps).toBe(6);
@@ -1351,7 +1345,7 @@ describe("mock websocket integration", () => {
               requestId: msg.requestId,
               base64Jpeg: "ZmFrZQ==",
               frameHash: `ml-h-${shotCount}`,
-              activeApp: shotCount === 1 ? "ego lite" : "loginwindow",
+              activeApp: shotCount === 1 ? "Safari" : "loginwindow",
               windowId: shotCount === 1 ? "w1" : "lock",
               screenWidth: 1440,
               screenHeight: 900,
@@ -1461,7 +1455,7 @@ describe("keep-awake guard", () => {
               requestId: msg.requestId,
               base64Jpeg: "ZmFrZQ==",
               frameHash: "h1",
-              activeApp: "ego lite",
+              activeApp: "Safari",
               windowId: "w1",
               screenWidth: 1440,
               screenHeight: 900,
@@ -1519,11 +1513,9 @@ describe("keep-awake guard", () => {
       const h1 = (await (await fetch(`http://${srv.host}:${srv.port}/health`)).json()) as {
         keepAwakeEnabled: boolean;
         hybridDomEnabled: boolean;
-        hybridDomSpace: string;
       };
       expect(h1.keepAwakeEnabled).toBe(true);
       expect(h1.hybridDomEnabled).toBe(true);
-      expect(h1.hybridDomSpace).toBe("auto");
 
       const s1 = (await (
         await fetch(`http://${srv.host}:${srv.port}/settings`, {
@@ -1532,28 +1524,23 @@ describe("keep-awake guard", () => {
           body: JSON.stringify({
             keepAwakeEnabled: false,
             hybridDomEnabled: false,
-            hybridDomSpace: "my work space",
           }),
         })
       ).json()) as {
         ok: boolean;
         keepAwakeEnabled: boolean;
         hybridDomEnabled: boolean;
-        hybridDomSpace: string;
       };
       expect(s1.ok).toBe(true);
       expect(s1.keepAwakeEnabled).toBe(false);
       expect(s1.hybridDomEnabled).toBe(false);
-      expect(s1.hybridDomSpace).toBe("my work space");
 
       const h2 = (await (await fetch(`http://${srv.host}:${srv.port}/health`)).json()) as {
         keepAwakeEnabled: boolean;
         hybridDomEnabled: boolean;
-        hybridDomSpace: string;
       };
       expect(h2.keepAwakeEnabled).toBe(false);
       expect(h2.hybridDomEnabled).toBe(false);
-      expect(h2.hybridDomSpace).toBe("my work space");
 
       const s2 = (await (
         await fetch(`http://${srv.host}:${srv.port}/settings`, {
@@ -1841,14 +1828,10 @@ describe("settings hot-reload & API key safety", () => {
 
 describe("output token compression", () => {
   test("system instructions omit mandatory Korean intent and instruct silent OK completion", () => {
-    for (const inst of [SOFTDIVE_SYSTEM_INSTRUCTION, SOFTDIVE_DOM_SYSTEM_INSTRUCTION]) {
-      expect(inst).not.toContain("Always include a short Korean `intent`");
-      expect(inst).toContain("Silent output:");
-      expect(inst).toContain("finish with `OK` only");
-      expect(inst).toContain("do NOT write prose");
-    }
-    expect(SOFTDIVE_DOM_SYSTEM_INSTRUCTION).toContain('risk: "irreversible"');
-    expect(SOFTDIVE_DOM_SYSTEM_INSTRUCTION).toContain("risk_reason");
+    expect(SOFTDIVE_SYSTEM_INSTRUCTION).not.toContain("Always include a short Korean `intent`");
+    expect(SOFTDIVE_SYSTEM_INSTRUCTION).toContain("Silent output:");
+    expect(SOFTDIVE_SYSTEM_INSTRUCTION).toContain("finish with `OK` only");
+    expect(SOFTDIVE_SYSTEM_INSTRUCTION).toContain("do NOT write prose");
   });
 });
 
@@ -1887,7 +1870,7 @@ describe("epoch compaction & renewable checkpoints", () => {
       maxImages: 16,
       keepImages: 3,
       prompt: "원래 목표",
-      activeApp: "ego lite",
+      activeApp: "Google Chrome",
       step: 16,
       stepsDone: 15,
       steerNotes: ["초록색으로"],
@@ -1919,7 +1902,7 @@ describe("epoch compaction & renewable checkpoints", () => {
       maxImages: 16,
       keepImages: 3,
       prompt: "원래 목표",
-      activeApp: "ego lite",
+      activeApp: "Google Chrome",
       step: 17,
       stepsDone: 16,
       steerNotes: ["초록색으로"],
@@ -1942,50 +1925,6 @@ describe("epoch compaction & renewable checkpoints", () => {
     expect(serialized).toContain("IMG15");
     expect(serialized).toContain("IMG16");
     expect(serialized).not.toContain("IMG13");
-  });
-
-  test("compactDomHistory compacts >14 snapshots to 3 recent turns + executed intents ledger", () => {
-    const domHistory: Content[] = [
-      { role: "user", parts: [{ text: "snap-0" }] },
-    ];
-    for (let i = 1; i <= 14; i++) {
-      domHistory.push({
-        role: "model",
-        parts: [{ functionCall: { id: `d-${i}`, name: "dom_act_batch", args: {} } }],
-      });
-      domHistory.push({
-        role: "user",
-        parts: [
-          {
-            functionResponse: {
-              id: `d-${i}`,
-              name: "dom_act_batch",
-              response: { snapshot: `snap-${i}` },
-            },
-          },
-        ],
-      });
-    }
-    expect(domHistory.filter((c) => c.role === "user").length).toBe(15);
-
-    const compacted = compactDomHistory(domHistory, {
-      maxSnapshots: 14,
-      keepSnapshots: 3,
-      prompt: "반복 작업",
-      step: 15,
-      executedIntents: ["행1 처리", "행2 처리"],
-      steerNotes: [],
-    });
-    expect(compacted.compacted).toBe(true);
-    expect(compacted.history[0]?.role).toBe("user");
-    expect(compacted.history[0]?.parts?.[0]?.text).toContain("행2 처리");
-    for (let i = 1; i < compacted.history.length; i++) {
-      expect(compacted.history[i]?.role).not.toBe(compacted.history[i - 1]?.role);
-    }
-    const serialized = JSON.stringify(compacted.history);
-    expect(serialized).toContain("snap-12");
-    expect(serialized).toContain("snap-14");
-    expect(serialized).not.toContain("snap-11");
   });
 
   test("renewable checkpoints pause on step/budget/stall limits, continue when approved via voice, and stop when rejected", async () => {

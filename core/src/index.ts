@@ -8,7 +8,7 @@ import {
   type ProviderSelectionPatch,
 } from "./cli-runner.ts";
 import { loadConfig, type SoftdiveConfig } from "./config.ts";
-import { EgoBrowserDomBridge, type DomAction } from "./dom.ts";
+import type { DomAction } from "./dom.ts";
 import {
   GeminiComputerUseProvider,
   MockComputerUseProvider,
@@ -104,11 +104,7 @@ export function startSoftdiveServer(
 
   let separateLiveKey = config.liveFreeTier ? config.liveApiKey : "";
   let hybridDomEnabled = config.hybridDomEnabled;
-  let hybridDomSpace = config.hybridDomSpace;
   let uiLanguage: "en" | "ko" = "ko";
-  const domBridge: EgoBrowserDomBridge | undefined = !config.mockMode
-    ? new EgoBrowserDomBridge({ spaceName: hybridDomSpace })
-    : undefined;
   const onExitCleanup = () => keepAwake.releaseAll();
   process.once("exit", onExitCleanup);
 
@@ -157,12 +153,9 @@ export function startSoftdiveServer(
           cruiseThinkingLevel: config.cruiseThinkingLevel,
           adaptiveThinking: config.adaptiveThinking,
           recoveryThinkingLevel: config.recoveryThinkingLevel,
-          fastDomModel: config.fastDomModel,
           mediaResolution: config.mediaResolution,
           maxScreenshotsInContext: config.maxScreenshotsInContext,
           pruneKeepScreenshots: config.pruneKeepScreenshots,
-          maxDomSnapshotsInContext: config.maxDomSnapshotsInContext,
-          pruneKeepDomSnapshots: config.pruneKeepDomSnapshots,
           maxStepsPerTask: config.maxStepsPerTask,
           maxUsdPerTask: config.maxUsdPerTask,
           maxConsecutiveStuckSteps: config.maxConsecutiveStuckSteps,
@@ -173,7 +166,6 @@ export function startSoftdiveServer(
           keepAwakeEnabled: keepAwake.isEnabled(),
           keepAwakeActive: keepAwake.isActive(),
           hybridDomEnabled,
-          hybridDomSpace,
           pendingApproval: latestSession?.getPendingApproval() ?? null,
           monthlyUsd: budget.getMonthlyUsd(),
           warnUsd: budget.getWarnUsd(),
@@ -185,7 +177,6 @@ export function startSoftdiveServer(
         let body: {
           keepAwakeEnabled?: boolean;
           hybridDomEnabled?: boolean;
-          hybridDomSpace?: string;
           uiLanguage?: "en" | "ko";
           apiKey?: string;
           liveApiKey?: string;
@@ -196,7 +187,6 @@ export function startSoftdiveServer(
           body = (await req.json()) as {
             keepAwakeEnabled?: boolean;
             hybridDomEnabled?: boolean;
-            hybridDomSpace?: string;
             uiLanguage?: "en" | "ko";
             apiKey?: string;
             liveApiKey?: string;
@@ -214,10 +204,6 @@ export function startSoftdiveServer(
         }
         if (typeof body.hybridDomEnabled === "boolean") {
           hybridDomEnabled = body.hybridDomEnabled;
-        }
-        if (typeof body.hybridDomSpace === "string") {
-          hybridDomSpace = body.hybridDomSpace.trim() || "auto";
-          domBridge?.setSpaceName(hybridDomSpace);
         }
         if (body.uiLanguage === "en" || body.uiLanguage === "ko") {
           uiLanguage = body.uiLanguage;
@@ -270,7 +256,6 @@ export function startSoftdiveServer(
           keepAwakeEnabled: keepAwake.isEnabled(),
           keepAwakeActive: keepAwake.isActive(),
           hybridDomEnabled,
-          hybridDomSpace,
           uiLanguage,
           hasApiKey: config.mockMode || Boolean(config.apiKey),
           hasSeparateLiveKey: Boolean(separateLiveKey),
@@ -601,9 +586,7 @@ export function startSoftdiveServer(
           const sendLive = (msg: LiveCoreToClientMessage) => {
             try {
               ws.send(JSON.stringify(msg));
-            } catch {
-              // Socket already closed
-            }
+            } catch {}
           };
           const controller = new LiveVoiceController({
             config,
@@ -625,9 +608,7 @@ export function startSoftdiveServer(
         const send = (msg: CoreToShellMessage) => {
           try {
             ws.send(JSON.stringify(msg));
-          } catch {
-            // Socket already closed
-          }
+          } catch {}
         };
         const session = new TaskSession({
           config,
@@ -635,7 +616,6 @@ export function startSoftdiveServer(
           budget,
           send,
           keepAwake,
-          domBridge,
           isHybridDomEnabled: () => hybridDomEnabled,
           getUiLanguage: () => uiLanguage,
           getActiveActionSelection: () => providerManager.getSelection(),
@@ -694,9 +674,7 @@ export function startSoftdiveServer(
                   final: true,
                 } satisfies LiveCoreToClientMessage),
               );
-            } catch {
-              // Ignore
-            }
+            } catch {}
           }
           return;
         }

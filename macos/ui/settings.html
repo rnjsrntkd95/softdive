@@ -56,7 +56,6 @@
       border-bottom-color: rgba(15, 23, 42, 0.08);
     }
 
-    /* Header */
     .header {
       display: flex;
       align-items: center;
@@ -93,7 +92,6 @@
     .status-dot.ok { background: #10B981; }
     .status-dot.warn { background: #D97706; }
 
-    /* Native-style Segmented 2-tab bar */
     .tabs {
       display: grid;
       grid-template-columns: 1fr 1fr;
@@ -141,7 +139,6 @@
       display: flex;
     }
 
-    /* Section labels */
     .section-group {
       position: relative;
       display: flex;
@@ -161,7 +158,6 @@
       color: #475569;
     }
 
-    /* Clean native-style grouped list cards (single border elevation) */
     .card {
       background: rgba(255, 255, 255, 0.78);
       border-radius: 12px;
@@ -172,7 +168,6 @@
       padding: 10px 13px;
     }
 
-    /* Default model rows */
     .model-row {
       display: flex;
       align-items: center;
@@ -216,7 +211,6 @@
       display: inline-flex;
     }
 
-    /* Triggers */
     .model-trigger, .effort-trigger {
       display: inline-flex;
       align-items: center;
@@ -259,7 +253,6 @@
     .warn-icon { width: 13px; height: 13px; flex-shrink: 0; }
     .caret-icon { width: 12px; height: 12px; color: #64748B; flex-shrink: 0; }
 
-    /* Plain voice readout (no fake clickable pill!) */
     .voice-readout {
       display: inline-flex;
       align-items: center;
@@ -271,7 +264,6 @@
       flex-shrink: 0;
     }
 
-    /* Popovers anchored directly under each trigger */
     .popover {
       position: absolute;
       top: calc(100% + 4px);
@@ -398,7 +390,6 @@
     .pop-tag.warn { color: #92400E; font-weight: 600; }
     .check-icon { width: 13px; height: 13px; color: #0F766E; flex-shrink: 0; }
 
-    /* Provider rows */
     .prov-row {
       display: flex;
       align-items: center;
@@ -499,7 +490,6 @@
       color: #0F172A;
     }
 
-    /* Key Drawer */
     .key-drawer {
       display: none;
       padding: 8px 0 10px;
@@ -546,7 +536,6 @@
     }
     .key-error.show { display: block; }
 
-    /* Badges & Buttons (WCAG AA >= 4.5:1 verified) */
     .badge {
       font-size: 12px;
       font-weight: 600;
@@ -610,7 +599,6 @@
     .btn-link:hover { background: rgba(15, 23, 42, 0.06); }
     .btn-link.muted { color: #475569; font-weight: 500; }
 
-    /* Toggles & Permissions (Tab 2) */
     .card-title { font-size: 12.5px; font-weight: 600; color: #0F172A; }
     .row {
       display: flex;
@@ -707,7 +695,6 @@
       min-width: 0;
     }
 
-    /* Footer */
     .shortcuts {
       flex-shrink: 0;
       display: flex;
@@ -761,7 +748,6 @@
       border-color: rgba(13, 148, 136, 0.45);
     }
 
-    /* First-run onboarding checklist */
     .onboarding-card {
       display: none;
       flex-direction: column;
@@ -1013,14 +999,12 @@
       </div>
     </section>
 
-      <!-- Tab 1: Models & Providers -->
       <section id="tabModels" class="tab-panel active" role="tabpanel" aria-labelledby="tabBtnModels">
         <div class="section-group">
           <div class="section-head">
             <h2 class="section-label" data-i18n="secDefaults">기본값</h2>
           </div>
           <div class="card">
-            <!-- Primary -->
             <div class="model-row">
               <div class="model-row-label">
                 <span class="model-row-title" id="primaryTitle" data-i18n="primaryTitle">기본</span>
@@ -1054,7 +1038,6 @@
               </div>
             </div>
 
-            <!-- Voice (plain text readout or link to key input — zero fake pill) -->
             <div class="model-row">
               <div class="model-row-label">
                 <span class="model-row-title" data-i18n="voiceTitle">음성</span>
@@ -1098,7 +1081,6 @@
         </div>
       </section>
 
-      <!-- Tab 2: General -->
       <section id="tabGeneral" class="tab-panel" role="tabpanel" aria-labelledby="tabBtnGeneral">
         <div class="section-group">
           <div class="section-head">
@@ -1108,9 +1090,9 @@
             <div class="row" style="padding-top: 2px;">
               <div class="row-label-group">
                 <span class="row-label" data-i18n="domLabel">빠른 UI 인식</span>
-                <span class="row-sub" data-i18n="domSub">화면 캡처 대신 웹 구조(ego)와 손쉬운 사용 정보로 빠르게 클릭</span>
+                <span class="row-sub" data-i18n="domSub">macOS 손쉬운 사용 정보로 버튼·입력칸을 이름으로 빠르게 클릭</span>
               </div>
-              <button id="toggleDom" class="switch on" type="button" role="switch" aria-checked="true" aria-label="웹 페이지 빠른 인식"></button>
+              <button id="toggleDom" class="switch on" type="button" role="switch" aria-checked="true" aria-label="빠른 UI 인식"></button>
             </div>
             <div class="row">
               <div class="row-label-group">
@@ -1227,7 +1209,7 @@
           delete: "삭제",
           secBehavior: "동작",
           domLabel: "빠른 UI 인식",
-          domSub: "화면 캡처 대신 웹 구조(ego)와 손쉬운 사용 정보로 빠르게 클릭",
+          domSub: "macOS 손쉬운 사용 정보로 버튼·입력칸을 이름으로 빠르게 클릭",
           inputLockLabel: "작업 중 입력 잠금",
           inputLockSub: "마우스·키보드 차단 (끄면 사용자 조작 시 잠시 대기 후 재개 · Esc×2 중단)",
           awakeLabel: "작업 중 화면 잠금 방지",
@@ -1322,8 +1304,8 @@
           tKeySaved: "음성 키 저장됨",
           tLockOn: "작업 중 입력 잠금 켜짐",
           tLockOff: "작업 중 입력 잠금 꺼짐",
-          tDomOn: "웹 페이지 빠른 인식 켜짐",
-          tDomOff: "웹 페이지 빠른 인식 꺼짐",
+          tDomOn: "빠른 UI 인식 켜짐",
+          tDomOff: "빠른 UI 인식 꺼짐",
           tToggleFail: "설정 변경 실패 (코어 연결 확인)"
         },
         en: {
@@ -1345,7 +1327,7 @@
           delete: "Delete",
           secBehavior: "Behavior",
           domLabel: "Fast UI recognition",
-          domSub: "Uses web DOM (ego) and macOS Accessibility tree for faster clicks",
+          domSub: "Uses macOS Accessibility tree to click buttons and inputs by name",
           inputLockLabel: "Lock input while running",
           inputLockSub: "Blocks mouse & keyboard (off: yields briefly on user input · Esc×2 stops)",
           awakeLabel: "Prevent sleep while running",
@@ -1440,8 +1422,8 @@
           tKeySaved: "Voice key saved",
           tLockOn: "Input lock enabled",
           tLockOff: "Input lock disabled",
-          tDomOn: "Fast web recognition enabled",
-          tDomOff: "Fast web recognition disabled",
+          tDomOn: "Fast UI recognition enabled",
+          tDomOff: "Fast UI recognition disabled",
           tToggleFail: "Failed to update setting (check Core)"
         }
       };
@@ -1945,7 +1927,6 @@
           document.getElementById("actionEffortLabel").textContent = effortLabel(sel.actionEffort || "medium");
         }
 
-        // Voice row (plain readout or direct link to key drawer)
         var liveConnected = isLiveKeyConnected();
         document.getElementById("voiceReadout").style.display = liveConnected ? "inline-flex" : "none";
         document.getElementById("btnGoLiveKey").style.display = liveConnected ? "none" : "inline-flex";
@@ -2200,7 +2181,6 @@
           if (seg) seg.classList.toggle("done", s <= doneCount);
         }
 
-        // Dynamic missing permission list for Step 1
         var missingPerms = [];
         if (!currentState.permAx) missingPerms.push(tr("permAx"));
         if (!currentState.permScreen) missingPerms.push(tr("permScreen"));
@@ -2325,7 +2305,6 @@
 
           applyPermissions(currentState);
           applyUpdateState(currentState.update);
-          // Update voice row & provider list without clobbering open popovers
           renderProviders(false);
         },
         setLanguage: function (lang, pref) {

@@ -678,8 +678,8 @@ export class LiveVoiceController {
         this.setHybridDomEnabled?.(msg.enabled);
         this.emitStatus(
           msg.enabled
-            ? "DOM 고속 모드(Stage 3) 켜짐"
-            : "DOM 고속 모드 꺼짐 (Vision 전용)",
+            ? "빠른 UI 인식 켜짐"
+            : "빠른 UI 인식 꺼짐 (화면 인식 전용)",
         );
         break;
       case "live_task_stop": {

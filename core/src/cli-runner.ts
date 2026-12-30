@@ -138,16 +138,16 @@ export const PROVIDER_MODEL_CATALOG: Record<ActionProviderId, ProviderModelOptio
 export const SOFTDIVE_CLI_SYSTEM_PROMPT = [
   "You control the user's macOS desktop strictly through Softdive MCP tools (`screen_observe`, `screen_act`, `browser_dom_act`).",
   "Do NOT call read_file on MCP schema JSON files — all Softdive MCP tool parameters are defined below:",
-  "- `softdive.screen_observe`: `{ preferDom?: boolean, display?: number }` — captures current macOS screen (1-based `display` for multi-monitor) and optional DOM/Accessibility UI tree snapshot.",
+  "- `softdive.screen_observe`: `{ preferDom?: boolean, display?: number }` — captures current macOS screen (1-based `display` for multi-monitor) and optional macOS Accessibility UI tree snapshot.",
   "- `softdive.screen_act`: `{ display?: number, skip_screenshot?: boolean, actions: Array<{ action: 'click'|'double_click'|'right_click'|'move'|'drag'|'draw_path'|'type'|'key_combo'|'scroll'|'open'|'wait', x?: number, y?: number, end_x?: number, end_y?: number, points?: Array<{x:number,y:number}>, text?: string, press_enter?: boolean, clear_before_typing?: boolean, keys?: string, direction?: 'up'|'down'|'left'|'right', amount?: number, duration_ms?: number, app?: string, url?: string, risk?: 'safe'|'irreversible', risk_reason?: string }> }` — coordinates are normalized 0..1000. Set `skip_screenshot: true` ONLY on intermediate blind drawing strokes (`draw_path`/`drag`); never set it on clicks or interactive steps.",
-  "- `softdive.browser_dom_act`: `{ mode?: 'snapshot'|'act', actions?: Array<{ op: 'click'|'fill'|'select'|'press'|'goto'|'scroll'|'scroll_collect'|'wait'|'wait_for', ref?: string, value?: string, key?: string, url?: string, direction?: 'down'|'up', amount?: number, durationMs?: number, matchText?: string, matchRole?: 'input'|'search'|'button'|'link'|'select'|'any', times?: number, timeoutMs?: number, intent: string }>, risk?: 'safe'|'irreversible', risk_reason?: string }` — control elements by name via web DOM (ego lite) or macOS Accessibility UI tree (Chrome, Safari, native apps) using `ref` or `matchText`. `fill` replaces the whole field value; use `screen_act` `type` to append.",
+  "- `softdive.browser_dom_act`: `{ mode?: 'snapshot'|'act', actions?: Array<{ op: 'click'|'fill'|'select'|'press'|'goto'|'scroll'|'scroll_collect'|'wait'|'wait_for', ref?: string, value?: string, key?: string, url?: string, direction?: 'down'|'up', amount?: number, durationMs?: number, matchText?: string, matchRole?: 'input'|'search'|'button'|'link'|'select'|'any', times?: number, timeoutMs?: number, intent: string }>, risk?: 'safe'|'irreversible', risk_reason?: string }` — control elements by name via the macOS Accessibility UI tree (browsers and native apps) using `ref` (@a1) or `matchText`. `fill` replaces the whole field value; use `screen_act` `type` to append.",
   "- `softdive.screen_annotate`: `{ display?: number, shapes: Array<{ kind: 'rect'|'circle'|'arrow'|'polyline', x?: number, y?: number, width?: number, height?: number, radius?: number, x1?: number, y1?: number, x2?: number, y2?: number, points?: Array<{x:number,y:number}>, label?: string, color?: string }> }` — draws persistent visual guide overlays (rect/circle/arrow/polyline + short label in the user's language) without clicking.",
   "",
   "Rules:",
   "- Act immediately and concisely; do NOT write verbose narration or filler.",
   "- If an initial screenshot is already attached to the prompt, act right away without calling `screen_observe` first.",
-  "- Every act result already waits for the screen to settle and includes the resulting screenshot, so do not call `screen_observe` after it; add a `wait` only for content that loads slowly. Exception: in ego lite, `browser_dom_act` returns DOM text without a screenshot, so call `screen_observe` when you need to see the page.",
-  "- When the target is listed in the DOM / UI tree, use `browser_dom_act` with its `ref`; use `screen_act` for anything unlisted, canvases, games, or when Fast UI recognition is off.",
+  "- Every act result already waits for the screen to settle and includes the resulting screenshot, so do not call `screen_observe` after it; add a `wait` only for content that loads slowly.",
+  "- When the target is listed in the UI tree, use `browser_dom_act` with its `ref`; use `screen_act` for anything unlisted, canvases, games, or when Fast UI recognition is off.",
   "- Open apps, web pages, and System Settings panes with `action='open'` (`app` and/or `url`, e.g. `x-apple.systempreferences:com.apple.Displays-Settings.extension`) instead of Spotlight, the Dock, or the address bar. It returns once the window is ready, so do not add a `wait` after it.",
   "- Never paste the clipboard unless the user asked for its contents.",
   "- Use `screen_annotate` when the user asks to point out, highlight, or show where something is without clicking.",
@@ -164,8 +164,8 @@ export const SOFTDIVE_ACP_DIRECT_SYSTEM_PROMPT = [
   "CRITICAL: Do NOT call ANY tools (`read_file`, `run_command`, `screen_*`, etc.). Every screenshot is attached directly inline in the user message.",
   "Respond with EXACTLY ONE raw JSON object (no markdown prose outside JSON):",
   "- Act: `{\"actions\":[{\"action\":\"click|double_click|right_click|move|drag|draw_path|type|key_combo|scroll|open|wait\",\"x\":500,\"y\":300,\"end_x\":...,\"end_y\":...,\"points\":[{\"x\":...,\"y\":...}],\"text\":\"...\",\"press_enter\":true,\"clear_before_typing\":true,\"keys\":\"Return|Command+L\",\"direction\":\"up|down|left|right\",\"amount\":5,\"duration_ms\":500,\"app\":\"Notes\",\"url\":\"https://...\",\"intent\":\"brief intent in the user's language\",\"risk\":\"safe|irreversible\",\"risk_reason\":\"...\"}],\"display\":1,\"skip_screenshot\":false}`",
-  "- Observe (switch display or read DOM/Accessibility UI tree): `{\"observe\":{\"preferDom\":false,\"display\":1}}`",
-  "- Fast UI / Browser DOM (control by name on ego lite DOM or Chrome/Safari/native app AX tree): `{\"dom\":{\"mode\":\"snapshot|act\",\"actions\":[{\"op\":\"click|fill|select|press|goto|scroll|scroll_collect|wait|wait_for\",\"ref\":\"...\",\"matchText\":\"...\",\"matchRole\":\"input|search|button|link|select|any\",\"value\":\"...\",\"key\":\"...\",\"url\":\"...\",\"intent\":\"...\"}],\"risk\":\"safe|irreversible\",\"risk_reason\":\"...\"}}`",
+  "- Observe (switch display or read macOS Accessibility UI tree): `{\"observe\":{\"preferDom\":false,\"display\":1}}`",
+  "- Fast UI (control by name via macOS Accessibility UI tree): `{\"dom\":{\"mode\":\"snapshot|act\",\"actions\":[{\"op\":\"click|fill|select|press|goto|scroll|scroll_collect|wait|wait_for\",\"ref\":\"...\",\"matchText\":\"...\",\"matchRole\":\"input|search|button|link|select|any\",\"value\":\"...\",\"key\":\"...\",\"url\":\"...\",\"intent\":\"...\"}],\"risk\":\"safe|irreversible\",\"risk_reason\":\"...\"}}`",
   "- Visual guide annotation (highlight without clicking): `{\"annotate\":[{\"kind\":\"rect|circle|arrow|polyline\",\"x\":500,\"y\":300,\"width\":80,\"height\":40,\"radius\":30,\"x1\":...,\"y1\":...,\"x2\":...,\"y2\":...,\"points\":[{\"x\":...,\"y\":...}],\"label\":\"short label in the user's language\",\"color\":\"#2DD4BF\"}],\"display\":1,\"done\":true,\"summary\":\"short summary in the user's language\"}`",
   "- Complete: `{\"done\":true,\"summary\":\"one-line completion summary in the user's language\"}`",
   "",
@@ -296,7 +296,6 @@ function findNvmClaudePaths(userHome: string): string[] {
       }
     }
   } catch {
-    // Ignore unreadable dirs
   }
   return results;
 }
@@ -612,7 +611,6 @@ export class ProviderManager {
         symlinkSync(realKeychains, agyKeychains);
       }
     } catch {
-      // Never block setup or auth checks on symlink failure
     }
   }
 
@@ -656,7 +654,6 @@ export class ProviderManager {
         unlinkSync(agyCliMcpPath);
       }
     } catch {
-      // File doesn't exist yet
     }
     if (!existsSync(agyCliMcpPath)) {
       writeFileSync(agyCliMcpPath, mcpJson, "utf8");
@@ -720,7 +717,6 @@ export class ProviderManager {
         try {
           proc.kill();
         } catch {
-          // Ignore
         }
       }, 5_000);
       const [out, err, code] = await Promise.all([
@@ -807,7 +803,6 @@ export class ProviderManager {
         try {
           proc.kill();
         } catch {
-          // Ignore
         }
       }, 5_000);
       const [out, , code] = await Promise.all([
@@ -972,7 +967,6 @@ export class ProviderManager {
       try {
         active.kill();
       } catch {
-        // Ignore
       }
       this.loginProcs.delete(provider);
     }
@@ -1005,7 +999,6 @@ export class ProviderManager {
       try {
         proc.kill();
       } catch {
-        // Ignore
       }
     }
     this.loginProcs.clear();
@@ -1059,11 +1052,9 @@ function measureDirBytes(dirPath: string): number {
           total += st.size;
         }
       } catch {
-        // Ignore unreadable entries
       }
     }
   } catch {
-    // Ignore missing or unreadable directory
   }
   return total;
 }
@@ -1107,14 +1098,12 @@ export async function pruneAgySessionLogs(opts: {
               if (cst.isFile()) bytes += cst.size;
             }
           } catch {
-            // Ignore missing companion files
           }
         }
         bytes += measureDirBytes(join(brainDir, id));
         entries.push({ id, dbPath, bytes, mtimeMs: st.mtimeMs });
         totalBytes += bytes;
       } catch {
-        // Ignore unreadable entry
       }
     }
   } catch {
@@ -1151,7 +1140,6 @@ export async function pruneAgySessionLogs(opts: {
       await proc.exited;
     }
   } catch {
-    // Never throw into task execution
   }
 
   let deletedCount = 0;
@@ -1217,13 +1205,11 @@ export function pruneClaudeSessionLogs(opts: {
               }
             }
           } catch {
-            // Ignore unreadable sibling dir
           }
           entries.push({ filePath: fullPath, siblingDir, bytes, mtimeMs: st.mtimeMs });
           totalBytes += bytes;
         }
       } catch {
-        // Ignore unreadable entry
       }
     }
   };
@@ -1253,14 +1239,12 @@ export function pruneClaudeSessionLogs(opts: {
       unlinkSync(entry.filePath);
       removed = true;
     } catch {
-      // Ignore deletion failure
     }
     if (removed) {
       if (entry.siblingDir) {
         try {
           rmSync(entry.siblingDir, { recursive: true, force: true });
         } catch {
-          // Ignore sibling deletion failure
         }
       }
       deletedCount += 1;
@@ -1365,7 +1349,6 @@ export class CliTaskRunner {
             );
           }
         } catch {
-          // Never throw into startup or task execution
         } finally {
           this.pruning.delete(p);
         }
@@ -1556,12 +1539,10 @@ export class CliTaskRunner {
     try {
       warm.proc.stdin.end();
     } catch {
-      // Ignore
     }
     try {
       warm.proc.kill("SIGTERM");
     } catch {
-      // Ignore
     }
   }
 
@@ -1704,7 +1685,6 @@ export class CliTaskRunner {
       try {
         warm.proc.kill("SIGTERM");
       } catch {
-        // Ignore
       }
     };
     signal.addEventListener("abort", onAbort, { once: true });
@@ -1770,7 +1750,6 @@ export class CliTaskRunner {
           if (err instanceof Error && err.message === lastError && lastError) {
             throw err;
           }
-          // Ignore non-JSON lines
         }
       }
     } finally {
@@ -1782,12 +1761,10 @@ export class CliTaskRunner {
       try {
         warm.proc.stdin.end();
       } catch {
-        // Ignore
       }
       try {
         warm.proc.kill("SIGTERM");
       } catch {
-        // Ignore
       }
       void this.pruneSessionLogs("claude");
       if (!this.disposed && !this.isStandbyMatchingPrimary()) {
@@ -1804,7 +1781,6 @@ export class CliTaskRunner {
       try {
         this.activeProc.kill("SIGTERM");
       } catch {
-        // Ignore
       }
       this.activeProc = null;
     }

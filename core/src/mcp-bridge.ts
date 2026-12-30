@@ -20,13 +20,13 @@ export const SOFTDIVE_MCP_TOOLS = [
   {
     name: "screen_observe",
     description:
-      "Capture the current macOS screen (and compact browser DOM snapshot if the active app is ego lite). Returns metadata text plus image/jpeg when visual inspection is needed.",
+      "Capture the current macOS screen and optional macOS Accessibility UI tree snapshot. Returns metadata text plus image/jpeg when visual inspection is needed.",
     inputSchema: {
       type: "object",
       properties: {
         preferDom: {
           type: "boolean",
-          description: "If true and the active app is a supported browser, return compact DOM text without an image.",
+          description: "If true and the active app exposes a macOS Accessibility UI tree, return compact UI tree text without an image.",
         },
         display: {
           type: "number",
@@ -113,14 +113,14 @@ export const SOFTDIVE_MCP_TOOLS = [
   {
     name: "browser_dom_act",
     description:
-      "Inspect or operate the active app via structured text (ego lite web DOM, or macOS Accessibility UI tree in Chrome, Safari, and native apps). Supports clicking/filling by `ref` (@e1/@a1) or `matchText`.",
+      "Inspect or operate the active app via the macOS Accessibility UI tree (browsers and native apps). Supports clicking/filling by `ref` (@a1) or `matchText`.",
     inputSchema: {
       type: "object",
       properties: {
         mode: {
           type: "string",
           enum: ["snapshot", "act"],
-          description: "Use 'snapshot' to read current DOM, or 'act' to execute actions.",
+          description: "Use 'snapshot' to read the current UI tree, or 'act' to execute actions.",
         },
         actions: {
           type: "array",
@@ -303,7 +303,6 @@ export async function handleMcpRequest(
   fetchImpl: typeof fetch = fetch,
 ): Promise<JsonRpcResponse | null> {
   const method = req.method ?? "";
-  // Notifications have no id and expect no reply
   if (req.id === undefined) {
     return null;
   }

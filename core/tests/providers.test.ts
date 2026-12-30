@@ -332,7 +332,7 @@ describe("MCP bridge JSON-RPC protocol", () => {
       if (url.endsWith("/mcp/observe")) {
         return Response.json({
           ok: true,
-          activeApp: "ego lite",
+          activeApp: "Google Chrome",
           screenWidth: 1440,
           screenHeight: 900,
           base64Jpeg: "AAAA",
@@ -363,7 +363,7 @@ describe("MCP bridge JSON-RPC protocol", () => {
     );
     const obsContent = (obs?.result as { content: Array<{ type: string; data?: string; mimeType?: string; text?: string }> }).content;
     expect(obsContent.length).toBe(2);
-    expect(obsContent[0].text).toContain("ego lite");
+    expect(obsContent[0].text).toContain("Google Chrome");
     expect(obsContent[1]).toEqual({ type: "image", data: "AAAA", mimeType: "image/jpeg" });
 
     const act = await handleMcpRequest(
@@ -2623,7 +2623,7 @@ for line in sys.stdin:
     expect(seenDurations).toEqual([150, 50, 5000, 500]);
   });
 
-  test("mcpDomAct enforces hybridDomEnabled toggle and routes ego vs Chrome/native AX tree", async () => {
+  test("mcpDomAct enforces hybridDomEnabled toggle and routes browsers to AX tree", async () => {
     const dir = makeTmpDir();
     const config = loadConfig({
       mockMode: false,
@@ -2639,48 +2639,15 @@ for line in sys.stdin:
 
     let hybridEnabled = false;
     let activeApp = "Google Chrome";
-    let domBridgeCalls = 0;
     let axTreeCalls = 0;
     let approvalCalls = 0;
     const executedActions: Array<{ action: string; x?: number; y?: number; text?: string }> = [];
-
-    const fakeDomBridge = {
-      async isAvailable(app: string) {
-        return app.toLowerCase().includes("ego");
-      },
-      async captureSnapshot() {
-        domBridgeCalls += 1;
-        return {
-          url: "https://example.com",
-          title: "Ego Page",
-          textSummary: "Hello ego",
-          elements: [],
-          hasInteractiveCanvas: false,
-        };
-      },
-      async executeBatch(actions: Array<{ op: string; intent: string }>) {
-        domBridgeCalls += 1;
-        return {
-          ok: true,
-          executed: actions.length,
-          total: actions.length,
-          snapshot: {
-            url: "https://example.com",
-            title: "Ego Page",
-            textSummary: "Updated ego",
-            elements: [],
-            hasInteractiveCanvas: false,
-          },
-        };
-      },
-    };
 
     let session!: TaskSession;
     session = new TaskSession({
       config,
       provider: new MockComputerUseProvider(),
       budget,
-      domBridge: fakeDomBridge,
       isHybridDomEnabled: () => hybridEnabled,
       postActionSettleMs: 5,
       send: (msg) => {
@@ -2742,10 +2709,8 @@ for line in sys.stdin:
       },
     });
 
-    // 1. Disabled toggle blocks mcpDomAct and skips AX tree on mcpObserveScreen
     const blocked = await session.mcpDomAct({ mode: "snapshot" });
     expect(blocked.ok).toBe(false);
-    expect(domBridgeCalls).toBe(0);
     expect(axTreeCalls).toBe(0);
 
     const obsDisabled = await session.mcpObserveScreen(false);
@@ -2753,26 +2718,21 @@ for line in sys.stdin:
     expect(obsDisabled.domText).toBeUndefined();
     expect(axTreeCalls).toBe(0);
 
-    // 2. Enabled on Google Chrome attaches [UI Tree] and NEVER calls ego domBridge
     hybridEnabled = true;
     const obsChrome = await session.mcpObserveScreen(false);
     expect(obsChrome.ok).toBe(true);
     expect(obsChrome.domText).toContain("[UI Tree] Google Chrome");
     expect(obsChrome.domText).toContain('@a1 button "검색" (222, 200)');
-    expect(domBridgeCalls).toBe(0);
     expect(axTreeCalls).toBe(1);
 
-    // 3. Name/ref-based click in Chrome hits exact AX element coordinates
     const axClick = await session.mcpDomAct({
       mode: "act",
       actions: [{ op: "click", matchText: "검색", matchRole: "button", intent: "검색 클릭" }],
     });
     expect(axClick.ok).toBe(true);
     expect(axClick.summary).toContain("AX executed 1/1");
-    expect(domBridgeCalls).toBe(0);
     expect(executedActions[0]).toEqual({ action: "click", x: 320, y: 180, text: undefined });
 
-    // 4. Filling a secure_textfield in AX mode triggers Safety Guard approval
     const secureFill = await session.mcpDomAct({
       mode: "act",
       actions: [{ op: "fill", ref: "@a2", value: "secret123", intent: "비밀번호 입력" }],
@@ -2781,13 +2741,12 @@ for line in sys.stdin:
     expect(secureFill.ok).toBe(false);
     expect(executedActions.length).toBe(1);
 
-    // 5. On ego lite, mcpDomAct routes to ego domBridge
-    activeApp = "ego lite";
-    await session.mcpObserveScreen(false);
-    const prevDomCalls = domBridgeCalls;
-    const egoAct = await session.mcpDomAct({ mode: "snapshot" });
-    expect(egoAct.ok).toBe(true);
-    expect(egoAct.domText).toContain("[DOM Snapshot] Ego Page");
-    expect(domBridgeCalls).toBeGreaterThan(prevDomCalls);
+    activeApp = "Safari";
+    const obsSafari = await session.mcpObserveScreen(false);
+    expect(obsSafari.ok).toBe(true);
+    expect(obsSafari.domText).toContain("[UI Tree] Safari");
+    const safariSnap = await session.mcpDomAct({ mode: "snapshot" });
+    expect(safariSnap.ok).toBe(true);
+    expect(safariSnap.domText).toContain("[UI Tree] Safari");
   });
 });

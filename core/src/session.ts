@@ -8,15 +8,7 @@ import {
   type AxTargetResult,
 } from "./ax-target.ts";
 import { BudgetTracker } from "./budget.ts";
-import {
-  computeDomFingerprint,
-  formatDomSnapshotForPrompt,
-  isVisualCanvasPrompt,
-  shouldAutoCreateDomSpace,
-  type DomAction,
-  type DomBridge,
-  type DomMatchRole,
-} from "./dom.ts";
+import type { DomAction, DomMatchRole } from "./dom.ts";
 import {
   SOFTDIVE_ACP_DIRECT_SYSTEM_PROMPT,
   type ActionProviderId,
@@ -31,7 +23,6 @@ import {
 } from "./config.ts";
 import { normalizedToScreen } from "./coordinates.ts";
 import {
-  compactDomHistory,
   compactVisionHistory,
   toPartMediaResolution,
   type ComputerUseProvider,
@@ -416,7 +407,6 @@ export class TaskSession {
   private readonly budget: BudgetTracker;
   private readonly send: (msg: CoreToShellMessage) => void;
   private readonly keepAwake?: KeepAwakeGuard;
-  private readonly domBridge?: DomBridge;
   private readonly isHybridDomEnabled: () => boolean;
   private readonly getUiLanguage: () => "en" | "ko";
   private readonly getActiveActionSelection?: () => ProviderSelection;
@@ -445,7 +435,6 @@ export class TaskSession {
   private cliMcpState: {
     lastFrameHash: string;
     lastCapturedFrameHash: string;
-    lastDomFp: string;
     unchangedCount: number;
     failedCount: number;
     executedActions: string[];
@@ -529,7 +518,6 @@ export class TaskSession {
     budget: BudgetTracker;
     send: (msg: CoreToShellMessage) => void;
     keepAwake?: KeepAwakeGuard;
-    domBridge?: DomBridge;
     isHybridDomEnabled?: () => boolean;
     getUiLanguage?: () => "en" | "ko";
     getActiveActionSelection?: () => ProviderSelection;
@@ -558,7 +546,6 @@ export class TaskSession {
     this.budget = options.budget;
     this.send = options.send;
     this.keepAwake = options.keepAwake;
-    this.domBridge = options.domBridge;
     this.isHybridDomEnabled =
       options.isHybridDomEnabled ?? (() => this.config.hybridDomEnabled);
     this.getUiLanguage = options.getUiLanguage ?? (() => "ko");
@@ -1622,55 +1609,6 @@ export class TaskSession {
         );
       }
 
-      let domHandoffNote = "";
-      if (
-        this.isHybridDomEnabled() &&
-        this.domBridge &&
-        this.provider.nextDomStep &&
-        !isVisualCanvasPrompt(prompt) &&
-        (await this.domBridge.isAvailable(currentShot.activeApp))
-      ) {
-        const domOutcome = await this.runDomFirstLoop(
-          taskId,
-          prompt,
-          currentShot.activeApp,
-        );
-        if (domOutcome.status === "handled") {
-          return;
-        }
-        console.log(
-          `[Softdive] dom-fallback -> vision executed=${domOutcome.executedIntents.length}${domOutcome.reason ? ` reason=${JSON.stringify(domOutcome.reason)}` : ""}`,
-        );
-        // Never reuse warm history from an earlier unrelated task when falling back from DOM
-        this.clearWarmHistory();
-
-        if (domOutcome.executedIntents.length > 0) {
-          currentShot = await this.captureScreenshot();
-          if (this.aborted) {
-            return;
-          }
-          if (!currentShot.base64Jpeg) {
-            throw new Error(
-              "화면 캡처 실패(base64 비어 있음): DOM 폴백 이후 스크린샷을 가져오지 못했습니다.",
-            );
-          }
-          stepsDone += domOutcome.executedIntents.length;
-        }
-
-        const lines: string[] = [];
-        if (domOutcome.executedIntents.length > 0) {
-          lines.push("[이전 DOM 단계에서 이미 실행된 작업 — 중복 실행 금지]");
-          domOutcome.executedIntents.forEach((item, idx) => {
-            lines.push(`${idx + 1}. ${item}`);
-          });
-          lines.push("첨부된 최신 스크린샷은 위 작업 실행 이후 화면입니다. 위 작업을 반복하지 말고 남은 작업만 이어서 완료하세요.");
-        }
-        if (domOutcome.reason) {
-          lines.push(`[Vision 전환 사유] ${domOutcome.reason}`);
-        }
-        domHandoffNote = lines.length > 0 ? `\n\n${lines.join("\n")}` : "";
-      }
-
       const warmImages = countImagesInHistory(this.warmHistory);
       const canReuseWarm =
         this.config.warmSessionTtlMs > 0 &&
@@ -1696,7 +1634,7 @@ export class TaskSession {
         role: "user",
         parts: [
           {
-            text: `사용자 요청: ${prompt}\n현재 활성 앱: ${currentShot.activeApp} (windowId: ${currentShot.windowId})${domHandoffNote}`,
+            text: `사용자 요청: ${prompt}\n현재 활성 앱: ${currentShot.activeApp} (windowId: ${currentShot.windowId})`,
           },
           {
             inlineData: {
@@ -1846,15 +1784,8 @@ export class TaskSession {
           );
         }
 
-        const baseModel = this.router.getCurrentModel();
-        const useFastDomCruise =
-          step >= 2 &&
-          !this.thinkingRouter.isEscalated() &&
-          Boolean(this.config.fastDomModel);
-        const model = useFastDomCruise ? this.config.fastDomModel : baseModel;
-        const stepThinkingLevel = useFastDomCruise
-          ? "MINIMAL"
-          : this.thinkingRouter.getCurrentLevel();
+        const model = this.router.getCurrentModel();
+        const stepThinkingLevel = this.thinkingRouter.getCurrentLevel();
         const stepTimeoutMs = Math.max(
           this.config.stepTimeoutMs,
           defaultStepTimeoutForThinking(stepThinkingLevel),
@@ -2660,553 +2591,6 @@ export class TaskSession {
     }
   }
 
-  private async runDomFirstLoop(
-    taskId: string,
-    prompt: string,
-    activeApp: string,
-  ): Promise<
-    | { status: "handled" }
-    | { status: "fallback"; reason?: string; executedIntents: string[] }
-  > {
-    if (!this.domBridge || !this.provider.nextDomStep) {
-      return { status: "fallback", executedIntents: [] };
-    }
-    let domHistory: Content[] = [];
-    const executedIntents: string[] = [];
-    const appliedDomSteers: string[] = [];
-    let stepsDone = 0;
-    let stepLimit = this.config.maxStepsPerTask;
-    let nextTaskUsdCheckpoint = this.config.maxUsdPerTask;
-    let consecutiveStuckSteps = 0;
-
-    try {
-      let snap;
-      try {
-        snap = await this.domBridge.captureSnapshot({
-          allowAutoCreate: shouldAutoCreateDomSpace(prompt),
-        });
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        console.log(`[Softdive] dom-capture failed, falling back to vision: ${msg}`);
-        return { status: "fallback", reason: `DOM 스냅샷 실패: ${msg}`, executedIntents };
-      }
-
-      const isBlankNavigable =
-        snap.url === "about:blank" ||
-        snap.url.startsWith("chrome://newtab") ||
-        snap.url.startsWith("edge://newtab");
-      if (
-        (snap.hasInteractiveCanvas && snap.elements.length < 3) ||
-        (snap.elements.length === 0 && !isBlankNavigable)
-      ) {
-        console.log(
-          `[Softdive] dom-skip elements=${snap.elements.length} canvas=${snap.hasInteractiveCanvas}`,
-        );
-        return {
-          status: "fallback",
-          reason: snap.hasInteractiveCanvas
-            ? "캔버스 위주 화면"
-            : "조작 가능한 DOM 요소 없음",
-          executedIntents,
-        };
-      }
-
-      let prevDomFp = computeDomFingerprint(snap);
-      domHistory.push({
-        role: "user",
-        parts: [
-          {
-            text: `사용자 요청: ${prompt}\n활성 앱: ${activeApp}\n\n${formatDomSnapshotForPrompt(snap)}`,
-          },
-        ],
-      });
-
-      for (let step = 1; ; step++) {
-        if (this.aborted) {
-          const summary = `즉시 중단되었습니다 (${this.abortReason ?? "menu_stop"}).`;
-          this.send({ type: "overlay_clear" });
-          this.send({
-            type: "task_finished",
-            taskId,
-            status: "stopped",
-            summary,
-            steps: stepsDone,
-            estimatedUsd: this.budget.getTaskUsd(taskId),
-          });
-          this.onTaskEvent?.({ type: "stopped", taskId, summary });
-          return { status: "handled" };
-        }
-
-        if (!this.budget.canSpend()) {
-          const summary = `월 예산 상한($${this.config.limitUsd.toFixed(2)}) 도달로 중단되었습니다.`;
-          this.send({ type: "overlay_clear" });
-          this.send({
-            type: "task_finished",
-            taskId,
-            status: "blocked_budget",
-            summary,
-            steps: stepsDone,
-            estimatedUsd: this.budget.getTaskUsd(taskId),
-          });
-          this.emitStatus(
-            "stopped",
-            this.router.getCurrentModel(),
-            step,
-            "예산 상한 도달로 중단",
-          );
-          this.onTaskEvent?.({ type: "stopped", taskId, summary });
-          return { status: "handled" };
-        }
-
-        const taskUsdBeforeStep = this.budget.getTaskUsd(taskId);
-        if (this.config.maxUsdPerTask > 0 && taskUsdBeforeStep >= nextTaskUsdCheckpoint) {
-          const cpTitle = "작업 계속 진행할까요?";
-          const cpReason = `현재 비용 $${taskUsdBeforeStep.toFixed(2)} (${step - 1}스텝 진행)`;
-          this.emitStatus("waiting_approval", this.router.getCurrentModel(), step, cpReason);
-          const cont = await this.requestApproval(cpTitle, cpReason, "checkpoint_budget");
-          if (this.aborted) continue;
-          if (!cont) {
-            const summary = `사용자 확인으로 작업을 중단했습니다 ($${taskUsdBeforeStep.toFixed(2)}).`;
-            this.send({ type: "overlay_clear" });
-            this.send({
-              type: "task_finished",
-              taskId,
-              status: "stopped",
-              summary,
-              steps: stepsDone,
-              estimatedUsd: taskUsdBeforeStep,
-            });
-            this.emitStatus("stopped", this.router.getCurrentModel(), step, "체크포인트 중단");
-            this.onTaskEvent?.({ type: "stopped", taskId, summary });
-            return { status: "handled" };
-          }
-          nextTaskUsdCheckpoint += this.config.maxUsdPerTask;
-          this.emitStatus("running", this.router.getCurrentModel(), step, "작업 연장됨 - 계속 진행 중...");
-        }
-
-        if (step > stepLimit) {
-          const cpTitle = "작업 계속 진행할까요?";
-          const cpReason = `${step - 1}스텝 도달 (현재 $${taskUsdBeforeStep.toFixed(2)})`;
-          this.emitStatus("waiting_approval", this.router.getCurrentModel(), step, cpReason);
-          const cont = await this.requestApproval(cpTitle, cpReason, "checkpoint_steps");
-          if (this.aborted) continue;
-          if (!cont) {
-            const summary = `사용자 확인으로 작업을 중단했습니다 (${step - 1}스텝).`;
-            this.send({ type: "overlay_clear" });
-            this.send({
-              type: "task_finished",
-              taskId,
-              status: "stopped",
-              summary,
-              steps: stepsDone,
-              estimatedUsd: taskUsdBeforeStep,
-            });
-            this.emitStatus("stopped", this.router.getCurrentModel(), step, "체크포인트 중단");
-            this.onTaskEvent?.({ type: "stopped", taskId, summary });
-            return { status: "handled" };
-          }
-          stepLimit += this.config.maxStepsPerTask;
-          this.emitStatus("running", this.router.getCurrentModel(), step, "스텝 연장됨 - 계속 진행 중...");
-        }
-
-        if (
-          this.config.maxConsecutiveStuckSteps > 0 &&
-          consecutiveStuckSteps >= this.config.maxConsecutiveStuckSteps
-        ) {
-          const cpTitle = "화면 변화가 없습니다. 계속할까요?";
-          const cpReason = `${consecutiveStuckSteps}턴 연속 DOM 동일`;
-          this.emitStatus("waiting_approval", this.router.getCurrentModel(), step, cpReason);
-          const cont = await this.requestApproval(cpTitle, cpReason, "checkpoint_stuck");
-          if (this.aborted) continue;
-          if (!cont) {
-            const summary = `${consecutiveStuckSteps}턴 연속 정체로 작업을 중단했습니다.`;
-            this.send({ type: "overlay_clear" });
-            this.send({
-              type: "task_finished",
-              taskId,
-              status: "stopped",
-              summary,
-              steps: stepsDone,
-              estimatedUsd: taskUsdBeforeStep,
-            });
-            this.emitStatus("stopped", this.router.getCurrentModel(), step, "정체 확인으로 중단");
-            this.onTaskEvent?.({ type: "stopped", taskId, summary });
-            return { status: "handled" };
-          }
-          consecutiveStuckSteps = 0;
-          this.emitStatus("running", this.router.getCurrentModel(), step, "계속 시도 중...");
-        }
-
-        let steeredDomThisStep = false;
-        if (this.pendingSteering.length > 0) {
-          steeredDomThisStep = true;
-          consecutiveStuckSteps = 0;
-          const instructions = this.pendingSteering.splice(0, this.pendingSteering.length);
-          appliedDomSteers.push(...instructions);
-          domHistory.push({
-            role: "user",
-            parts: [{ text: `[사용자 실시간 수정 지시]\n${instructions.join("\n")}` }],
-          });
-          const prevLvl = this.thinkingRouter.getCurrentLevel();
-          const nextLvl = this.thinkingRouter.escalateNow("user_steer");
-          if (nextLvl !== prevLvl) {
-            console.log(
-              `[Softdive] thinking-shift step=${step} ${prevLvl} -> ${nextLvl} reason=user_steer`,
-            );
-          }
-        }
-
-        const compactedDom = compactDomHistory(domHistory, {
-          maxSnapshots: this.config.maxDomSnapshotsInContext,
-          keepSnapshots: this.config.pruneKeepDomSnapshots,
-          prompt,
-          step,
-          executedIntents,
-          steerNotes: appliedDomSteers,
-        });
-        if (compactedDom.compacted) {
-          const prevTurns = domHistory.length;
-          domHistory = compactedDom.history;
-          console.log(
-            `[Softdive] epoch-compact mode=dom step=${step} snaps=${compactedDom.beforeSnapshots}->${compactedDom.afterSnapshots} turns=${prevTurns}->${domHistory.length}`,
-          );
-        }
-
-        const baseModel = this.router.getCurrentModel();
-        const useFastDomCruise =
-          step >= 2 &&
-          !this.thinkingRouter.isEscalated() &&
-          Boolean(this.config.fastDomModel);
-        const model = useFastDomCruise ? this.config.fastDomModel : baseModel;
-        const stepThinkingLevel = useFastDomCruise
-          ? "MINIMAL"
-          : this.thinkingRouter.getCurrentLevel();
-        const stepTimeoutMs = Math.max(
-          this.config.stepTimeoutMs,
-          defaultStepTimeoutForThinking(stepThinkingLevel),
-        );
-        const stepStart = performance.now();
-        this.emitStatus(
-          "running",
-          model,
-          step,
-          `${shortModelName(model)} DOM 분석 중... (step ${step})`,
-        );
-
-        const apiStart = performance.now();
-        const stepOut = await this.provider.nextDomStep({
-          taskId,
-          model,
-          prompt,
-          step,
-          activeApp,
-          history: domHistory,
-          thinkingLevel: stepThinkingLevel,
-          timeoutMs: stepTimeoutMs,
-        });
-        const apiMs = Math.round(performance.now() - apiStart);
-        const usageRes = this.budget.recordUsage(taskId, model, stepOut.usage);
-        if (this.aborted) continue;
-
-        if (stepOut.actions.some((a) => a.name === "fallback_to_vision")) {
-          const fb = stepOut.actions.find((a) => a.name === "fallback_to_vision");
-          const fbReason =
-            typeof fb?.args?.reason === "string" ? fb.args.reason : "";
-          console.log(
-            `[Softdive] dom-step=${step} model=${shortModelName(model)} action=fallback_to_vision reason=${JSON.stringify(fbReason)} cost=$${usageRes.stepUsd.toFixed(4)}`,
-          );
-          return { status: "fallback", reason: fbReason || undefined, executedIntents };
-        }
-
-        if (stepOut.actions.length === 0) {
-          this.send({ type: "overlay_clear" });
-          const summary = stepOut.finalText ?? "OK";
-          console.log(
-            `[Softdive] dom-step=${step} model=${shortModelName(model)} thinking=${stepThinkingLevel} done in=${stepOut.usage.promptTokens} cached=${stepOut.usage.cachedTokens}(${formatCachePct(stepOut.usage.promptTokens, stepOut.usage.cachedTokens)}) out=${stepOut.usage.outputTokens} think=${stepOut.usage.thinkingTokens} api=${apiMs}ms cost=$${usageRes.stepUsd.toFixed(4)}`,
-          );
-          this.send({
-            type: "task_finished",
-            taskId,
-            status: "completed",
-            summary,
-            steps: stepsDone,
-            estimatedUsd: this.budget.getTaskUsd(taskId),
-          });
-          this.emitStatus("idle", model, step, "작업 완료 (DOM)");
-          this.onTaskEvent?.({ type: "finished", taskId, summary });
-          return { status: "handled" };
-        }
-
-        if (stepOut.modelContent) {
-          domHistory.push(stepOut.modelContent);
-        } else {
-          domHistory.push({
-            role: "model",
-            parts: stepOut.actions.map((a) => ({
-              functionCall: { id: a.id, name: a.name, args: a.args },
-            })),
-          });
-        }
-
-        const responseParts: Part[] = [];
-        for (const planned of stepOut.actions) {
-          if (planned.name !== "dom_act_batch") {
-            responseParts.push({
-              functionResponse: {
-                id: planned.id,
-                name: planned.name,
-                response: { error: `unsupported_dom_tool:${planned.name}` },
-              },
-            });
-            continue;
-          }
-
-          const rawActions = Array.isArray(planned.args?.actions)
-            ? (planned.args.actions as Array<Record<string, unknown>>)
-            : [];
-          const actionsToRun: DomAction[] = [];
-
-          for (const raw of rawActions.slice(0, 12)) {
-            const op = raw.op;
-            if (
-              op !== "click" &&
-              op !== "fill" &&
-              op !== "select" &&
-              op !== "press" &&
-              op !== "goto" &&
-              op !== "scroll" &&
-              op !== "scroll_collect" &&
-              op !== "wait" &&
-              op !== "wait_for"
-            ) {
-              continue;
-            }
-            const ref = typeof raw.ref === "string" ? raw.ref.trim() : undefined;
-            const value = typeof raw.value === "string" ? raw.value : undefined;
-            const key = typeof raw.key === "string" ? raw.key : undefined;
-            const url = typeof raw.url === "string" ? raw.url.trim() : undefined;
-            const direction =
-              raw.direction === "up" || raw.direction === "down"
-                ? raw.direction
-                : undefined;
-            const amount = typeof raw.amount === "number" ? raw.amount : undefined;
-            const durationMs =
-              typeof raw.duration_ms === "number" ? raw.duration_ms : undefined;
-            const matchText =
-              typeof raw.match_text === "string" && raw.match_text.trim().length > 0
-                ? raw.match_text.trim()
-                : undefined;
-            const rawRole = typeof raw.match_role === "string" ? raw.match_role.trim().toLowerCase() : "";
-            const matchRole: DomMatchRole | undefined =
-              rawRole === "input" ||
-              rawRole === "search" ||
-              rawRole === "button" ||
-              rawRole === "link" ||
-              rawRole === "select" ||
-              rawRole === "any"
-                ? rawRole
-                : undefined;
-            const times = typeof raw.times === "number" ? raw.times : undefined;
-            const timeoutMs =
-              typeof raw.timeout_ms === "number" ? raw.timeout_ms : undefined;
-            const targetEl = ref ? snap.elements.find((e) => e.ref === ref) : undefined;
-            const risk = raw.risk === "irreversible" ? "irreversible" : "none";
-            const riskReason =
-              typeof raw.risk_reason === "string" && raw.risk_reason.trim().length > 0
-                ? raw.risk_reason.trim()
-                : undefined;
-            const intent =
-              typeof raw.intent === "string" && raw.intent.trim().length > 0
-                ? raw.intent.trim()
-                : (riskReason ??
-                  (targetEl?.text
-                    ? `${op}: ${targetEl.text}`
-                    : `${op} ${url ?? matchText ?? ref ?? ""}`.trim()));
-            const safety = evaluateActionSafety(
-              `dom_${op}`,
-              {
-                intent,
-                value,
-                url,
-                risk,
-                risk_reason: riskReason,
-              },
-              undefined,
-              {
-                domElementType: targetEl?.type,
-                currentUrl: snap.url,
-                protectedDomains: this.config.protectedDomains,
-              },
-            );
-            if (safety.requiresApproval) {
-              if (actionsToRun.length > 0) {
-                const preRes = await this.domBridge.executeBatch(actionsToRun);
-                for (const a of actionsToRun.slice(0, preRes.executed)) {
-                  executedIntents.push(a.intent);
-                }
-                stepsDone += preRes.executed;
-                snap = preRes.snapshot;
-                actionsToRun.length = 0;
-                if (!preRes.ok) {
-                  responseParts.push({
-                    functionResponse: {
-                      id: planned.id,
-                      name: planned.name,
-                      response: {
-                        output: "partial",
-                        executed: preRes.executed,
-                        total: rawActions.length,
-                        error: preRes.error,
-                        snapshot: formatDomSnapshotForPrompt(snap),
-                      },
-                    },
-                  });
-                  break;
-                }
-              }
-
-              this.emitStatus(
-                "waiting_approval",
-                model,
-                step,
-                `사용자 승인 대기: ${safety.reason}`,
-              );
-              const approved = await this.requestApproval(
-                intent,
-                safety.reason ?? "민감 작업 확인",
-                `dom_${op}${targetEl?.text ? `: "${targetEl.text}"` : value ? `: "${value}"` : ""}`,
-              );
-              if (this.aborted) {
-                return { status: "handled" };
-              }
-              if (!approved) {
-                const summary = `사용자 거부로 '${intent}' 작업을 중단했습니다.`;
-                this.send({ type: "overlay_clear" });
-                this.send({
-                  type: "task_finished",
-                  taskId,
-                  status: "stopped",
-                  summary,
-                  steps: stepsDone,
-                  estimatedUsd: this.budget.getTaskUsd(taskId),
-                });
-                this.emitStatus("stopped", model, step, "사용자 거부로 중단");
-                this.onTaskEvent?.({ type: "stopped", taskId, summary });
-                return { status: "handled" };
-              }
-              this.emitStatus("running", model, step, "승인됨 - DOM 작업 실행 중...");
-            }
-
-            actionsToRun.push({
-              op,
-              ref,
-              value,
-              key,
-              url,
-              direction,
-              amount,
-              durationMs,
-              matchText,
-              matchRole,
-              times,
-              timeoutMs,
-              intent,
-            });
-          }
-
-          if (responseParts.length > 0) continue;
-
-          const actStart = performance.now();
-          let batchRes;
-          try {
-            batchRes = await this.domBridge.executeBatch(actionsToRun);
-          } catch (err) {
-            const msg = err instanceof Error ? err.message : String(err);
-            console.log(`[Softdive] dom-exec failed, falling back to vision: ${msg}`);
-            return { status: "fallback", reason: `DOM 실행 실패: ${msg}`, executedIntents };
-          }
-          for (const a of actionsToRun.slice(0, batchRes.executed)) {
-            executedIntents.push(a.intent);
-          }
-          const actMs = Math.round(performance.now() - actStart);
-          stepsDone += batchRes.executed;
-          snap = batchRes.snapshot;
-
-          const stepMs = Math.round(performance.now() - stepStart);
-          console.log(
-            `[Softdive] dom-step=${step} model=${shortModelName(model)} thinking=${stepThinkingLevel} batch=${batchRes.executed}/${actionsToRun.length}${batchRes.error ? ` err=${batchRes.error}` : ""} in=${stepOut.usage.promptTokens} cached=${stepOut.usage.cachedTokens}(${formatCachePct(stepOut.usage.promptTokens, stepOut.usage.cachedTokens)}) out=${stepOut.usage.outputTokens} think=${stepOut.usage.thinkingTokens} api=${apiMs}ms act=${actMs}ms total=${stepMs}ms cost=$${usageRes.stepUsd.toFixed(4)}`,
-          );
-
-          const nextDomFp = computeDomFingerprint(snap);
-          const domChanged = batchRes.ok && nextDomFp !== prevDomFp;
-          if (domChanged || steeredDomThisStep) {
-            consecutiveStuckSteps = 0;
-          } else {
-            consecutiveStuckSteps += 1;
-          }
-          prevDomFp = nextDomFp;
-          const thinkingUpdate = this.thinkingRouter.update({
-            frameChanged: domChanged,
-            axMismatch: false,
-            batchStoppedEarly: !batchRes.ok,
-          });
-          if (thinkingUpdate.changed) {
-            console.log(
-              `[Softdive] thinking-shift step=${step} ${stepThinkingLevel} -> ${thinkingUpdate.level} reason=${thinkingUpdate.reason}`,
-            );
-          }
-
-          responseParts.push({
-            functionResponse: {
-              id: planned.id,
-              name: planned.name,
-              response: {
-                output: batchRes.ok ? "ok" : "partial",
-                executed: batchRes.executed,
-                total: actionsToRun.length,
-                ...(batchRes.failedStepIndex !== undefined
-                  ? { failedStepIndex: batchRes.failedStepIndex }
-                  : {}),
-                ...(batchRes.error ? { error: batchRes.error } : {}),
-                ...(batchRes.collectedText
-                  ? { collectedText: batchRes.collectedText }
-                  : {}),
-                snapshot: formatDomSnapshotForPrompt(snap),
-              },
-            },
-          });
-        }
-
-        if (responseParts.length > 0) {
-          domHistory.push({ role: "user", parts: responseParts });
-        }
-      }
-
-      const maxSummary = `작업이 종료되었습니다.`;
-      this.send({ type: "overlay_clear" });
-      this.send({
-        type: "task_finished",
-        taskId,
-        status: "completed",
-        summary: maxSummary,
-        steps: stepsDone,
-        estimatedUsd: this.budget.getTaskUsd(taskId),
-      });
-      this.emitStatus("idle", this.router.getCurrentModel(), stepsDone, "준비 완료");
-      this.recordRecentTask({
-        taskId,
-        prompt,
-        actions: [],
-        result: maxSummary,
-        status: "completed",
-      });
-      this.onTaskEvent?.({ type: "finished", taskId, summary: maxSummary });
-      return { status: "handled" };
-    } finally {
-      await this.domBridge.releaseControl?.();
-    }
-  }
-
   private async startExternalCliTask(
     taskId: string,
     prompt: string,
@@ -3225,7 +2609,6 @@ export class TaskSession {
     const mcpState: NonNullable<TaskSession["cliMcpState"]> = {
       lastFrameHash: "",
       lastCapturedFrameHash: "",
-      lastDomFp: "",
       unchangedCount: 0,
       failedCount: 0,
       executedActions: [] as string[],
@@ -3496,7 +2879,7 @@ export class TaskSession {
           initialScreenMeta = `\n[초기 화면 첨부됨: ${formatDisplayMeta(initialShot.activeApp)}] — 첫 화면이 이미 첨부되어 있으므로 screen_observe 없이 바로 조작할 수 있습니다.`;
           if (!this.isHybridDomEnabled()) {
             initialScreenMeta += "\n[빠른 UI 인식 꺼짐] browser_dom_act 는 사용할 수 없습니다. screen_act 만 사용하세요.";
-          } else if (!(await this.domBridge?.isAvailable(initialShot.activeApp))) {
+          } else {
             const tree = await this.captureAxTree();
             if (tree.available && tree.elements.length > 0) {
               initialScreenMeta += `\n${this.presentAxTree(tree)}`;
@@ -3639,7 +3022,6 @@ export class TaskSession {
         this.resetUserInputYield();
       }
       this.keepAwake?.release(`task:${taskId}`);
-      await this.domBridge?.releaseControl?.().catch(() => {});
     }
   }
 
@@ -3779,39 +3161,19 @@ export class TaskSession {
         };
         let domText: string | undefined;
         if (this.isHybridDomEnabled()) {
-          if (this.domBridge && (await this.domBridge.isAvailable(shot.activeApp))) {
-            try {
-              const snap = await this.domBridge.captureSnapshot({ allowAutoCreate: false });
-              domText = formatDomSnapshotForPrompt(snap);
-              if (preferDom && !snap.hasInteractiveCanvas) {
-                return {
-                  ok: true,
-                  activeApp: shot.activeApp,
-                  screenWidth: shot.screenWidth,
-                  screenHeight: shot.screenHeight,
-                  ...displayMeta,
-                  domText,
-                  steeringNote: this.drainPendingSteeringNote(),
-                };
-              }
-            } catch {
-              // Fall back to screenshot cleanly
-            }
-          } else {
-            const axTree = await this.captureAxTree();
-            if (axTree.available && axTree.elements.length > 0) {
-              domText = this.presentAxTree(axTree);
-              if (preferDom && axTree.elements.length >= 3) {
-                return {
-                  ok: true,
-                  activeApp: shot.activeApp,
-                  screenWidth: shot.screenWidth,
-                  screenHeight: shot.screenHeight,
-                  ...displayMeta,
-                  domText,
-                  steeringNote: this.drainPendingSteeringNote(),
-                };
-              }
+          const axTree = await this.captureAxTree();
+          if (axTree.available && axTree.elements.length > 0) {
+            domText = this.presentAxTree(axTree);
+            if (preferDom && axTree.elements.length >= 3) {
+              return {
+                ok: true,
+                activeApp: shot.activeApp,
+                screenWidth: shot.screenWidth,
+                screenHeight: shot.screenHeight,
+                ...displayMeta,
+                domText,
+                steeringNote: this.drainPendingSteeringNote(),
+              };
             }
           }
         }
@@ -4448,9 +3810,6 @@ export class TaskSession {
           ? "act"
           : "snapshot";
 
-        const useEgoDom = Boolean(
-          this.domBridge && (await this.domBridge.isAvailable(await this.frontmostAppName())),
-        );
         const guard = (opts.actions ?? [])
           .map((a) =>
             evaluateActionSafety(a.op, { value: a.value, key: a.key }, undefined, {
@@ -4462,143 +3821,12 @@ export class TaskSession {
         const risk = guard ? "irreversible" : opts.risk;
         const riskReason = opts.riskReason?.trim() || guard?.reason;
 
-        if (!useEgoDom) {
-          return await this.executeAxDomAct({
-            mode,
-            actions: opts.actions,
-            risk,
-            riskReason,
-          });
-        }
-
-        if (mode === "snapshot") {
-          if (this.activeTaskId !== null && !this.aborted) {
-            this.emitStatus(
-              "running",
-              this.router.getCurrentModel(),
-              this.cliMcpState?.executedActions.length ?? 0,
-              this.t("Reading web page", "웹 페이지 읽는 중"),
-            );
-          }
-          const snap = await this.domBridge!.captureSnapshot({ allowAutoCreate: false });
-          return {
-            ok: true,
-            summary: `DOM snapshot: ${snap.title || snap.url}`,
-            domText: formatDomSnapshotForPrompt(snap),
-            steeringNote: this.drainPendingSteeringNote(),
-          };
-        }
-        if (this.pendingSteering.length > 0) {
-          const snap = await this.domBridge!.captureSnapshot({ allowAutoCreate: false });
-          return {
-            ok: true,
-            summary: "Skipped stale DOM batch for new user instruction",
-            domText: formatDomSnapshotForPrompt(snap),
-            steeringNote: this.drainPendingSteeringNote(),
-          };
-        }
-        if (risk === "irreversible") {
-          const reason = riskReason || this.t("Confirm sensitive browser action", "민감 브라우저 작업 확인");
-          this.emitStatus("waiting_approval", this.router.getCurrentModel(), 0, reason);
-          const approved = await this.requestApproval(
-            opts.actions![0]?.intent || "브라우저 작업",
-            reason,
-            `dom_act (${opts.actions!.length})`,
-          );
-          if (!approved) {
-            if (this.cliMcpState?.steeredApproval || this.pendingSteering.length > 0) {
-              if (this.cliMcpState) this.cliMcpState.steeredApproval = false;
-              const snap = await this.domBridge!.captureSnapshot({ allowAutoCreate: false });
-              return {
-                ok: true,
-                summary: "Previous DOM approval cancelled by new user instruction",
-                domText: formatDomSnapshotForPrompt(snap),
-                steeringNote: this.drainPendingSteeringNote(),
-              };
-            }
-            return {
-              ok: false,
-              error: `User denied action (${reason})`,
-            };
-          }
-          if (!this.aborted && this.pendingSteering.length === 0) {
-            this.emitStatus(
-              "running",
-              this.router.getCurrentModel(),
-              0,
-              this.t("Approved — continuing", "승인됨 - 계속 진행 중"),
-            );
-          }
-        }
-        if (this.pendingSteering.length > 0) {
-          const snap = await this.domBridge!.captureSnapshot({ allowAutoCreate: false });
-          return {
-            ok: true,
-            summary: "Skipped stale DOM batch for new user instruction",
-            domText: formatDomSnapshotForPrompt(snap),
-            steeringNote: this.drainPendingSteeringNote(),
-          };
-        }
-        if (this.userYieldOccurredSinceLastCapture || Date.now() < this.userYieldUntil) {
-          await this.waitForUserInputYield();
-          if (this.aborted) {
-            return { ok: false, error: `Aborted (${this.abortReason ?? "menu_stop"})` };
-          }
-          this.userYieldOccurredSinceLastCapture = false;
-          const snap = await this.domBridge!.captureSnapshot({ allowAutoCreate: false });
-          return {
-            ok: true,
-            summary: "Yielded to user input; inspect fresh DOM snapshot and continue remaining work.",
-            domText: formatDomSnapshotForPrompt(snap),
-            steeringNote: this.drainPendingSteeringNote(),
-          };
-        }
-        if (this.activeTaskId !== null && !this.aborted) {
-          const firstIntent = opts.actions![0]?.intent?.trim();
-          this.emitStatus(
-            "running",
-            this.router.getCurrentModel(),
-            this.cliMcpState?.executedActions.length ?? 0,
-            firstIntent ? truncateInline(firstIntent, 44) : this.t("Updating web page", "웹 페이지 조작 중"),
-          );
-        }
-        const res = await this.domBridge!.executeBatch(opts.actions!);
-        let recoveryHint = "";
-        if (this.cliMcpState) {
-          const fp = computeDomFingerprint(res.snapshot);
-          if (res.ok) {
-            this.cliMcpState.failedCount = 0;
-            this.cliMcpState.executedActions.push(
-              opts.actions!.map((a) => a.intent || a.op).join(", "),
-            );
-            if (this.cliMcpState.lastDomFp === fp) {
-              this.cliMcpState.unchangedCount += 1;
-              if (this.cliMcpState.unchangedCount >= 2) {
-                this.cliMcpState.unchangedCount = 0;
-                recoveryHint =
-                  " (Hint: DOM unchanged for 2 consecutive batches; re-check refs or try screen_observe/screen_act.)";
-              }
-            } else {
-              this.cliMcpState.lastDomFp = fp;
-              this.cliMcpState.unchangedCount = 0;
-            }
-          } else {
-            this.cliMcpState.failedCount += 1;
-            if (this.cliMcpState.failedCount >= 2) {
-              this.cliMcpState.failedCount = 0;
-              recoveryHint =
-                " (Hint: DOM action failed twice; try a fresh snapshot or screen_act fallback.)";
-            }
-          }
-        }
-        return {
-          ok: res.ok,
-          error: res.error,
-          summary: `${res.ok ? `DOM executed ${res.executed}/${res.total}` : `DOM partial ${res.executed}/${res.total}: ${res.error ?? ""}`}${recoveryHint}`,
-          collectedText: res.collectedText,
-          domText: formatDomSnapshotForPrompt(res.snapshot),
-          steeringNote: this.drainPendingSteeringNote(),
-        };
+        return await this.executeAxDomAct({
+          mode,
+          actions: opts.actions,
+          risk,
+          riskReason,
+        });
       } catch (err) {
         return {
           ok: false,

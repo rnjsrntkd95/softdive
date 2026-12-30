@@ -55,42 +55,10 @@ export interface ProviderStepOutput {
   modelContent?: Content;
 }
 
-export interface DomStepInput {
-  taskId: string;
-  model: string;
-  prompt: string;
-  step: number;
-  activeApp: string;
-  history: Content[];
-  thinkingLevel?: ThinkingLevelSetting;
-  timeoutMs?: number;
-}
-
 export interface ComputerUseProvider {
   nextStep(input: ProviderStepInput): Promise<ProviderStepOutput>;
-  nextDomStep?(input: DomStepInput): Promise<ProviderStepOutput>;
 }
 
-/**
- * Concise system instruction for Stage 3 DOM Text-First Hybrid mode.
- */
-export const SOFTDIVE_DOM_SYSTEM_INSTRUCTION = `You are Softdive, a calm, safe, fast, accurate browser assistant operating in Plan-and-Execute DOM mode.
-- Inspect the \`[DOM Snapshot]\` text and \`@eN\` interactive element refs.
-- Supported ops in \`dom_act_batch\`: \`goto(url)\`, \`wait_for(match_role, match_text, timeout_ms)\`, \`click(ref | match_role | match_text)\`, \`fill(ref | match_role | match_text, value)\`, \`select(ref | match_text, value)\`, \`press(key)\`, \`scroll(direction, amount)\`, \`scroll_collect(times, amount, direction)\`, \`wait(duration_ms)\`.
-- Plan-and-Execute: chain cross-page workflows in ONE \`dom_act_batch\` whenever deterministic (0ms pause between steps!). Example: \`goto("https://site.com")\` -> \`wait_for(match_role="search")\` -> \`fill(match_role="search", value="query")\` -> \`press("Enter")\` -> \`scroll_collect(times=2)\`. If a direct search URL is obvious (e.g., \`https://www.threads.com/search?q=...\`), \`goto\` + \`wait_for\` + \`scroll_collect\` finishes in 1 batch!
-- Use \`scroll_collect\` instead of multiple separate \`scroll\` turns to gather feed/article text smoothly in one round. Avoid standalone \`wait\` turns.
-- If a batch stops early (\`blocked_by_modal\`, \`wait_for_timeout\`, \`element_not_found\`), inspect the returned fresh snapshot and recover cleanly. For \`<select>\`, pass option \`value\` or visible \`label\`.
-- Strictly evaluate multi-condition filters (exclude trap rows), double-check sums and branch thresholds (< vs <=). Never finish until every requested row, input value, select option, and checklist badge (\`PASS\`) is satisfied.
-- If a login wall or CAPTCHA blocks progress, stop immediately and report it without bypassing.
-- If a task requires drawing, visual canvas interaction, or targets missing from DOM, call \`fallback_to_vision\`.
-- For irreversible actions (payments/checkout, permanent deletion, final submission, publishing/sending to external people, security/permission changes), set \`risk: "irreversible"\` with a short Korean \`risk_reason\` — Softdive's Safety Guard pauses for user confirmation automatically. Leave \`risk: "none"\` (or omit) for read-only browsing, viewing history, filtering, and reversible edits.
-- Self-check: if the same failure or blocker repeats with no real progress, stop and report the reason concisely instead of repeating futile actions.
-- Silent output: do NOT write prose, explanations, or step commentary. For action-only tasks, finish with \`OK\` only. Write a concise Korean answer (1-2 sentences, <=80 chars) ONLY if the user explicitly asked a question or requested information/summary.`;
-
-/**
- * Concise, deterministic system instruction tuned for low cold-start tokens
- * while preserving batching, precision, reasoning, and verification quality.
- */
 export const SOFTDIVE_SYSTEM_INSTRUCTION = `You are Softdive, a calm, safe, fast, accurate macOS desktop assistant.
 - Batching: prefer \`run_action_batch\` whenever 2+ consecutive actions are deterministic and targets stay fixed (pack 4-12 actions for games, forms, scrolling, spreadsheet cells, or Command+L/URL/Return). Do NOT batch subsequent clicks if a click reflows/shifts table columns, and do NOT bundle native \`<select>\` dropdown option selection or the final Submit click into the same batch as earlier edits.
 - Speed: avoid standalone \`wait\` turns — Softdive auto-settles after Enter/navigation. Act decisively in batches for fluid motion.
@@ -101,13 +69,6 @@ export const SOFTDIVE_SYSTEM_INSTRUCTION = `You are Softdive, a calm, safe, fast
 - Self-check: if the same failure or blocker repeats with no real progress, stop and report the reason concisely instead of repeating futile actions.
 - Silent output: do NOT write prose, explanations, or step commentary. For action-only tasks, finish with \`OK\` only. Write a concise Korean answer (1-2 sentences, <=80 chars) ONLY if the user explicitly asked a question or requested information/summary.`;
 
-/**
- * Prefix-cache-friendly screenshot pruner.
- * - Keeps `history` completely untouched while image count <= `maxImages`
- *   so Gemini's implicit prefix cache hits across turns.
- * - When image count exceeds `maxImages`, compacts down to `keepAfterPrune`
- *   (defaults to `maxImages` for backward compatibility).
- */
 export function pruneOldScreenshots(
   history: Content[],
   maxImages: number,
@@ -149,7 +110,6 @@ export function pruneOldScreenshots(
   const dropCount = locations.length - keep;
   const toDrop = locations.slice(0, dropCount);
 
-  // Clone only what we need to mutate
   const cloned: Content[] = history.map((c) => ({
     ...c,
     parts: (c.parts ?? []).map((p) => {
@@ -166,7 +126,6 @@ export function pruneOldScreenshots(
     }),
   }));
 
-  // Track indices to splice/replace cleanly from back to front
   for (let i = toDrop.length - 1; i >= 0; i--) {
     const loc = toDrop[i];
     const parts = cloned[loc.contentIdx].parts!;
@@ -272,84 +231,6 @@ export function compactVisionHistory(
     compacted: true,
     beforeImages,
     afterImages,
-  };
-}
-
-export function compactDomHistory(
-  domHistory: Content[],
-  options: {
-    maxSnapshots: number;
-    keepSnapshots: number;
-    prompt: string;
-    step: number;
-    executedIntents: string[];
-    steerNotes: string[];
-  },
-): {
-  history: Content[];
-  compacted: boolean;
-  beforeSnapshots: number;
-  afterSnapshots: number;
-} {
-  const userIndices: number[] = [];
-  for (let i = 0; i < domHistory.length; i++) {
-    if (domHistory[i]?.role === "user") userIndices.push(i);
-  }
-  const beforeSnapshots = userIndices.length;
-  const limit = Math.max(2, options.maxSnapshots);
-  if (beforeSnapshots <= limit) {
-    return {
-      history: domHistory,
-      compacted: false,
-      beforeSnapshots,
-      afterSnapshots: beforeSnapshots,
-    };
-  }
-
-  const keep = Math.max(1, Math.min(limit, options.keepSnapshots));
-  let cutoffIdx = userIndices[Math.max(0, beforeSnapshots - keep)] ?? 0;
-
-  if (
-    cutoffIdx > 0 &&
-    domHistory[cutoffIdx]?.role === "user" &&
-    (domHistory[cutoffIdx]?.parts ?? []).some((p) => Boolean(p.functionResponse)) &&
-    domHistory[cutoffIdx - 1]?.role === "model"
-  ) {
-    cutoffIdx -= 1;
-  }
-
-  const tail = domHistory.slice(cutoffIdx);
-  const anchorLines: string[] = [
-    `사용자 요청: ${options.prompt}`,
-    `[DOM 진행 요약 (Epoch 압축)] 현재까지 ${Math.max(0, options.step - 1)}스텝 · ${options.executedIntents.length}개 동작 완료.`,
-  ];
-  if (options.executedIntents.length > 0) {
-    anchorLines.push("최근 완료 동작:");
-    for (const item of options.executedIntents.slice(-8)) {
-      anchorLines.push(`- ${item}`);
-    }
-  }
-  if (options.steerNotes.length > 0) {
-    anchorLines.push("[적용된 실시간 지시]");
-    for (const note of options.steerNotes.slice(-6)) {
-      anchorLines.push(`- ${note}`);
-    }
-  }
-
-  const compacted: Content[] = [
-    { role: "user", parts: [{ text: anchorLines.join("\n") }] },
-  ];
-  if (tail.length > 0 && tail[0]?.role === "user") {
-    compacted.push({ role: "model", parts: [{ text: "OK" }] });
-  }
-  compacted.push(...tail);
-
-  const afterSnapshots = compacted.filter((c) => c?.role === "user").length;
-  return {
-    history: compacted,
-    compacted: true,
-    beforeSnapshots,
-    afterSnapshots,
   };
 }
 
@@ -612,188 +493,6 @@ export class GeminiComputerUseProvider implements ComputerUseProvider {
 
     throw lastErr instanceof Error ? lastErr : new Error(String(lastErr));
   }
-
-  public async nextDomStep(input: DomStepInput): Promise<ProviderStepOutput> {
-    const timeoutMs = input.timeoutMs ?? 25_000;
-    const level = this.resolveThinkingLevel({
-      ...input,
-      screenshotBase64: "",
-      windowId: "",
-      maxScreenshotsInContext: 1,
-    });
-
-    let lastErr: unknown;
-    for (let attempt = 1; attempt <= 2; attempt++) {
-      const controller = new AbortController();
-      const timer = setTimeout(() => {
-        controller.abort(new Error(`Gemini DOM step timeout after ${timeoutMs}ms`));
-      }, timeoutMs);
-
-      try {
-        const response = await this.requireClient().models.generateContent({
-          model: input.model,
-          contents: input.history,
-          config: {
-            abortSignal: controller.signal,
-            thinkingConfig: {
-              thinkingLevel: level,
-            },
-            systemInstruction: SOFTDIVE_DOM_SYSTEM_INSTRUCTION,
-            tools: [
-              {
-                functionDeclarations: [
-                  {
-                    name: "dom_act_batch",
-                    description:
-                      "Execute 1 to 12 deterministic DOM actions sequentially in ONE browser round using @eN refs from the latest [DOM Snapshot], then return a fresh [DOM Snapshot].",
-                    parameters: {
-                      type: Type.OBJECT,
-                      properties: {
-                        actions: {
-                          type: Type.ARRAY,
-                          items: {
-                            type: Type.OBJECT,
-                            properties: {
-                              op: {
-                                type: Type.STRING,
-                                description:
-                                  "One of: click, fill, select, press, goto, scroll, scroll_collect, wait, wait_for",
-                              },
-                              ref: {
-                                type: Type.STRING,
-                                description: "Element ref such as @e1 from the latest snapshot.",
-                              },
-                              match_text: {
-                                type: Type.STRING,
-                                description: "Semantic text/label matcher (used across navigations without @eN ref).",
-                              },
-                              match_role: {
-                                type: Type.STRING,
-                                description: "Semantic role matcher: input, search, button, link, select, any.",
-                              },
-                              value: {
-                                type: Type.STRING,
-                                description: "Text for fill, or option value/label for select.",
-                              },
-                              key: {
-                                type: Type.STRING,
-                                description: "Key name for press (e.g. Enter, Tab).",
-                              },
-                              url: {
-                                type: Type.STRING,
-                                description: "Full https:// URL for goto.",
-                              },
-                              direction: {
-                                type: Type.STRING,
-                                description: "down or up for scroll / scroll_collect.",
-                              },
-                              amount: {
-                                type: Type.NUMBER,
-                                description: "Scroll pixels per cycle (default 650).",
-                              },
-                              times: {
-                                type: Type.NUMBER,
-                                description: "Number of scroll cycles (1..5) for scroll_collect.",
-                              },
-                              timeout_ms: {
-                                type: Type.NUMBER,
-                                description: "Timeout in ms (300..5000) for wait_for.",
-                              },
-                              duration_ms: {
-                                type: Type.NUMBER,
-                                description: "Wait duration in ms (max 2000) for wait.",
-                              },
-                              risk: {
-                                type: Type.STRING,
-                                description:
-                                  'Risk level: "none" (default) or "irreversible" for payment/deletion/final submit/publish/permission changes.',
-                              },
-                              risk_reason: {
-                                type: Type.STRING,
-                                description: "Short Korean reason when risk is irreversible.",
-                              },
-                            },
-                            required: ["op"],
-                          },
-                        },
-                      },
-                      required: ["actions"],
-                    },
-                  },
-                  {
-                    name: "fallback_to_vision",
-                    description:
-                      "Switch from DOM mode to screenshot Vision mode when the target is on a canvas, image, or missing from the DOM snapshot.",
-                    parameters: {
-                      type: Type.OBJECT,
-                      properties: {
-                        reason: {
-                          type: Type.STRING,
-                          description: "Short reason why Vision mode is needed.",
-                        },
-                      },
-                      required: ["reason"],
-                    },
-                  },
-                ],
-              },
-            ],
-          },
-        });
-
-        clearTimeout(timer);
-
-        const candidate = response.candidates?.[0];
-        const modelContent = candidate?.content;
-        const parts: Part[] = modelContent?.parts ?? [];
-
-        const actions: PlannedAction[] = [];
-        for (const part of parts) {
-          if (part.functionCall?.name) {
-            actions.push({
-              id: part.functionCall.id,
-              name: part.functionCall.name,
-              args: (part.functionCall.args as Record<string, unknown>) ?? {},
-            });
-          }
-        }
-
-        const usageMeta = response.usageMetadata;
-        const usage: TokenUsage = {
-          promptTokens: usageMeta?.promptTokenCount ?? 0,
-          cachedTokens: usageMeta?.cachedContentTokenCount ?? 0,
-          outputTokens: usageMeta?.candidatesTokenCount ?? 0,
-          thinkingTokens: usageMeta?.thoughtsTokenCount ?? 0,
-        };
-
-        const textParts = parts
-          .filter((p) => typeof p.text === "string" && !p.thought)
-          .map((p) => p.text!)
-          .join("\n")
-          .trim();
-
-        return {
-          actions,
-          finalText:
-            actions.length === 0 ? textParts || "OK" : undefined,
-          usage,
-          modelContent,
-        };
-      } catch (err) {
-        clearTimeout(timer);
-        lastErr = err;
-        if (attempt === 1 && this.isRetryableError(err)) {
-          console.log(
-            `[Softdive] retrying dom-step=${input.step} on model=${input.model} after error: ${err instanceof Error ? err.message : String(err)}`,
-          );
-          continue;
-        }
-        throw err;
-      }
-    }
-
-    throw lastErr instanceof Error ? lastErr : new Error(String(lastErr));
-  }
 }
 
 export class MockComputerUseProvider implements ComputerUseProvider {
@@ -1017,81 +716,6 @@ export class MockComputerUseProvider implements ComputerUseProvider {
         cachedTokens: 4200,
         outputTokens: 140,
         thinkingTokens: 80,
-      },
-    };
-  }
-
-  public async nextDomStep(input: DomStepInput): Promise<ProviderStepOutput> {
-    await new Promise((r) => setTimeout(r, 20));
-    if (/폴백|fallback/i.test(input.prompt)) {
-      return {
-        actions: [
-          {
-            id: `mock-dom-fb-${input.step}`,
-            name: "fallback_to_vision",
-            args: { reason: "DOM에서 대상을 찾을 수 없어 Vision으로 전환" },
-          },
-        ],
-        usage: {
-          promptTokens: 420,
-          cachedTokens: 0,
-          outputTokens: 40,
-          thinkingTokens: 20,
-        },
-      };
-    }
-
-    if (input.step === 1) {
-      const sensitive = /결제|삭제|전송|pay|delete|send/i.test(input.prompt);
-      return {
-        actions: [
-          {
-            id: `mock-dom-${input.taskId}-1`,
-            name: "dom_act_batch",
-            args: {
-              intent: "DOM 요소 일괄 처리",
-              actions: [
-                {
-                  op: "click",
-                  ref: "@e1",
-                  intent: sensitive ? "최종 결제 버튼 클릭" : "항목 승인 클릭",
-                  ...(sensitive
-                    ? { risk: "irreversible", risk_reason: "최종 결제 확정" }
-                    : {}),
-                },
-                {
-                  op: "fill",
-                  ref: "@e2",
-                  value: "16",
-                  intent: "합계 입력",
-                },
-                {
-                  op: "select",
-                  ref: "@e3",
-                  value: "team_lead",
-                  intent: "팀장 전결 선택",
-                },
-              ],
-            },
-          },
-        ],
-        usage: {
-          promptTokens: 680,
-          cachedTokens: 0,
-          outputTokens: 90,
-          thinkingTokens: 120,
-        },
-      };
-    }
-
-    return {
-      actions: [],
-      finalText: `[Mock DOM] '${input.prompt}' 작업을 완료했습니다.`,
-      usage: {
-        promptTokens: 820,
-        cachedTokens: 420,
-        outputTokens: 35,
-        thinkingTokens: 20,
       },
     };
   }
