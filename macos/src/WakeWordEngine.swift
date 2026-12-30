@@ -13,6 +13,14 @@ private final class SherpaKwsRuntime {
     typealias ResetStreamFn = @convention(c) (OpaquePointer?, OpaquePointer?) -> Void
     typealias GetResultFn = @convention(c) (OpaquePointer?, OpaquePointer?) -> UnsafePointer<SherpaOnnxKeywordResult>?
     typealias DestroyResultFn = @convention(c) (UnsafePointer<SherpaOnnxKeywordResult>?) -> Void
+    typealias CreateRecognizerFn = @convention(c) (UnsafePointer<SherpaOnnxOnlineRecognizerConfig>?) -> OpaquePointer?
+    typealias DestroyRecognizerFn = @convention(c) (OpaquePointer?) -> Void
+    typealias CreateOnlineStreamFn = @convention(c) (OpaquePointer?) -> OpaquePointer?
+    typealias InputFinishedFn = @convention(c) (OpaquePointer?) -> Void
+    typealias IsOnlineStreamReadyFn = @convention(c) (OpaquePointer?, OpaquePointer?) -> Int32
+    typealias DecodeOnlineStreamFn = @convention(c) (OpaquePointer?, OpaquePointer?) -> Void
+    typealias GetOnlineResultFn = @convention(c) (OpaquePointer?, OpaquePointer?) -> UnsafePointer<SherpaOnnxOnlineRecognizerResult>?
+    typealias DestroyOnlineResultFn = @convention(c) (UnsafePointer<SherpaOnnxOnlineRecognizerResult>?) -> Void
 
     let createSpotter: CreateSpotterFn
     let destroySpotter: DestroySpotterFn
@@ -24,6 +32,14 @@ private final class SherpaKwsRuntime {
     let resetStream: ResetStreamFn
     let getResult: GetResultFn
     let destroyResult: DestroyResultFn
+    let createRecognizer: CreateRecognizerFn
+    let destroyRecognizer: DestroyRecognizerFn
+    let createOnlineStream: CreateOnlineStreamFn
+    let inputFinished: InputFinishedFn
+    let isOnlineStreamReady: IsOnlineStreamReadyFn
+    let decodeOnlineStream: DecodeOnlineStreamFn
+    let getOnlineResult: GetOnlineResultFn
+    let destroyOnlineResult: DestroyOnlineResultFn
 
     private let ortHandle: UnsafeMutableRawPointer?
     private let apiHandle: UnsafeMutableRawPointer
@@ -58,7 +74,15 @@ private final class SherpaKwsRuntime {
               let fDecode: DecodeStreamFn = Self.bindSymbol(api, "SherpaOnnxDecodeKeywordStream"),
               let fReset: ResetStreamFn = Self.bindSymbol(api, "SherpaOnnxResetKeywordStream"),
               let fGetResult: GetResultFn = Self.bindSymbol(api, "SherpaOnnxGetKeywordResult"),
-              let fDestroyResult: DestroyResultFn = Self.bindSymbol(api, "SherpaOnnxDestroyKeywordResult") else {
+              let fDestroyResult: DestroyResultFn = Self.bindSymbol(api, "SherpaOnnxDestroyKeywordResult"),
+              let fCreateRec: CreateRecognizerFn = Self.bindSymbol(api, "SherpaOnnxCreateOnlineRecognizer"),
+              let fDestroyRec: DestroyRecognizerFn = Self.bindSymbol(api, "SherpaOnnxDestroyOnlineRecognizer"),
+              let fCreateOnlineStream: CreateOnlineStreamFn = Self.bindSymbol(api, "SherpaOnnxCreateOnlineStream"),
+              let fInputFinished: InputFinishedFn = Self.bindSymbol(api, "SherpaOnnxOnlineStreamInputFinished"),
+              let fOnlineReady: IsOnlineStreamReadyFn = Self.bindSymbol(api, "SherpaOnnxIsOnlineStreamReady"),
+              let fDecodeOnline: DecodeOnlineStreamFn = Self.bindSymbol(api, "SherpaOnnxDecodeOnlineStream"),
+              let fGetOnlineResult: GetOnlineResultFn = Self.bindSymbol(api, "SherpaOnnxGetOnlineStreamResult"),
+              let fDestroyOnlineResult: DestroyOnlineResultFn = Self.bindSymbol(api, "SherpaOnnxDestroyOnlineRecognizerResult") else {
             dlclose(api)
             if let ort = self.ortHandle {
                 dlclose(ort)
@@ -76,6 +100,14 @@ private final class SherpaKwsRuntime {
         self.resetStream = fReset
         self.getResult = fGetResult
         self.destroyResult = fDestroyResult
+        self.createRecognizer = fCreateRec
+        self.destroyRecognizer = fDestroyRec
+        self.createOnlineStream = fCreateOnlineStream
+        self.inputFinished = fInputFinished
+        self.isOnlineStreamReady = fOnlineReady
+        self.decodeOnlineStream = fDecodeOnline
+        self.getOnlineResult = fGetOnlineResult
+        self.destroyOnlineResult = fDestroyOnlineResult
     }
 
     deinit {
@@ -158,6 +190,8 @@ final class WakeWordEngine {
     private var _statusMessage: String = ""
     private var _activeLanguage: String = "en"
     private var _activeKeyword: String = WakeWordEngine.defaultEnglishKeyword
+    private var _activeSensitivity: String = "normal"
+    private var _enrolledCount: Int = 0
     private var _isEnabled: Bool = false
 
     var onWakeWordDetected: ((String) -> Void)?
@@ -191,7 +225,36 @@ final class WakeWordEngine {
         return language == "en" ? defaultEnglishKeyword : defaultKoreanKeyword
     }
 
-    func stateDict(languagePref: String, configuredKeyword: String) -> [String: Any] {
+    static func normalizedSensitivity(_ value: String) -> String {
+        if value == "low" || value == "high" {
+            return value
+        }
+        return "normal"
+    }
+
+    static func tuning(language: String, sensitivity: String) -> (threshold: Float, score: Float) {
+        let sens = normalizedSensitivity(sensitivity)
+        if language == "en" {
+            switch sens {
+            case "low": return (0.30, 1.2)
+            case "high": return (0.12, 1.8)
+            default: return (0.20, 1.5)
+            }
+        }
+        switch sens {
+        case "low": return (0.35, 1.2)
+        case "high": return (0.15, 1.8)
+        default: return (0.25, 1.5)
+        }
+    }
+
+    func stateDict(
+        languagePref: String,
+        configuredKeyword: String,
+        sensitivityPref: String = "normal",
+        enrolledCount: Int = 0,
+        enrollmentState: [String: Any] = ["active": false, "step": 0, "total": 3, "phase": "idle", "message": ""]
+    ) -> [String: Any] {
         stateLock.lock()
         let st = _status
         let prog = _progress
@@ -214,6 +277,9 @@ final class WakeWordEngine {
             "languagePreference": languagePref,
             "keyword": configuredKeyword,
             "effectiveKeyword": kw,
+            "sensitivity": Self.normalizedSensitivity(sensitivityPref),
+            "enrolledCount": max(0, enrolledCount),
+            "enrollment": enrollmentState,
             "defaultKoKeyword": Self.defaultKoreanKeyword,
             "defaultEnKeyword": Self.defaultEnglishKeyword,
             "installedLanguages": installed
@@ -235,8 +301,14 @@ final class WakeWordEngine {
         }
     }
 
-    func enable(language: String, keyword: String) {
+    func enable(
+        language: String,
+        keyword: String,
+        sensitivity: String = "normal",
+        enrolledTokenLines: [String] = []
+    ) {
         let lang = (language == "en") ? "en" : "ko"
+        let sens = Self.normalizedSensitivity(sensitivity)
         let trimmed = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
         let effectiveKw = trimmed.isEmpty ? Self.defaultKeyword(for: lang) : trimmed
 
@@ -247,6 +319,8 @@ final class WakeWordEngine {
         gen = setupGeneration
         procToStop = activeProcess
         activeProcess = nil
+        _activeSensitivity = sens
+        _enrolledCount = enrolledTokenLines.count
         stateLock.unlock()
         procToStop?.terminate()
         setState(status: "downloading", progress: 0, message: "", language: lang, keyword: effectiveKw, enabled: true)
@@ -264,13 +338,13 @@ final class WakeWordEngine {
                 let modelPaths = try self.ensureModelDownloaded(language: lang, generation: gen)
                 guard self.isCurrentGeneration(gen) else { return }
 
-                let threshold: Float = (lang == "en") ? 0.20 : 0.25
-                let score: Float = 1.5
+                let tuned = Self.tuning(language: lang, sensitivity: sens)
                 let keywordsContent = try Self.encodeKeywordsToFileContent(
                     rawInput: effectiveKw,
                     tokensPath: modelPaths.tokens,
-                    threshold: threshold,
-                    score: score
+                    threshold: tuned.threshold,
+                    score: tuned.score,
+                    extraTokenLines: enrolledTokenLines
                 )
 
                 try self.loadSpotterLocked(
@@ -278,8 +352,8 @@ final class WakeWordEngine {
                     modelPaths: modelPaths,
                     language: lang,
                     keywordsContent: keywordsContent,
-                    threshold: threshold,
-                    score: score
+                    threshold: tuned.threshold,
+                    score: tuned.score
                 )
 
                 guard self.isCurrentGeneration(gen) else {
@@ -809,14 +883,164 @@ final class WakeWordEngine {
         return NSError(domain: "SoftdiveWakeWord", code: 1, userInfo: [NSLocalizedDescriptionKey: message])
     }
 
+    // MARK: - On-Device Voice Enrollment (Token Variant Extraction)
+
+    func extractEnrollmentTokenLine(
+        pcm16Data: Data,
+        language: String,
+        completion: @escaping (String?) -> Void
+    ) {
+        let lang = (language == "en") ? "en" : "ko"
+        let respond: (String?) -> Void = { value in
+            DispatchQueue.main.async {
+                completion(value)
+            }
+        }
+        guard pcm16Data.count >= 1600 && pcm16Data.count <= 320_000 else {
+            respond(nil)
+            return
+        }
+
+        kwsQueue.async { [weak self] in
+            guard let self = self else {
+                respond(nil)
+                return
+            }
+            guard let runtimePaths = self.findRuntimePaths(),
+                  let modelPaths = self.findModelPaths(language: lang) else {
+                respond(nil)
+                return
+            }
+            do {
+                if self.runtime == nil {
+                    try self.verifyRuntimeIntegrity(runtimePaths, confinedTo: self.runtimeDir())
+                    guard let loaded = SherpaKwsRuntime(onnxRuntimePath: runtimePaths.onnxRuntime, cApiPath: runtimePaths.cApi) else {
+                        respond(nil)
+                        return
+                    }
+                    self.runtime = loaded
+                }
+                try self.verifyModelIntegrity(modelPaths, language: lang, confinedTo: self.modelDir(language: lang))
+            } catch {
+                respond(nil)
+                return
+            }
+            guard let rt = self.runtime else {
+                respond(nil)
+                return
+            }
+
+            let vocab: Set<String>
+            do {
+                vocab = try Self.loadVocab(tokensPath: modelPaths.tokens)
+            } catch {
+                respond(nil)
+                return
+            }
+
+            let recPtr: OpaquePointer? = modelPaths.encoder.withCString { encPtr in
+                modelPaths.decoder.withCString { decPtr in
+                    modelPaths.joiner.withCString { joinPtr in
+                        modelPaths.tokens.withCString { tokPtr in
+                            "cpu".withCString { provPtr in
+                                "greedy_search".withCString { dmPtr in
+                                    var cfg = SherpaOnnxOnlineRecognizerConfig()
+                                    cfg.feat_config.sample_rate = 16000
+                                    cfg.feat_config.feature_dim = 80
+                                    cfg.model_config.transducer.encoder = encPtr
+                                    cfg.model_config.transducer.decoder = decPtr
+                                    cfg.model_config.transducer.joiner = joinPtr
+                                    cfg.model_config.tokens = tokPtr
+                                    cfg.model_config.num_threads = 1
+                                    cfg.model_config.provider = provPtr
+                                    cfg.model_config.debug = 0
+                                    cfg.decoding_method = dmPtr
+                                    cfg.max_active_paths = 4
+                                    return rt.createRecognizer(&cfg)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            guard let rec = recPtr else {
+                respond(nil)
+                return
+            }
+            defer { rt.destroyRecognizer(rec) }
+
+            guard let st = rt.createOnlineStream(rec) else {
+                respond(nil)
+                return
+            }
+            defer { rt.destroyStream(st) }
+
+            let sampleCount = pcm16Data.count / 2
+            var samples = [Float](repeating: 0, count: 4000 + sampleCount + 8000)
+            pcm16Data.withUnsafeBytes { rawBuf in
+                guard let basePtr = rawBuf.baseAddress else { return }
+                for i in 0..<sampleCount {
+                    let low = UInt16(basePtr.load(fromByteOffset: i * 2, as: UInt8.self))
+                    let high = UInt16(basePtr.load(fromByteOffset: i * 2 + 1, as: UInt8.self))
+                    let val = Int16(bitPattern: low | (high << 8))
+                    samples[4000 + i] = Float(val) / 32768.0
+                }
+            }
+
+            samples.withUnsafeBufferPointer { ptr in
+                if let base = ptr.baseAddress {
+                    rt.acceptWaveform(st, 16000, base, Int32(ptr.count))
+                }
+            }
+            rt.inputFinished(st)
+            while rt.isOnlineStreamReady(rec, st) != 0 {
+                rt.decodeOnlineStream(rec, st)
+            }
+
+            guard let resPtr = rt.getOnlineResult(rec, st) else {
+                respond(nil)
+                return
+            }
+            defer { rt.destroyOnlineResult(resPtr) }
+
+            var rawTokens: [String] = []
+            if let arr = resPtr.pointee.tokens_arr {
+                let count = Int(resPtr.pointee.count)
+                for i in 0..<count {
+                    if let cTok = arr[i] {
+                        rawTokens.append(String(cString: cTok))
+                    }
+                }
+            }
+
+            var normalized: [String] = []
+            for rawTok in rawTokens {
+                let stripped = rawTok.trimmingCharacters(in: .whitespacesAndNewlines)
+                if stripped.isEmpty { continue }
+                let hadLeadingSpace = rawTok.hasPrefix(" ")
+                let candidateWithMarker = hadLeadingSpace ? ("\u{2581}" + stripped) : stripped
+                if vocab.contains(candidateWithMarker) {
+                    normalized.append(candidateWithMarker)
+                } else if vocab.contains(stripped) {
+                    normalized.append(stripped)
+                } else {
+                    respond(nil)
+                    return
+                }
+            }
+
+            let joinedChars = normalized.joined().replacingOccurrences(of: "\u{2581}", with: "")
+            guard normalized.count >= 3 && normalized.count <= 12 && joinedChars.count >= 3 else {
+                respond(nil)
+                return
+            }
+            respond(normalized.joined(separator: " "))
+        }
+    }
+
     // MARK: - Pure-Swift BPE Keyword Encoder
 
-    static func encodeKeywordsToFileContent(
-        rawInput: String,
-        tokensPath: String,
-        threshold: Float,
-        score: Float
-    ) throws -> String {
+    static func loadVocab(tokensPath: String) throws -> Set<String> {
         let content = try String(contentsOfFile: tokensPath, encoding: .utf8)
         var vocab = Set<String>()
         for line in content.split(whereSeparator: { $0.isNewline }) {
@@ -826,6 +1050,17 @@ final class WakeWordEngine {
             if tok == "<blk>" || tok == "<sos/eos>" || tok == "<unk>" { continue }
             vocab.insert(tok)
         }
+        return vocab
+    }
+
+    static func encodeKeywordsToFileContent(
+        rawInput: String,
+        tokensPath: String,
+        threshold: Float,
+        score: Float,
+        extraTokenLines: [String] = []
+    ) throws -> String {
+        let vocab = try loadVocab(tokensPath: tokensPath)
 
         let trimmedInput = rawInput.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedInput.isEmpty else {
@@ -836,7 +1071,7 @@ final class WakeWordEngine {
         }
 
         let isUppercaseVocab = vocab.contains("\u{2581}THE") || vocab.contains("\u{2581}AND") || vocab.contains("\u{2581}A")
-        let strippedPunctuation = CharacterSet(charactersIn: ",.!?;:")
+        let strippedPunctuation = CharacterSet(charactersIn: ",.!?;:#@")
         let phrases = trimmedInput
             .components(separatedBy: CharacterSet.newlines)
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -851,6 +1086,10 @@ final class WakeWordEngine {
 
         var lines: [String] = []
         var seenLines = Set<String>()
+        let scoreStr = String(format: "%.2f", score)
+        let threshStr = String(format: "%.2f", threshold)
+        var primaryLabel = "wake"
+
         for phrase in phrases {
             let cleanedPhrase = phrase.unicodeScalars
                 .map { strippedPunctuation.contains($0) ? " " : String($0) }
@@ -861,9 +1100,10 @@ final class WakeWordEngine {
             let candidateWordLists: [[String]] = (!isUppercaseVocab && rawWords.count > 1)
                 ? [[rawWords.joined()], rawWords]
                 : [rawWords]
-            let scoreStr = String(format: "%.2f", score)
-            let threshStr = String(format: "%.2f", threshold)
             let safeLabel = rawWords.joined(separator: "_")
+            if primaryLabel == "wake" {
+                primaryLabel = safeLabel
+            }
 
             for words in candidateWordLists {
                 var encodedTokens: [String] = []
@@ -909,6 +1149,18 @@ final class WakeWordEngine {
                         lines.append(line)
                     }
                 }
+            }
+        }
+
+        for extraLine in extraTokenLines.prefix(5) {
+            let tokens = extraLine.split(whereSeparator: { $0.isWhitespace }).map(String.init)
+            guard tokens.count >= 3 && tokens.count <= 12 else { continue }
+            guard tokens.allSatisfy({ vocab.contains($0) }) else { continue }
+            let joinedChars = tokens.joined().replacingOccurrences(of: "\u{2581}", with: "")
+            guard joinedChars.count >= 3 else { continue }
+            let line = "\(tokens.joined(separator: " ")) :\(scoreStr) #\(threshStr) @\(primaryLabel)"
+            if seenLines.insert(line).inserted {
+                lines.append(line)
             }
         }
 

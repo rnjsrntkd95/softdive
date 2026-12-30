@@ -2,6 +2,157 @@ import AppKit
 import CoreGraphics
 import Foundation
 
+private struct ShortcutBinding: Equatable {
+    static let modCtrl: UInt32 = 1 << 0
+    static let modOpt: UInt32 = 1 << 1
+    static let modShift: UInt32 = 1 << 2
+    static let modCmd: UInt32 = 1 << 3
+
+    static let defaultPtt = ShortcutBinding(keyCode: 49, modifiers: modOpt)
+    static let defaultApprove = ShortcutBinding(keyCode: 36, modifiers: modCmd)
+
+    let keyCode: UInt16
+    let modifiers: UInt32
+
+    static func modifiers(from cgFlags: CGEventFlags) -> UInt32 {
+        var mask: UInt32 = 0
+        if cgFlags.contains(.maskControl) { mask |= modCtrl }
+        if cgFlags.contains(.maskAlternate) { mask |= modOpt }
+        if cgFlags.contains(.maskShift) { mask |= modShift }
+        if cgFlags.contains(.maskCommand) { mask |= modCmd }
+        return mask
+    }
+
+    static func modifiers(from nsFlags: NSEvent.ModifierFlags) -> UInt32 {
+        var mask: UInt32 = 0
+        if nsFlags.contains(.control) { mask |= modCtrl }
+        if nsFlags.contains(.option) { mask |= modOpt }
+        if nsFlags.contains(.shift) { mask |= modShift }
+        if nsFlags.contains(.command) { mask |= modCmd }
+        return mask
+    }
+
+    static func normalizedKeyCode(_ keyCode: UInt16) -> UInt16 {
+        return keyCode == 76 ? 36 : keyCode
+    }
+
+    static func isModifierKey(_ keyCode: UInt16) -> Bool {
+        return [54, 55, 56, 57, 58, 59, 60, 61, 62, 63].contains(keyCode)
+    }
+
+    static func isFunctionKey(_ keyCode: UInt16) -> Bool {
+        return [122, 120, 99, 118, 96, 97, 98, 100, 101, 109, 103, 111, 105, 107, 113, 106, 64, 79, 80].contains(keyCode)
+    }
+
+    static func keyLabel(for keyCode: UInt16) -> String? {
+        switch keyCode {
+        case 49: return "Space"
+        case 36, 76: return "↩"
+        case 48: return "Tab"
+        case 51: return "⌫"
+        case 117: return "⌦"
+        case 123: return "←"
+        case 124: return "→"
+        case 125: return "↓"
+        case 126: return "↑"
+        case 122: return "F1"
+        case 120: return "F2"
+        case 99: return "F3"
+        case 118: return "F4"
+        case 96: return "F5"
+        case 97: return "F6"
+        case 98: return "F7"
+        case 100: return "F8"
+        case 101: return "F9"
+        case 109: return "F10"
+        case 103: return "F11"
+        case 111: return "F12"
+        case 105: return "F13"
+        case 107: return "F14"
+        case 113: return "F15"
+        case 106: return "F16"
+        case 64: return "F17"
+        case 79: return "F18"
+        case 80: return "F19"
+        case 0: return "A"
+        case 1: return "S"
+        case 2: return "D"
+        case 3: return "F"
+        case 4: return "H"
+        case 5: return "G"
+        case 6: return "Z"
+        case 7: return "X"
+        case 8: return "C"
+        case 9: return "V"
+        case 11: return "B"
+        case 12: return "Q"
+        case 13: return "W"
+        case 14: return "E"
+        case 15: return "R"
+        case 16: return "Y"
+        case 17: return "T"
+        case 18: return "1"
+        case 19: return "2"
+        case 20: return "3"
+        case 21: return "4"
+        case 22: return "6"
+        case 23: return "5"
+        case 24: return "="
+        case 25: return "9"
+        case 26: return "7"
+        case 27: return "-"
+        case 28: return "8"
+        case 29: return "0"
+        case 30: return "]"
+        case 31: return "O"
+        case 32: return "U"
+        case 33: return "["
+        case 34: return "I"
+        case 35: return "P"
+        case 37: return "L"
+        case 38: return "J"
+        case 39: return "'"
+        case 40: return "K"
+        case 41: return ";"
+        case 42: return "\\"
+        case 43: return ","
+        case 44: return "/"
+        case 45: return "N"
+        case 46: return "M"
+        case 47: return "."
+        case 50: return "`"
+        default: return nil
+        }
+    }
+
+    var displayString: String {
+        var out = ""
+        if (modifiers & Self.modCtrl) != 0 { out += "⌃" }
+        if (modifiers & Self.modOpt) != 0 { out += "⌥" }
+        if (modifiers & Self.modShift) != 0 { out += "⇧" }
+        if (modifiers & Self.modCmd) != 0 { out += "⌘" }
+        out += Self.keyLabel(for: keyCode) ?? "Key\(keyCode)"
+        return out
+    }
+
+    func isReservedSystemCombo() -> Bool {
+        if keyCode == 53 { return true }
+        if modifiers == Self.modCmd {
+            if [12, 13, 4, 46, 48, 49, 43, 0, 6, 7, 8, 9].contains(keyCode) { // ⌘Q, ⌘W, ⌘H, ⌘M, ⌘Tab, ⌘Space, ⌘,, ⌘A, ⌘Z, ⌘X, ⌘C, ⌘V
+                return true
+            }
+        }
+        return false
+    }
+
+    func isValidCustomBinding() -> Bool {
+        if Self.isModifierKey(keyCode) { return false }
+        if Self.keyLabel(for: keyCode) == nil { return false }
+        if isReservedSystemCombo() { return false }
+        return modifiers != 0 || Self.isFunctionKey(keyCode)
+    }
+}
+
 private enum LaunchAtLogin {
     private static let label = "com.smallstudio.softdive.launcher"
 
@@ -91,6 +242,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         static let wakeWordEnabled = "softdive.wakeWordEnabled"
         static let wakeWordKeyword = "softdive.wakeWordKeyword"
         static let wakeWordLanguage = "softdive.wakeWordLanguage"
+        static let wakeWordSensitivity = "softdive.wakeWordSensitivity"
+        static let wakeWordEnrolledMap = "softdive.wakeWordEnrolledMap"
+        static let pttShortcutKeyCode = "softdive.pttShortcutKeyCode"
+        static let pttShortcutModifiers = "softdive.pttShortcutModifiers"
+        static let approveShortcutKeyCode = "softdive.approveShortcutKeyCode"
+        static let approveShortcutModifiers = "softdive.approveShortcutModifiers"
+        static let settingsShortcutKeyCode = "softdive.settingsShortcutKeyCode"
+        static let settingsShortcutModifiers = "softdive.settingsShortcutModifiers"
+        static let onboardingDismissed = "softdive.onboardingDismissed"
     }
 
     private let coreLauncher = CoreLauncher()
@@ -136,10 +296,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private var isPttActive: Bool = false
+    private var pttShortcut: ShortcutBinding = .defaultPtt
+    private var approveShortcut: ShortcutBinding = .defaultApprove
+    private var settingsShortcut: ShortcutBinding? = nil
+    private var recordingShortcutTarget: String? = nil
+    private var shortcutErrorMessage: String = ""
     private var isScreenLocked: Bool = false
+    private var onboardingDismissed: Bool = false
     private var wakeWordEnabled: Bool = false
     private var wakeWordKeyword: String = ""
     private var wakeWordLanguagePref: String = "en"
+    private var wakeWordSensitivity: String = "normal"
+    private var wakeWordEnrolledMap: [String: [String]] = [:]
+    private var isWakeEnrolling: Bool = false
+    private var wakeEnrollGeneration: Int = 0
+    private var wakeEnrollStep: Int = 0
+    private var wakeEnrollPhase: String = "idle"
+    private var wakeEnrollMessage: String = ""
+    private var wakeEnrollCollected: [String] = []
+    private var wakeEnrollSpeechDetected: Bool = false
+    private var wakeEnrollStartedAt: TimeInterval = 0
+    private var wakeEnrollLastSpeechAt: TimeInterval = 0
+    private var wakeEnrollPreRoll: [Data] = []
+    private var wakeEnrollBuffer = Data()
+    private var wakeEnrollNextStepWorkItem: DispatchWorkItem?
     private var isWakeCaptureArmed: Bool = false
     private var wakeCommandActive: Bool = false
     private var wakeCommandSpeechDetected: Bool = false
@@ -163,6 +343,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let trimmed = wakeWordKeyword.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmed.isEmpty { return trimmed }
         return WakeWordEngine.defaultKeyword(for: resolvedWakeWordLanguage())
+    }
+
+    private func wakeWordEnrollmentKey(language: String, keyword: String) -> String {
+        return "\(language)::\(keyword.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())"
+    }
+
+    private func currentWakeWordEnrolledLines() -> [String] {
+        let key = wakeWordEnrollmentKey(language: resolvedWakeWordLanguage(), keyword: effectiveWakeWordKeyword())
+        return Array((wakeWordEnrolledMap[key] ?? []).prefix(3))
+    }
+
+    private func enrollmentStateDict() -> [String: Any] {
+        return [
+            "active": isWakeEnrolling,
+            "step": wakeEnrollStep,
+            "total": 3,
+            "phase": wakeEnrollPhase,
+            "message": wakeEnrollMessage
+        ]
+    }
+
+    private func enableWakeWordEngine() {
+        wakeWordEngine.enable(
+            language: resolvedWakeWordLanguage(),
+            keyword: effectiveWakeWordKeyword(),
+            sensitivity: wakeWordSensitivity,
+            enrolledTokenLines: currentWakeWordEnrolledLines()
+        )
     }
 
     private var preRollChunks: [String] = []
@@ -291,6 +499,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         DispatchQueue.main.async { [weak self] in
             guard let self = self else { return }
             self.isScreenLocked = true
+            if self.recordingShortcutTarget != nil {
+                self.cancelShortcutRecording()
+            }
+            if self.isWakeEnrolling {
+                self.cancelWakeEnrollment()
+            }
             if self.wakeCommandActive {
                 self.finishWakeCommand(sendAudioEnd: false)
             }
@@ -423,6 +637,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
            savedLang == "auto" || savedLang == "en" || savedLang == "ko" {
             uiLanguagePref = savedLang
         }
+        onboardingDismissed = ud.bool(forKey: PrefKey.onboardingDismissed)
         currentStatusMessage = L("Waiting for Core", "코어 연결 대기")
         settingsWindow.setWindowTitle(L("Softdive Settings", "Softdive 설정"))
         if ud.object(forKey: PrefKey.warnUsd) != nil {
@@ -442,6 +657,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         if let savedWakeLang = ud.string(forKey: PrefKey.wakeWordLanguage) {
             wakeWordLanguagePref = (savedWakeLang == "ko") ? "ko" : "en"
+        }
+        if let savedSens = ud.string(forKey: PrefKey.wakeWordSensitivity) {
+            wakeWordSensitivity = WakeWordEngine.normalizedSensitivity(savedSens)
+        }
+        if let savedMap = ud.dictionary(forKey: PrefKey.wakeWordEnrolledMap) as? [String: [String]] {
+            wakeWordEnrolledMap = savedMap
+        }
+        if ud.object(forKey: PrefKey.pttShortcutKeyCode) != nil && ud.object(forKey: PrefKey.pttShortcutModifiers) != nil {
+            let loaded = ShortcutBinding(
+                keyCode: ShortcutBinding.normalizedKeyCode(UInt16(max(0, ud.integer(forKey: PrefKey.pttShortcutKeyCode)))),
+                modifiers: UInt32(max(0, ud.integer(forKey: PrefKey.pttShortcutModifiers)))
+            )
+            if loaded.isValidCustomBinding() {
+                pttShortcut = loaded
+            }
+        }
+        if ud.object(forKey: PrefKey.approveShortcutKeyCode) != nil && ud.object(forKey: PrefKey.approveShortcutModifiers) != nil {
+            let loaded = ShortcutBinding(
+                keyCode: ShortcutBinding.normalizedKeyCode(UInt16(max(0, ud.integer(forKey: PrefKey.approveShortcutKeyCode)))),
+                modifiers: UInt32(max(0, ud.integer(forKey: PrefKey.approveShortcutModifiers)))
+            )
+            if loaded.isValidCustomBinding() && loaded != pttShortcut {
+                approveShortcut = loaded
+            }
+        }
+        if ud.object(forKey: PrefKey.settingsShortcutKeyCode) != nil && ud.object(forKey: PrefKey.settingsShortcutModifiers) != nil {
+            let loaded = ShortcutBinding(
+                keyCode: ShortcutBinding.normalizedKeyCode(UInt16(max(0, ud.integer(forKey: PrefKey.settingsShortcutKeyCode)))),
+                modifiers: UInt32(max(0, ud.integer(forKey: PrefKey.settingsShortcutModifiers)))
+            )
+            if loaded.isValidCustomBinding() && loaded != pttShortcut && loaded != approveShortcut {
+                settingsShortcut = loaded
+            }
         }
     }
 
@@ -537,7 +785,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.relaunchApp()
         }
         settingsWindow.onOpenExternalURL = { urlStr in
-            if let url = URL(string: urlStr) {
+            if let url = URL(string: urlStr), url.scheme?.lowercased() == "https" {
                 NSWorkspace.shared.open(url)
             }
         }
@@ -615,8 +863,49 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self.postSettingsUpdate(uiLanguage: self.resolvedLanguage())
             self.syncAllUI()
         }
-        settingsWindow.onUpdateWakeWord = { [weak self] enabled, keyword, language in
-            self?.applyWakeWordSettings(enabled: enabled, keyword: keyword, language: language)
+        settingsWindow.onUpdateWakeWord = { [weak self] enabled, keyword, language, sensitivity in
+            self?.applyWakeWordSettings(enabled: enabled, keyword: keyword, language: language, sensitivity: sensitivity)
+        }
+        settingsWindow.onStartWakeEnrollment = { [weak self] in
+            self?.startWakeEnrollment()
+        }
+        settingsWindow.onCancelWakeEnrollment = { [weak self] in
+            self?.cancelWakeEnrollment()
+        }
+        settingsWindow.onClearWakeEnrollment = { [weak self] in
+            self?.clearWakeEnrollment()
+        }
+        settingsWindow.onStartShortcutRecord = { [weak self] target in
+            self?.startShortcutRecording(target: target)
+        }
+        settingsWindow.onCancelShortcutRecord = { [weak self] in
+            self?.cancelShortcutRecording()
+        }
+        settingsWindow.onResetShortcut = { [weak self] target in
+            self?.resetShortcut(target: target)
+        }
+        settingsWindow.onWindowClosed = { [weak self] in
+            guard let self = self else { return }
+            if self.isWakeEnrolling {
+                self.cancelWakeEnrollment()
+            } else if self.wakeEnrollPhase == "error" {
+                self.wakeEnrollPhase = "idle"
+                self.wakeEnrollMessage = ""
+            }
+            if self.recordingShortcutTarget != nil {
+                self.cancelShortcutRecording()
+            }
+        }
+        settingsWindow.onWindowResignedKey = { [weak self] in
+            if self?.recordingShortcutTarget != nil {
+                self?.cancelShortcutRecording()
+            }
+        }
+        settingsWindow.onDismissOnboarding = { [weak self] in
+            guard let self = self else { return }
+            self.onboardingDismissed = true
+            UserDefaults.standard.set(true, forKey: PrefKey.onboardingDismissed)
+            self.pushSettingsState()
         }
         settingsWindow.onOpenPermission = { [weak self] target in
             self?.handlePermissionAction(target)
@@ -734,13 +1023,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             "keepAwake": keepAwakeEnabled,
             "inputLock": inputLockEnabled,
             "launchAtLogin": LaunchAtLogin.isEnabled(),
+            "onboardingDismissed": onboardingDismissed,
             "language": resolvedLanguage(),
             "languagePreference": uiLanguagePref,
             "permAx": axSensor.isAccessibilityTrusted(prompt: false),
             "permScreen": CGPreflightScreenCaptureAccess(),
             "permMic": micStr,
             "update": updateManager.stateDict(),
-            "wakeWord": wakeWordEngine.stateDict(languagePref: wakeWordLanguagePref, configuredKeyword: wakeWordKeyword)
+            "wakeWord": wakeWordEngine.stateDict(
+                languagePref: wakeWordLanguagePref,
+                configuredKeyword: wakeWordKeyword,
+                sensitivityPref: wakeWordSensitivity,
+                enrolledCount: currentWakeWordEnrolledLines().count,
+                enrollmentState: enrollmentStateDict()
+            ),
+            "shortcuts": [
+                "ptt": pttShortcut.displayString,
+                "pttIsDefault": pttShortcut == .defaultPtt,
+                "approve": approveShortcut.displayString,
+                "approveIsDefault": approveShortcut == .defaultApprove,
+                "settings": settingsShortcut?.displayString ?? "",
+                "settingsIsDefault": settingsShortcut == nil,
+                "recordingTarget": recordingShortcutTarget ?? "",
+                "errorMessage": shortcutErrorMessage
+            ]
         ]
         settingsWindow.render(state: state)
     }
@@ -883,7 +1189,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         if wakeWordEnabled {
             if AudioEngine.microphoneAuthorizationStatus() == .authorized {
-                wakeWordEngine.enable(language: resolvedWakeWordLanguage(), keyword: effectiveWakeWordKeyword())
+                enableWakeWordEngine()
             } else {
                 wakeWordEnabled = false
                 UserDefaults.standard.set(false, forKey: PrefKey.wakeWordEnabled)
@@ -891,8 +1197,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func applyWakeWordSettings(enabled: Bool?, keyword: String?, language: String?) {
+    private func applyWakeWordSettings(enabled: Bool?, keyword: String?, language: String?, sensitivity: String?) {
         let ud = UserDefaults.standard
+        let shouldCancelEnroll = (enabled == false) || (keyword != nil) || (language != nil)
+        if shouldCancelEnroll {
+            if isWakeEnrolling {
+                cancelWakeEnrollment()
+            } else if wakeEnrollPhase == "error" {
+                wakeEnrollPhase = "idle"
+                wakeEnrollMessage = ""
+            }
+        }
         if let kw = keyword {
             let trimmed = kw.trimmingCharacters(in: .whitespacesAndNewlines)
             wakeWordKeyword = trimmed
@@ -902,6 +1217,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let normalized = (lang == "ko") ? "ko" : "en"
             wakeWordLanguagePref = normalized
             ud.set(normalized, forKey: PrefKey.wakeWordLanguage)
+        }
+        if let sens = sensitivity {
+            let normalized = WakeWordEngine.normalizedSensitivity(sens)
+            wakeWordSensitivity = normalized
+            ud.set(normalized, forKey: PrefKey.wakeWordSensitivity)
         }
         if let nextEnabled = enabled {
             wakeWordEnabled = nextEnabled
@@ -915,7 +1235,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 AudioEngine.requestMicrophoneAccess { [weak self] granted in
                     guard let self = self else { return }
                     if granted {
-                        self.wakeWordEngine.enable(language: self.resolvedWakeWordLanguage(), keyword: self.effectiveWakeWordKeyword())
+                        self.enableWakeWordEngine()
                     } else {
                         self.wakeWordEnabled = false
                         ud.set(false, forKey: PrefKey.wakeWordEnabled)
@@ -924,7 +1244,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     self.pushSettingsState()
                 }
             } else if micStatus == .authorized {
-                wakeWordEngine.enable(language: resolvedWakeWordLanguage(), keyword: effectiveWakeWordKeyword())
+                enableWakeWordEngine()
             } else {
                 wakeWordEnabled = false
                 ud.set(false, forKey: PrefKey.wakeWordEnabled)
@@ -938,6 +1258,183 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             stopArmedWakeCaptureIfNeeded()
         }
         pushSettingsState()
+    }
+
+    // MARK: - Wake Word 3-Take Voice Enrollment
+
+    private func startWakeEnrollment() {
+        guard !isScreenLocked else { return }
+        guard wakeWordEnabled && wakeWordEngine.isReady else { return }
+        let micStatus = AudioEngine.microphoneAuthorizationStatus()
+        if micStatus == .notDetermined {
+            NSApp.activate(ignoringOtherApps: true)
+            AudioEngine.requestMicrophoneAccess { [weak self] granted in
+                guard let self = self else { return }
+                if granted {
+                    self.startWakeEnrollment()
+                } else {
+                    self.showFloatingNotice(self.L("Microphone permission is required for Wake Word.", "호출어 자동 듣기를 쓰려면 마이크 권한이 필요합니다."))
+                }
+            }
+            return
+        }
+        guard micStatus == .authorized else {
+            showFloatingNotice(L("Microphone permission is required for Wake Word.", "호출어 자동 듣기를 쓰려면 마이크 권한이 필요합니다."))
+            return
+        }
+
+        if wakeCommandActive {
+            finishWakeCommand(sendAudioEnd: false)
+        }
+        wakeEnrollNextStepWorkItem?.cancel()
+        wakeEnrollNextStepWorkItem = nil
+        wakeEnrollGeneration += 1
+        isWakeEnrolling = true
+        wakeEnrollStep = 1
+        wakeEnrollCollected = []
+        wakeEnrollMessage = ""
+        beginWakeEnrollTake()
+        startArmedWakeCaptureIfNeeded()
+        pushSettingsState()
+    }
+
+    private func beginWakeEnrollTake() {
+        guard isWakeEnrolling else { return }
+        wakeEnrollPhase = "listening"
+        wakeEnrollSpeechDetected = false
+        wakeEnrollStartedAt = Date().timeIntervalSince1970
+        wakeEnrollLastSpeechAt = wakeEnrollStartedAt
+        wakeEnrollPreRoll.removeAll()
+        wakeEnrollBuffer.removeAll(keepingCapacity: true)
+        pushSettingsState()
+    }
+
+    private func cancelWakeEnrollment() {
+        wakeEnrollNextStepWorkItem?.cancel()
+        wakeEnrollNextStepWorkItem = nil
+        wakeEnrollGeneration += 1
+        isWakeEnrolling = false
+        wakeEnrollStep = 0
+        wakeEnrollPhase = "idle"
+        wakeEnrollMessage = ""
+        wakeEnrollCollected.removeAll()
+        wakeEnrollPreRoll.removeAll()
+        wakeEnrollBuffer.removeAll(keepingCapacity: true)
+        wakeEnrollSpeechDetected = false
+        if !wakeWordEnabled || !wakeWordEngine.isReady {
+            stopArmedWakeCaptureIfNeeded()
+        } else {
+            wakeWordEngine.resetStream()
+        }
+        pushSettingsState()
+    }
+
+    private func clearWakeEnrollment() {
+        let key = wakeWordEnrollmentKey(language: resolvedWakeWordLanguage(), keyword: effectiveWakeWordKeyword())
+        wakeWordEnrolledMap.removeValue(forKey: key)
+        UserDefaults.standard.set(wakeWordEnrolledMap, forKey: PrefKey.wakeWordEnrolledMap)
+        if isWakeEnrolling {
+            cancelWakeEnrollment()
+        } else if wakeEnrollPhase == "error" {
+            wakeEnrollPhase = "idle"
+            wakeEnrollMessage = ""
+        }
+        if wakeWordEnabled {
+            enableWakeWordEngine()
+        }
+        pushSettingsState()
+    }
+
+    private func processWakeEnrollmentChunk(rawData: Data, level: Float) {
+        guard isWakeEnrolling, wakeEnrollPhase == "listening" else { return }
+        let now = Date().timeIntervalSince1970
+        if level >= wakeCommandSpeechThreshold {
+            if !wakeEnrollSpeechDetected {
+                wakeEnrollSpeechDetected = true
+                wakeEnrollStartedAt = now
+                for pre in wakeEnrollPreRoll {
+                    wakeEnrollBuffer.append(pre)
+                }
+                wakeEnrollPreRoll.removeAll()
+            }
+            wakeEnrollLastSpeechAt = now
+            wakeEnrollBuffer.append(rawData)
+        } else if wakeEnrollSpeechDetected {
+            wakeEnrollBuffer.append(rawData)
+        } else {
+            wakeEnrollPreRoll.append(rawData)
+            if wakeEnrollPreRoll.count > 3 {
+                wakeEnrollPreRoll.removeFirst(wakeEnrollPreRoll.count - 3)
+            }
+            if now - wakeEnrollStartedAt >= 6.0 {
+                wakeEnrollNextStepWorkItem?.cancel()
+                wakeEnrollNextStepWorkItem = nil
+                isWakeEnrolling = false
+                wakeEnrollPhase = "error"
+                wakeEnrollMessage = L("No voice detected. Please try again.", "음성이 감지되지 않았습니다. 다시 시도해 주세요.")
+                wakeEnrollPreRoll.removeAll()
+                wakeEnrollBuffer.removeAll(keepingCapacity: true)
+                wakeWordEngine.resetStream()
+                pushSettingsState()
+                return
+            }
+            return
+        }
+
+        if wakeEnrollSpeechDetected && (now - wakeEnrollLastSpeechAt >= 0.65 || now - wakeEnrollStartedAt >= 2.8) {
+            let captured = wakeEnrollBuffer
+            wakeEnrollBuffer.removeAll(keepingCapacity: true)
+            wakeEnrollPreRoll.removeAll()
+            wakeEnrollSpeechDetected = false
+            wakeEnrollPhase = "processing"
+            wakeEnrollMessage = ""
+            pushSettingsState()
+
+            let lang = resolvedWakeWordLanguage()
+            let enrollGen = wakeEnrollGeneration
+            wakeWordEngine.extractEnrollmentTokenLine(pcm16Data: captured, language: lang) { [weak self] tokenLine in
+                guard let self = self, self.isWakeEnrolling, self.wakeEnrollGeneration == enrollGen else { return }
+                if let line = tokenLine, !line.isEmpty {
+                    if !self.wakeEnrollCollected.contains(line) {
+                        self.wakeEnrollCollected.append(line)
+                    }
+                    if self.wakeEnrollStep < 3 {
+                        self.wakeEnrollStep += 1
+                        self.wakeEnrollMessage = ""
+                        let work = DispatchWorkItem { [weak self] in
+                            self?.beginWakeEnrollTake()
+                        }
+                        self.wakeEnrollNextStepWorkItem = work
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: work)
+                    } else {
+                        let key = self.wakeWordEnrollmentKey(language: self.resolvedWakeWordLanguage(), keyword: self.effectiveWakeWordKeyword())
+                        self.wakeWordEnrolledMap[key] = Array(self.wakeEnrollCollected.prefix(3))
+                        while self.wakeWordEnrolledMap.count > 20 {
+                            if let dropKey = self.wakeWordEnrolledMap.keys.first(where: { $0 != key }) {
+                                self.wakeWordEnrolledMap.removeValue(forKey: dropKey)
+                            } else {
+                                break
+                            }
+                        }
+                        UserDefaults.standard.set(self.wakeWordEnrolledMap, forKey: PrefKey.wakeWordEnrolledMap)
+                        self.isWakeEnrolling = false
+                        self.wakeEnrollStep = 0
+                        self.wakeEnrollPhase = "done"
+                        self.wakeEnrollMessage = ""
+                        self.wakeEnrollCollected.removeAll()
+                        self.enableWakeWordEngine()
+                    }
+                } else {
+                    self.wakeEnrollMessage = self.L("Please speak a bit more clearly.", "조금 더 또렷하게 다시 말해 주세요.")
+                    let work = DispatchWorkItem { [weak self] in
+                        self?.beginWakeEnrollTake()
+                    }
+                    self.wakeEnrollNextStepWorkItem = work
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: work)
+                }
+                self.pushSettingsState()
+            }
+        }
     }
 
     private func startArmedWakeCaptureIfNeeded() {
@@ -1509,9 +2006,134 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    private func saveShortcuts() {
+        let ud = UserDefaults.standard
+        ud.set(Int(pttShortcut.keyCode), forKey: PrefKey.pttShortcutKeyCode)
+        ud.set(Int(pttShortcut.modifiers), forKey: PrefKey.pttShortcutModifiers)
+        ud.set(Int(approveShortcut.keyCode), forKey: PrefKey.approveShortcutKeyCode)
+        ud.set(Int(approveShortcut.modifiers), forKey: PrefKey.approveShortcutModifiers)
+        if let sc = settingsShortcut {
+            ud.set(Int(sc.keyCode), forKey: PrefKey.settingsShortcutKeyCode)
+            ud.set(Int(sc.modifiers), forKey: PrefKey.settingsShortcutModifiers)
+        } else {
+            ud.removeObject(forKey: PrefKey.settingsShortcutKeyCode)
+            ud.removeObject(forKey: PrefKey.settingsShortcutModifiers)
+        }
+    }
+
+    private func startShortcutRecording(target: String) {
+        guard target == "ptt" || target == "approve" || target == "settings" else { return }
+        if isWakeEnrolling {
+            cancelWakeEnrollment()
+        }
+        if isPttActive {
+            endPtt(sendAudioEnd: false)
+        }
+        if wakeCommandActive {
+            finishWakeCommand(sendAudioEnd: false)
+        }
+        recordingShortcutTarget = target
+        shortcutErrorMessage = ""
+        pushSettingsState()
+    }
+
+    private func cancelShortcutRecording() {
+        recordingShortcutTarget = nil
+        shortcutErrorMessage = ""
+        pushSettingsState()
+    }
+
+    private func resetShortcut(target: String) {
+        if target == "ptt" || target == "all" {
+            pttShortcut = .defaultPtt
+        }
+        if target == "approve" || target == "all" {
+            approveShortcut = .defaultApprove
+        }
+        if target == "settings" || target == "all" {
+            settingsShortcut = nil
+        }
+        if pttShortcut == approveShortcut {
+            pttShortcut = .defaultPtt
+            approveShortcut = .defaultApprove
+        }
+        if let sc = settingsShortcut, sc == pttShortcut || sc == approveShortcut {
+            settingsShortcut = nil
+        }
+        recordingShortcutTarget = nil
+        shortcutErrorMessage = ""
+        saveShortcuts()
+        syncAllUI()
+    }
+
+    private func handleShortcutCapture(keyCode: UInt16, modifiers: UInt32) {
+        guard let target = recordingShortcutTarget else { return }
+        let normKeyCode = ShortcutBinding.normalizedKeyCode(keyCode)
+        if ShortcutBinding.isModifierKey(normKeyCode) {
+            return
+        }
+        if normKeyCode == 53 && modifiers == 0 {
+            cancelShortcutRecording()
+            return
+        }
+        if (normKeyCode == 51 || normKeyCode == 117) && modifiers == 0 {
+            resetShortcut(target: target)
+            return
+        }
+
+        let candidate = ShortcutBinding(keyCode: normKeyCode, modifiers: modifiers)
+        guard candidate.isValidCustomBinding() else {
+            if candidate.isReservedSystemCombo() {
+                shortcutErrorMessage = L("That shortcut is reserved by macOS.", "macOS 시스템 예약 단축키는 사용할 수 없습니다.")
+            } else {
+                shortcutErrorMessage = L("Include a modifier key (⌃ ⌥ ⇧ ⌘) or use F1–F19.", "보조키(⌃ ⌥ ⇧ ⌘)를 함께 누르거나 F1–F19를 사용해 주세요.")
+            }
+            pushSettingsState()
+            return
+        }
+
+        var others: [ShortcutBinding] = []
+        if target != "ptt" { others.append(pttShortcut) }
+        if target != "approve" { others.append(approveShortcut) }
+        if target != "settings", let sc = settingsShortcut { others.append(sc) }
+        if others.contains(candidate) {
+            shortcutErrorMessage = L("Already used by another Softdive shortcut.", "다른 Softdive 단축키와 중복됩니다.")
+            pushSettingsState()
+            return
+        }
+
+        if target == "ptt" {
+            pttShortcut = candidate
+        } else if target == "approve" {
+            approveShortcut = candidate
+        } else if target == "settings" {
+            settingsShortcut = candidate
+        }
+        recordingShortcutTarget = nil
+        shortcutErrorMessage = ""
+        saveShortcuts()
+        syncAllUI()
+    }
+
     private func handleCGKeyEvent(type: CGEventType, event: CGEvent) -> Bool {
+        if recordingShortcutTarget != nil {
+            if type == .flagsChanged {
+                return false
+            }
+            let keyCode = UInt16(event.getIntegerValueField(.keyboardEventKeycode))
+            let isRepeat = event.getIntegerValueField(.keyboardEventAutorepeat) != 0
+            if type == .keyDown && !isRepeat {
+                let mods = ShortcutBinding.modifiers(from: event.flags)
+                runOnMainSyncIfNeeded { [weak self] in
+                    self?.handleShortcutCapture(keyCode: keyCode, modifiers: mods)
+                }
+            }
+            return true
+        }
+
         if type == .flagsChanged {
-            if isPttActive && !event.flags.contains(.maskAlternate) {
+            let currentMods = ShortcutBinding.modifiers(from: event.flags)
+            if isPttActive && pttShortcut.modifiers != 0 && (currentMods & pttShortcut.modifiers) != pttShortcut.modifiers {
                 runOnMainSyncIfNeeded { [weak self] in
                     self?.endPtt()
                 }
@@ -1520,10 +2142,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         let keyCode = UInt16(event.getIntegerValueField(.keyboardEventKeycode))
+        let normKeyCode = ShortcutBinding.normalizedKeyCode(keyCode)
         let isRepeat = event.getIntegerValueField(.keyboardEventAutorepeat) != 0
+        let currentMods = ShortcutBinding.modifiers(from: event.flags)
 
         if pendingApprovalRequestId != nil && type == .keyDown && !isRepeat {
-            if keyCode == 36 && event.flags.contains(.maskCommand) { // ⌘Return approves safely
+            if normKeyCode == approveShortcut.keyCode && currentMods == approveShortcut.modifiers {
                 DispatchQueue.main.async { [weak self] in
                     self?.resolvePendingApproval(approved: true)
                 }
@@ -1535,6 +2159,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
                 return true
             }
+        }
+
+        if pendingApprovalRequestId == nil && type == .keyDown && !isRepeat && keyCode == 53 && isWakeEnrolling {
+            DispatchQueue.main.async { [weak self] in
+                self?.cancelWakeEnrollment()
+            }
+            return true
         }
 
         if pendingApprovalRequestId == nil && type == .keyDown && !isRepeat && keyCode == 53 && wakeCommandActive {
@@ -1561,18 +2192,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return false
         }
 
-        guard keyCode == 49 else { return false } // Space
+        if let sc = settingsShortcut,
+           type == .keyDown,
+           !isRepeat,
+           normKeyCode == sc.keyCode,
+           currentMods == sc.modifiers,
+           currentState != "running",
+           pendingApprovalRequestId == nil,
+           !isPttActive,
+           !wakeCommandActive {
+            DispatchQueue.main.async { [weak self] in
+                self?.settingsWindow.show()
+            }
+            return true
+        }
+
+        guard normKeyCode == pttShortcut.keyCode else { return false }
 
         if type == .keyDown {
-            let flags = event.flags
-            let hasOption = flags.contains(.maskAlternate)
-            let hasShift = flags.contains(.maskShift)
-            let hasCmdOrCtrl = flags.contains(.maskCommand) || flags.contains(.maskControl)
-
             if isPttActive && isRepeat {
                 return true
             }
-            guard hasOption && !hasShift && !hasCmdOrCtrl else { return false }
+            guard currentMods == pttShortcut.modifiers else { return false }
 
             if !isRepeat && !isPttActive {
                 runOnMainSyncIfNeeded { [weak self] in
@@ -1594,9 +2235,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @discardableResult
     private func handleKeyEvent(_ event: NSEvent) -> Bool {
-        // Inline approval keyboard shortcuts (⌘Return = approve safely, Esc = cancel)
+        if recordingShortcutTarget != nil {
+            if event.type == .keyDown && !event.isARepeat {
+                let mods = ShortcutBinding.modifiers(from: event.modifierFlags)
+                runOnMainSyncIfNeeded { [weak self] in
+                    self?.handleShortcutCapture(keyCode: event.keyCode, modifiers: mods)
+                }
+            }
+            return true
+        }
+
+        let currentMods = ShortcutBinding.modifiers(from: event.modifierFlags)
+        let normKeyCode = ShortcutBinding.normalizedKeyCode(event.keyCode)
+        // Inline approval keyboard shortcuts (custom approve shortcut / Esc = cancel)
         if pendingApprovalRequestId != nil && event.type == .keyDown && !event.isARepeat {
-            if event.keyCode == 36 && event.modifierFlags.contains(.command) { // ⌘Return
+            if normKeyCode == approveShortcut.keyCode && currentMods == approveShortcut.modifiers {
                 DispatchQueue.main.async { [weak self] in
                     self?.resolvePendingApproval(approved: true)
                 }
@@ -1608,6 +2261,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
                 return true
             }
+        }
+
+        if pendingApprovalRequestId == nil && event.type == .keyDown && !event.isARepeat && event.keyCode == 53 && isWakeEnrolling {
+            DispatchQueue.main.async { [weak self] in
+                self?.cancelWakeEnrollment()
+            }
+            return true
         }
 
         if pendingApprovalRequestId == nil && event.type == .keyDown && !event.isARepeat && event.keyCode == 53 && wakeCommandActive {
@@ -1634,17 +2294,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return false
         }
 
-        // Space keyCode = 49
-        guard event.keyCode == 49 else { return false }
+        if let sc = settingsShortcut,
+           event.type == .keyDown,
+           !event.isARepeat,
+           normKeyCode == sc.keyCode,
+           currentMods == sc.modifiers,
+           currentState != "running",
+           pendingApprovalRequestId == nil,
+           !isPttActive,
+           !wakeCommandActive {
+            DispatchQueue.main.async { [weak self] in
+                self?.settingsWindow.show()
+            }
+            return true
+        }
+
+        guard normKeyCode == pttShortcut.keyCode else { return false }
 
         if event.type == .keyDown {
-            let flags = event.modifierFlags
-            let hasOption = flags.contains(.option)
-            let hasShift = flags.contains(.shift)
-            let hasCmdOrCtrl = flags.contains(.command) || flags.contains(.control)
-            guard hasOption && !hasShift && !hasCmdOrCtrl else { return false }
+            guard currentMods == pttShortcut.modifiers else { return false }
 
-            // ⌥Space (without Shift): hold-to-talk PTT
             if !event.isARepeat && !isPttActive {
                 runOnMainSyncIfNeeded { [weak self] in
                     self?.beginPtt()
@@ -1664,7 +2333,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func handleFlagsChanged(_ event: NSEvent) {
-        if isPttActive && !event.modifierFlags.contains(.option) {
+        let currentMods = ShortcutBinding.modifiers(from: event.modifierFlags)
+        if isPttActive && pttShortcut.modifiers != 0 && (currentMods & pttShortcut.modifiers) != pttShortcut.modifiers {
             runOnMainSyncIfNeeded { [weak self] in
                 self?.endPtt()
             }
@@ -1695,6 +2365,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func beginPtt() {
         guard !isPttActive else { return }
+        if isWakeEnrolling {
+            cancelWakeEnrollment()
+        }
         if wakeCommandActive {
             finishWakeCommand(sendAudioEnd: false)
         }
@@ -1883,6 +2556,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 return
             }
 
+            if self.isWakeEnrolling {
+                self.processWakeEnrollmentChunk(rawData: rawData, level: level)
+                return
+            }
+
             if self.wakeCommandActive {
                 let now = Date().timeIntervalSince1970
                 if level >= self.wakeCommandSpeechThreshold {
@@ -2045,6 +2723,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func handleKillSwitch(reason: String) {
+        if isWakeEnrolling {
+            cancelWakeEnrollment()
+        }
         if wakeCommandActive {
             finishWakeCommand(sendAudioEnd: false)
         }
@@ -2125,7 +2806,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             isRunning: isTaskRunning || pendingApprovalRequestId != nil,
             captionText: captionText,
             captionTone: captionTone,
-            language: resolvedLanguage()
+            language: resolvedLanguage(),
+            approveShortcutLabel: approveShortcut.displayString
         )
     }
 

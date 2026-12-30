@@ -1494,8 +1494,28 @@
 
           btnCancel.innerHTML = '<span class="btn-label-ko">' + (isEn ? "Stop" : "중단") + '</span> <span class="key-hint"><span class="key-hint-text">Esc</span></span>';
           btnCancel.setAttribute("aria-label", isEn ? "Stop (Esc)" : "중단 (Esc)");
-          btnApprove.innerHTML = '<span class="btn-label-ko">' + (isEn ? "Approve" : "승인") + '</span> <span class="key-hint"><span class="key-hint-text">⌘</span>' + RETURN_SVG + '</span>';
-          btnApprove.setAttribute("aria-label", isEn ? "Approve (Command+Return)" : "승인 (Command+Return)");
+          var approveKey = (typeof payload.approveShortcutLabel === "string" && payload.approveShortcutLabel.trim())
+            ? payload.approveShortcutLabel.trim()
+            : "⌘↩";
+          if (approveKey === "⌘↩") {
+            btnApprove.innerHTML = '<span class="btn-label-ko">' + (isEn ? "Approve" : "승인") + '</span> <span class="key-hint"><span class="key-hint-text">⌘</span>' + RETURN_SVG + '</span>';
+            btnApprove.setAttribute("aria-label", isEn ? "Approve (Command+Return)" : "승인 (Command+Return)");
+          } else {
+            btnApprove.textContent = "";
+            var approveLbl = document.createElement("span");
+            approveLbl.className = "btn-label-ko";
+            approveLbl.textContent = isEn ? "Approve" : "승인";
+            var approveHint = document.createElement("span");
+            approveHint.className = "key-hint";
+            var approveHintText = document.createElement("span");
+            approveHintText.className = "key-hint-text";
+            approveHintText.textContent = approveKey;
+            approveHint.appendChild(approveHintText);
+            btnApprove.appendChild(approveLbl);
+            btnApprove.appendChild(document.createTextNode(" "));
+            btnApprove.appendChild(approveHint);
+            btnApprove.setAttribute("aria-label", (isEn ? "Approve (" : "승인 (") + approveKey + ")");
+          }
           approvalListeningText.textContent = isEn ? "Listening…" : "듣는 중…";
 
           var dismissText = isEn ? "Close" : "닫기";

@@ -13,7 +13,7 @@
     }
     body {
       overflow: hidden;
-      background: rgba(246, 247, 249, 0.56);
+      background: rgba(244, 246, 249, 0.90);
       font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Apple SD Gothic Neo", sans-serif;
       color: #0F172A;
       -webkit-font-smoothing: antialiased;
@@ -43,7 +43,7 @@
 
     .top-chrome {
       flex-shrink: 0;
-      padding: 30px 16px 8px;
+      padding: 24px 16px 8px;
       display: flex;
       flex-direction: column;
       gap: 7px;
@@ -94,7 +94,7 @@
 
     .tabs {
       display: grid;
-      grid-template-columns: 1fr 1fr;
+      grid-template-columns: repeat(3, 1fr);
       gap: 2px;
       padding: 2px;
       border-radius: 9px;
@@ -127,7 +127,7 @@
       min-height: 0;
       overflow-x: hidden;
       overflow-y: auto;
-      padding: 4px 16px 12px;
+      padding: 4px 16px 14px;
     }
 
     .tab-panel {
@@ -339,10 +339,14 @@
       text-align: left;
       cursor: pointer;
     }
-    .pop-item:hover:not(:disabled),
-    .pop-item:focus-visible:not(:disabled) {
+    .pop-item:hover:not(:disabled) {
       background: rgba(15, 23, 42, 0.06);
       outline: none;
+    }
+    .pop-item:focus-visible:not(:disabled) {
+      background: rgba(13, 148, 136, 0.12);
+      outline: 2px solid #0D9488;
+      outline-offset: -2px;
     }
     .pop-item.selected {
       background: rgba(13, 148, 136, 0.10);
@@ -352,9 +356,13 @@
     .pop-item.danger {
       color: #B91C1C;
     }
-    .pop-item.danger:hover:not(:disabled),
-    .pop-item.danger:focus-visible:not(:disabled) {
+    .pop-item.danger:hover:not(:disabled) {
       background: rgba(185, 28, 28, 0.08);
+    }
+    .pop-item.danger:focus-visible:not(:disabled) {
+      background: rgba(185, 28, 28, 0.10);
+      outline: 2px solid #B91C1C;
+      outline-offset: -2px;
     }
     .pop-item.pop-add-link {
       color: #0F766E;
@@ -535,7 +543,9 @@
     input[type="text"]:focus { border-color: #0D9488; }
     .wake-drawer {
       display: none;
-      padding: 8px 0 6px;
+      margin-top: 6px;
+      padding: 9px 0 2px;
+      border-top: 0.5px solid rgba(15, 23, 42, 0.07);
       flex-direction: column;
       gap: 7px;
     }
@@ -550,7 +560,7 @@
       display: inline-flex;
       align-items: center;
       gap: 6px;
-      font-size: 11.5px;
+      font-size: 12px;
       color: #475569;
       min-width: 0;
     }
@@ -561,6 +571,142 @@
     }
     .wake-status.error { color: #991B1B; }
     .wake-status.ready { color: #047857; }
+    .wake-controls-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: nowrap;
+    }
+    .wake-sens-group {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+    .wake-sens-label {
+      font-size: 12px;
+      font-weight: 500;
+      color: #475569;
+      white-space: nowrap;
+    }
+    .wake-enroll-actions {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      flex-shrink: 0;
+    }
+    .wake-enroll-bar {
+      display: none;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 6px 10px;
+      border-radius: 8px;
+      background: rgba(13, 148, 136, 0.10);
+      border: none;
+      font-size: 12px;
+      color: #0F766E;
+    }
+    .wake-enroll-bar.open { display: flex; }
+    .wake-enroll-bar.error {
+      background: rgba(220, 38, 38, 0.09);
+      color: #991B1B;
+    }
+    .wake-enroll-text {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      min-width: 0;
+    }
+    .shortcut-controls {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+    .shortcut-pill {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-width: 96px;
+      height: 28px;
+      padding: 0 11px;
+      border-radius: 7px;
+      border: 0.75px solid rgba(15, 23, 42, 0.16);
+      background: #FFFFFF;
+      color: #0F172A;
+      font-family: inherit;
+      font-size: 12px;
+      font-weight: 600;
+      letter-spacing: 0.01em;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: border-color 120ms ease, background 120ms ease, box-shadow 120ms ease, color 120ms ease;
+    }
+    .shortcut-pill:hover {
+      border-color: rgba(15, 23, 42, 0.30);
+      background: #F1F5F9;
+    }
+    .shortcut-pill.recording {
+      border-color: #0D9488;
+      background: rgba(13, 148, 136, 0.09);
+      color: #0F766E;
+      box-shadow: 0 0 0 3px rgba(13, 148, 136, 0.16);
+    }
+    .shortcut-pill.empty {
+      color: #475569;
+      font-weight: 500;
+      border-style: dashed;
+      border-color: rgba(15, 23, 42, 0.36);
+    }
+    .shortcut-pill.empty:hover {
+      color: #0F172A;
+    }
+    .section-meta-hint {
+      font-size: 12px;
+      font-weight: 400;
+      color: #475569;
+    }
+    .fixed-sc-label {
+      font-size: 12px;
+      font-weight: 500;
+      color: #475569;
+      padding: 0 4px 4px;
+      margin-top: 8px;
+    }
+    .fixed-sc-card {
+      background: rgba(255, 255, 255, 0.62);
+    }
+    #tabInput .card.padded { padding: 6px 12px; }
+    #tabInput .row { padding: 5.5px 0; }
+    #tabInput .section-group { margin-bottom: 10px; }
+    #tabInput .section-group:last-child { margin-bottom: 0; }
+    #tabInput .wake-drawer {
+      margin-top: 4px;
+      padding: 7px 0 1px;
+      gap: 5px;
+    }
+    .shortcut-hint {
+      display: none;
+      margin-top: 4px;
+      padding: 8px 0 2px;
+      border-top: 0.5px solid rgba(15, 23, 42, 0.07);
+      font-size: 12px;
+      color: #475569;
+      min-height: 24px;
+    }
+    .shortcut-hint.show {
+      display: block;
+    }
+    .shortcut-hint.error {
+      color: #991B1B;
+      font-weight: 500;
+    }
+    .shortcut-hint.recording {
+      color: #0F766E;
+      font-weight: 500;
+    }
     .key-error {
       font-size: 12px;
       color: #991B1B;
@@ -678,7 +824,7 @@
       position: absolute;
       inset: 2px 0;
       border-radius: 9999px;
-      background: rgba(15, 23, 42, 0.20);
+      background: rgba(15, 23, 42, 0.36);
       transition: background 160ms ease;
     }
     .switch.on::before { background: #0D9488; }
@@ -727,33 +873,20 @@
       min-width: 0;
     }
 
-    .shortcuts {
-      flex-shrink: 0;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      gap: 12px;
-      font-size: 12px;
-      color: #475569;
-      padding: 7px 16px 9px;
-      border-top: 1px solid rgba(15, 23, 42, 0.06);
-      flex-wrap: nowrap;
-      white-space: nowrap;
-    }
     kbd {
       font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
-      font-size: 11.5px;
+      font-size: 12px;
       font-weight: 600;
-      padding: 1px 5px;
+      padding: 1px 6px;
       border-radius: 5px;
       background: rgba(255, 255, 255, 0.85);
-      border: 0.75px solid rgba(15, 23, 42, 0.14);
+      border: 0.75px solid rgba(15, 23, 42, 0.16);
       color: #0F172A;
     }
 
     .toast {
       position: fixed;
-      bottom: 12px;
+      bottom: 14px;
       left: 50%;
       transform: translateX(-50%) translateY(10px);
       background: #0F172A;
@@ -785,9 +918,9 @@
       flex-direction: column;
       gap: 6px;
       padding: 10px 12px;
-      border-radius: 11px;
-      background: linear-gradient(180deg, rgba(255, 255, 255, 0.94), rgba(248, 252, 251, 0.90));
-      border: 1px solid rgba(13, 148, 136, 0.24);
+      border-radius: 12px;
+      background: linear-gradient(180deg, rgba(240, 253, 250, 0.95), rgba(230, 249, 245, 0.91));
+      border: 1px solid rgba(13, 148, 136, 0.28);
       box-shadow: 0 1px 3px rgba(15, 23, 42, 0.05);
     }
     .onboarding-card.show {
@@ -798,6 +931,26 @@
       align-items: center;
       justify-content: space-between;
       gap: 10px;
+    }
+    .ob-head-right {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .ob-dismiss-btn {
+      font-family: inherit;
+      font-size: 12px;
+      font-weight: 500;
+      color: #335C5A;
+      background: transparent;
+      border: none;
+      padding: 2px 6px;
+      border-radius: 5px;
+      cursor: pointer;
+    }
+    .ob-dismiss-btn:hover {
+      background: rgba(13, 148, 136, 0.10);
+      color: #115E59;
     }
     .ob-title-wrap {
       display: inline-flex;
@@ -813,12 +966,12 @@
     .ob-count {
       display: inline-flex;
       align-items: center;
-      height: 18px;
+      height: 19px;
       padding: 0 6px;
       border-radius: 9999px;
-      background: rgba(13, 148, 136, 0.12);
+      background: rgba(13, 148, 136, 0.14);
       color: #115E59;
-      font-size: 11px;
+      font-size: 12px;
       font-weight: 700;
       font-variant-numeric: tabular-nums;
     }
@@ -865,18 +1018,18 @@
       flex: 1;
     }
     .ob-badge {
-      width: 20px;
-      height: 20px;
+      width: 21px;
+      height: 21px;
       border-radius: 9999px;
       display: inline-flex;
       align-items: center;
       justify-content: center;
       flex-shrink: 0;
-      font-size: 11px;
+      font-size: 12px;
       font-weight: 700;
-      color: #475569;
-      background: rgba(15, 23, 42, 0.05);
-      border: 1px solid rgba(15, 23, 42, 0.14);
+      color: #335C5A;
+      background: rgba(13, 148, 136, 0.07);
+      border: 1px solid rgba(13, 148, 136, 0.20);
     }
     .ob-badge.active {
       color: #115E59;
@@ -913,14 +1066,14 @@
     }
     .ob-item-sub {
       font-size: 12px;
-      color: #475569;
+      color: #335C5A;
       line-height: 1.25;
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
     }
     .ob-item.done .ob-item-sub {
-      color: #64748B;
+      color: #4B7371;
     }
     .ob-btn {
       height: 25px;
@@ -929,11 +1082,242 @@
       flex-shrink: 0;
     }
     .ob-done-tag {
-      font-size: 11.5px;
+      font-size: 12px;
       font-weight: 600;
       color: #047857;
       flex-shrink: 0;
       padding-right: 2px;
+    }
+
+    @media (prefers-color-scheme: dark) {
+      body {
+        background: rgba(28, 31, 38, 0.94);
+        color: #F1F5F9;
+      }
+      ::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.22); }
+      ::-webkit-scrollbar-thumb:hover { background: rgba(255, 255, 255, 0.34); }
+      :focus-visible { outline-color: #2DD4BF; }
+      .top-chrome.scrolled {
+        background: rgba(28, 31, 38, 0.88);
+        border-bottom-color: rgba(255, 255, 255, 0.08);
+      }
+      .brand-title { color: #F8FAFC; }
+      .conn-state { color: #CBD5E1; }
+      .status-dot { background: #64748B; }
+      .status-dot.ok { background: #34D399; }
+      .status-dot.warn { background: #FBBF24; }
+      .tabs { background: rgba(255, 255, 255, 0.09); }
+      .tab-btn { color: #B6C2D4; }
+      .tab-btn:hover { color: #F8FAFC; }
+      .tab-btn.active {
+        background: #374050;
+        color: #F8FAFC;
+        box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+      }
+      .section-label, .fixed-sc-label { color: #9FB0C7; }
+      .section-meta-hint { color: #9FB0C7; }
+      .card {
+        background: #262C37;
+        border-color: rgba(255, 255, 255, 0.11);
+      }
+      .fixed-sc-card {
+        background: rgba(38, 44, 55, 0.68);
+      }
+      .card.card-highlight {
+        border-color: rgba(45, 212, 191, 0.52);
+      }
+      .row + .row,
+      .model-row + .model-row,
+      .prov-row + .prov-row,
+      .key-drawer,
+      .wake-drawer,
+      .perm-rows,
+      .perm-help,
+      .prov-add-slot,
+      .pop-group + .pop-group,
+      .ob-item,
+      .shortcut-hint {
+        border-color: rgba(255, 255, 255, 0.09);
+      }
+      .row-label,
+      .model-row-title,
+      .prov-name,
+      .card-title,
+      .ob-title,
+      .ob-item-title,
+      .key-field-label { color: #F1F5F9; }
+      .row-sub,
+      .model-row-sub,
+      .prov-sub,
+      .perm-help-text,
+      .wake-sens-label,
+      .wake-status,
+      .voice-readout,
+      .shortcut-hint { color: #A6B4C8; }
+      .prov-sub.warn { color: #FCD34D; }
+      .prov-sub.ok, .wake-status.ready { color: #34D399; }
+      .wake-status.error, .key-error, .shortcut-hint.error { color: #FCA5A5; }
+      .shortcut-hint.recording { color: #5EEAD4; }
+      .model-trigger, .effort-trigger {
+        background: #323947;
+        border-color: rgba(255, 255, 255, 0.18);
+        color: #F8FAFC;
+      }
+      .effort-trigger {
+        background: rgba(255, 255, 255, 0.08);
+        border-color: rgba(255, 255, 255, 0.14);
+        color: #E2E8F0;
+      }
+      .model-trigger:hover, .effort-trigger:hover {
+        border-color: rgba(255, 255, 255, 0.32);
+        background: #3D4657;
+      }
+      .caret-icon { color: #A6B4C8; }
+      .popover {
+        background: #2B3240;
+        border-color: rgba(255, 255, 255, 0.14);
+        box-shadow: 0 14px 32px rgba(0, 0, 0, 0.55), 0 2px 6px rgba(0, 0, 0, 0.28);
+      }
+      .pop-sep { background: rgba(255, 255, 255, 0.10); }
+      .pop-header, .pop-group-label, .pop-tag { color: #9FB0C7; }
+      .pop-item { color: #F1F5F9; }
+      .pop-item:hover:not(:disabled) { background: rgba(255, 255, 255, 0.08); }
+      .pop-item:focus-visible:not(:disabled) {
+        background: rgba(45, 212, 191, 0.16);
+        outline: 2px solid #2DD4BF;
+        outline-offset: -2px;
+      }
+      .pop-item.selected {
+        background: rgba(45, 212, 191, 0.16);
+        color: #5EEAD4;
+      }
+      .pop-item.selected .pop-tag, .check-icon, .pop-item.pop-add-link { color: #5EEAD4; }
+      .pop-item.danger { color: #FCA5A5; }
+      .pop-item.danger:hover:not(:disabled) { background: rgba(248, 113, 113, 0.14); }
+      .pop-item.danger:focus-visible:not(:disabled) {
+        background: rgba(248, 113, 113, 0.18);
+        outline: 2px solid #F87171;
+        outline-offset: -2px;
+      }
+      .pop-item:disabled { color: #64748B; }
+      .pop-tag.warn { color: #FCD34D; }
+      .prov-icon {
+        background: rgba(255, 255, 255, 0.07);
+        border-color: rgba(255, 255, 255, 0.10);
+      }
+      .prov-add-slot { color: #CBD5E1; }
+      .prov-add-slot:hover, .prov-add-slot[aria-expanded="true"] {
+        background: rgba(255, 255, 255, 0.06);
+        color: #F8FAFC;
+      }
+      .icon-menu-btn { color: #A6B4C8; }
+      .icon-menu-btn:hover, .icon-menu-btn[aria-expanded="true"] {
+        background: rgba(255, 255, 255, 0.10);
+        color: #F8FAFC;
+      }
+      input[type="password"],
+      input[type="text"],
+      .lang-select {
+        background-color: #1D222B;
+        border-color: rgba(255, 255, 255, 0.18);
+        color: #F8FAFC;
+      }
+      input[type="password"]::placeholder,
+      input[type="text"]::placeholder { color: #8B9BB2; }
+      input[type="password"]:focus,
+      input[type="text"]:focus { border-color: #2DD4BF; }
+      .lang-select {
+        background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 16 16' fill='none'%3E%3Cpath d='M4.5 6.2L8 9.8l3.5-3.6' stroke='%23A6B4C8' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+        background-repeat: no-repeat;
+        background-position: right 8px center;
+      }
+      .btn {
+        background: #323947;
+        border-color: rgba(255, 255, 255, 0.16);
+        color: #F1F5F9;
+      }
+      .btn:hover:not(:disabled) { background: #3D4657; }
+      .btn-primary {
+        background: #14B8A6;
+        border-color: #14B8A6;
+        color: #052E2B;
+      }
+      .btn-primary:hover:not(:disabled) { background: #2DD4BF; filter: none; }
+      .btn-subtle {
+        background: rgba(255, 255, 255, 0.11);
+        border-color: transparent;
+        color: #E2E8F0;
+      }
+      .btn-subtle:hover:not(:disabled) { background: rgba(255, 255, 255, 0.18); }
+      .btn-link { color: #5EEAD4; }
+      .btn-link:hover { background: rgba(255, 255, 255, 0.08); }
+      .btn-link.muted { color: #B6C2D4; }
+      .switch::before { background: rgba(255, 255, 255, 0.28); }
+      .switch.on::before { background: #14B8A6; }
+      .badge.ok { background: rgba(16, 185, 129, 0.20); color: #6EE7B7; }
+      .badge.miss { background: rgba(245, 158, 11, 0.20); color: #FCD34D; }
+      .shortcut-pill {
+        background: #323947;
+        border-color: rgba(255, 255, 255, 0.18);
+        color: #F8FAFC;
+      }
+      .shortcut-pill:hover {
+        background: #3D4657;
+        border-color: rgba(255, 255, 255, 0.32);
+      }
+      .shortcut-pill.recording {
+        border-color: #2DD4BF;
+        background: rgba(45, 212, 191, 0.14);
+        color: #5EEAD4;
+        box-shadow: 0 0 0 3px rgba(45, 212, 191, 0.22);
+      }
+      .shortcut-pill.empty {
+        background: transparent;
+        border-color: rgba(255, 255, 255, 0.34);
+        color: #B6C2D4;
+      }
+      .shortcut-pill.empty:hover { color: #F8FAFC; }
+      kbd {
+        background: #323947;
+        border-color: rgba(255, 255, 255, 0.22);
+        color: #F1F5F9;
+      }
+      .wake-enroll-bar {
+        background: rgba(45, 212, 191, 0.14);
+        color: #5EEAD4;
+      }
+      .wake-enroll-bar.error {
+        background: rgba(248, 113, 113, 0.14);
+        color: #FCA5A5;
+      }
+      .onboarding-card {
+        background: linear-gradient(180deg, rgba(18, 42, 44, 0.92), rgba(22, 34, 42, 0.94));
+        border-color: rgba(45, 212, 191, 0.28);
+        box-shadow: 0 1px 3px rgba(0, 0, 0, 0.30);
+      }
+      .ob-dismiss-btn { color: #9BC4C0; }
+      .ob-dismiss-btn:hover { background: rgba(45, 212, 191, 0.14); color: #CCFBF1; }
+      .ob-count { background: rgba(45, 212, 191, 0.18); color: #5EEAD4; }
+      .ob-seg { background: rgba(255, 255, 255, 0.14); }
+      .ob-seg.done { background: #14B8A6; }
+      .ob-badge {
+        color: #9BC4C0;
+        background: rgba(45, 212, 191, 0.10);
+        border-color: rgba(45, 212, 191, 0.24);
+      }
+      .ob-badge.active {
+        color: #5EEAD4;
+        background: rgba(45, 212, 191, 0.18);
+        border-color: rgba(45, 212, 191, 0.56);
+      }
+      .ob-item.done .ob-item-title { color: #9FB0C7; }
+      .ob-item-sub { color: #9BC4C0; }
+      .ob-item.done .ob-item-sub { color: #84A9A5; }
+      .ob-done-tag { color: #34D399; }
+      .toast {
+        background: #F1F5F9;
+        color: #0F172A;
+      }
     }
 
     @media (prefers-reduced-motion: reduce) {
@@ -976,150 +1360,66 @@
     </header>
 
     <div class="tabs" role="tablist" aria-label="설정 탭">
-      <button id="tabBtnModels" class="tab-btn active" type="button" role="tab" aria-selected="true" aria-controls="tabModels" data-i18n="tabModels">모델</button>
-      <button id="tabBtnGeneral" class="tab-btn" type="button" role="tab" aria-selected="false" aria-controls="tabGeneral" data-i18n="tabGeneral">일반</button>
+      <button id="tabBtnGeneral" class="tab-btn active" type="button" role="tab" aria-selected="true" aria-controls="tabGeneral" data-i18n="tabGeneral">일반</button>
+      <button id="tabBtnModels" class="tab-btn" type="button" role="tab" aria-selected="false" aria-controls="tabModels" data-i18n="tabModels">모델</button>
+      <button id="tabBtnInput" class="tab-btn" type="button" role="tab" aria-selected="false" aria-controls="tabInput" data-i18n="tabInput">입력</button>
     </div>
     </div>
 
     <main id="scrollBody">
-    <section id="onboardingCard" class="onboarding-card" aria-label="시작 설정">
-      <div class="ob-head">
-        <div class="ob-title-wrap">
-          <span class="ob-title" data-i18n="obTitle">시작 설정</span>
-          <span id="obCount" class="ob-count">0/3</span>
-        </div>
-        <div class="ob-progress" aria-hidden="true">
-          <span id="obSeg1" class="ob-seg"></span>
-          <span id="obSeg2" class="ob-seg"></span>
-          <span id="obSeg3" class="ob-seg"></span>
-        </div>
-      </div>
-      <div class="ob-list">
-        <div id="obStepPerms" class="ob-item">
-          <div class="ob-left">
-            <span id="obBadge1" class="ob-badge">1</span>
-            <div class="ob-copy">
-              <span class="ob-item-title" data-i18n="obStep1Title">macOS 권한 허용</span>
-              <span id="obStep1Sub" class="ob-item-sub">손쉬운 사용 · 화면 기록 · 마이크</span>
+      <section id="tabGeneral" class="tab-panel active" role="tabpanel" aria-labelledby="tabBtnGeneral">
+        <section id="onboardingCard" class="onboarding-card" aria-label="시작 설정">
+          <div class="ob-head">
+            <div class="ob-title-wrap">
+              <span class="ob-title" data-i18n="obTitle">시작 설정</span>
+              <span id="obCount" class="ob-count">0/3</span>
             </div>
-          </div>
-          <button id="obBtnPerms" class="btn btn-subtle ob-btn" type="button" data-i18n="obActionPerms">권한 열기</button>
-          <span id="obDone1" class="ob-done-tag" style="display:none;" data-i18n="obDone">완료</span>
-        </div>
-        <div id="obStepProvider" class="ob-item">
-          <div class="ob-left">
-            <span id="obBadge2" class="ob-badge">2</span>
-            <div class="ob-copy">
-              <span class="ob-item-title" data-i18n="obStep2Title">AI 프로바이더 연결</span>
-              <span id="obStep2Sub" class="ob-item-sub" data-i18n="obStep2Sub">Antigravity 또는 Claude 로그인</span>
-            </div>
-          </div>
-          <button id="obBtnProvider" class="btn btn-subtle ob-btn" type="button" data-i18n="obActionProvider">연결하기</button>
-          <span id="obDone2" class="ob-done-tag" style="display:none;" data-i18n="obDone">완료</span>
-        </div>
-        <div id="obStepVoice" class="ob-item">
-          <div class="ob-left">
-            <span id="obBadge3" class="ob-badge">3</span>
-            <div class="ob-copy">
-              <span class="ob-item-title" data-i18n="obStep3Title">Gemini Live 음성 키 등록</span>
-              <span id="obStep3Sub" class="ob-item-sub" data-i18n="obStep3Sub">무료 티어 키 지원</span>
-            </div>
-          </div>
-          <button id="obBtnVoice" class="btn btn-subtle ob-btn" type="button" data-i18n="obActionVoice">키 등록</button>
-          <span id="obDone3" class="ob-done-tag" style="display:none;" data-i18n="obDone">완료</span>
-        </div>
-      </div>
-    </section>
-
-      <section id="tabModels" class="tab-panel active" role="tabpanel" aria-labelledby="tabBtnModels">
-        <div class="section-group">
-          <div class="section-head">
-            <h2 class="section-label" data-i18n="secDefaults">기본값</h2>
-          </div>
-          <div class="card">
-            <div class="model-row">
-              <div class="model-row-label">
-                <span class="model-row-title" id="primaryTitle" data-i18n="primaryTitle">기본</span>
-                <span class="model-row-sub" data-i18n="primarySub">화면 조작</span>
+            <div class="ob-head-right">
+              <div class="ob-progress" aria-hidden="true">
+                <span id="obSeg1" class="ob-seg"></span>
+                <span id="obSeg2" class="ob-seg"></span>
+                <span id="obSeg3" class="ob-seg"></span>
               </div>
-              <div class="control-pair">
-                <div class="picker-wrap">
-                  <button id="actionModelBtn" class="model-trigger" type="button" aria-haspopup="listbox" aria-expanded="false" aria-controls="actionPopover" aria-labelledby="primaryTitle actionModelLabel">
-                    <span id="actionModelIcon" class="model-icon-slot"></span>
-                    <svg id="actionWarnIcon" class="warn-icon" viewBox="0 0 16 16" fill="none" style="display:none;" aria-hidden="true">
-                      <path d="M8 2.2L14.2 13H1.8L8 2.2Z" fill="#FEF3C7" stroke="#D97706" stroke-width="1.2" stroke-linejoin="round"/>
-                      <path d="M8 6v3.2" stroke="#92400E" stroke-width="1.4" stroke-linecap="round"/>
-                      <circle cx="8" cy="11.2" r="0.8" fill="#92400E"/>
-                    </svg>
-                    <span id="actionModelLabel" class="model-trigger-label">Gemini Helium</span>
-                    <svg class="caret-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                      <path d="M4.5 6.2L8 9.8l3.5-3.6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
-                    </svg>
-                  </button>
-                  <div id="actionPopover" class="popover" role="listbox" aria-label="기본 모델 선택"></div>
-                </div>
-                <div class="picker-wrap">
-                  <button id="actionEffortBtn" class="effort-trigger" type="button" aria-haspopup="listbox" aria-expanded="false" aria-controls="actionEffortPopover" aria-label="기본 모델 추론 깊이" title="추론 깊이">
-                    <span id="actionEffortLabel">보통</span>
-                    <svg class="caret-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                      <path d="M4.5 6.2L8 9.8l3.5-3.6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
-                    </svg>
-                  </button>
-                  <div id="actionEffortPopover" class="popover effort-pop" role="listbox" aria-label="기본 추론 깊이"></div>
+              <button id="obDismissBtn" class="ob-dismiss-btn" type="button" data-i18n="obDismiss">나중에</button>
+            </div>
+          </div>
+          <div class="ob-list">
+            <div id="obStepPerms" class="ob-item">
+              <div class="ob-left">
+                <span id="obBadge1" class="ob-badge">1</span>
+                <div class="ob-copy">
+                  <span class="ob-item-title" data-i18n="obStep1Title">macOS 권한 허용</span>
+                  <span id="obStep1Sub" class="ob-item-sub">손쉬운 사용 · 화면 기록 · 마이크</span>
                 </div>
               </div>
+              <button id="obBtnPerms" class="btn btn-subtle ob-btn" type="button" data-i18n="obActionPerms">권한 열기</button>
+              <span id="obDone1" class="ob-done-tag" style="display:none;" data-i18n="obDone">완료</span>
             </div>
-
-            <div class="model-row">
-              <div class="model-row-label">
-                <span class="model-row-title" data-i18n="voiceTitle">음성</span>
-                <span id="liveSubHint" class="model-row-sub">실시간 음성 입력</span>
+            <div id="obStepProvider" class="ob-item">
+              <div class="ob-left">
+                <span id="obBadge2" class="ob-badge">2</span>
+                <div class="ob-copy">
+                  <span class="ob-item-title" data-i18n="obStep2Title">AI 프로바이더 연결</span>
+                  <span id="obStep2Sub" class="ob-item-sub" data-i18n="obStep2Sub">Antigravity 또는 Claude 로그인</span>
+                </div>
               </div>
-              <div id="voicePickerWrap" class="picker-wrap">
-                <button id="liveModelBtn" class="model-trigger" type="button" aria-haspopup="listbox" aria-expanded="false" aria-controls="liveModelPopover" aria-label="음성 모델 선택">
-                  <span id="voiceDot" class="status-dot ok" aria-hidden="true"></span>
-                  <span id="liveModelLabel" class="model-trigger-label">Gemini 4 Live</span>
-                  <svg class="caret-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                    <path d="M4.5 6.2L8 9.8l3.5-3.6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
-                  </svg>
-                </button>
-                <div id="liveModelPopover" class="popover live-pop" role="listbox" aria-label="음성 모델 선택"></div>
-              </div>
-              <button id="btnGoLiveKey" class="btn-link" type="button" style="display:none;" data-i18n="addKeyLink">키 등록하기 →</button>
+              <button id="obBtnProvider" class="btn btn-subtle ob-btn" type="button" data-i18n="obActionProvider">연결하기</button>
+              <span id="obDone2" class="ob-done-tag" style="display:none;" data-i18n="obDone">완료</span>
             </div>
-          </div>
-        </div>
-
-        <div class="section-group prov-group">
-          <div class="section-head">
-            <h2 class="section-label" data-i18n="secProviders">프로바이더</h2>
-            <button id="btnRefreshProviders" class="btn-link muted" type="button" aria-label="프로바이더 상태 새로고침">
-              <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                <path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9M13.5 3v3.5H10" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
-              </svg>
-              <span data-i18n="refresh">새로고침</span>
-            </button>
-          </div>
-          <div id="providersCard" class="card">
-            <div id="providerList"></div>
-
-            <div id="keyDrawer" class="key-drawer">
-              <div class="key-field-head">
-                <label class="key-field-label" for="liveKeyInput" data-i18n="liveKeyTitle">Gemini Live 음성 키</label>
-                <button id="btnOpenAiStudio" class="btn-link" type="button" data-i18n="getKey">키 발급 ↗</button>
+            <div id="obStepVoice" class="ob-item">
+              <div class="ob-left">
+                <span id="obBadge3" class="ob-badge">3</span>
+                <div class="ob-copy">
+                  <span class="ob-item-title" data-i18n="obStep3Title">Gemini Live 음성 키 등록</span>
+                  <span id="obStep3Sub" class="ob-item-sub" data-i18n="obStep3Sub">무료 티어 키 지원</span>
+                </div>
               </div>
-              <div class="input-row">
-                <input id="liveKeyInput" type="password" placeholder="API 키 붙여넣기 (⌘V)" autocomplete="off" />
-                <button id="saveLiveKey" class="btn btn-primary" type="button" data-i18n="save">저장</button>
-                <button id="clearLiveKey" class="btn btn-subtle" type="button" style="display:none;" data-i18n="delete">삭제</button>
-              </div>
-              <div id="keyError" class="key-error" role="alert"></div>
+              <button id="obBtnVoice" class="btn btn-subtle ob-btn" type="button" data-i18n="obActionVoice">키 등록</button>
+              <span id="obDone3" class="ob-done-tag" style="display:none;" data-i18n="obDone">완료</span>
             </div>
           </div>
-        </div>
-      </section>
+        </section>
 
-      <section id="tabGeneral" class="tab-panel" role="tabpanel" aria-labelledby="tabBtnGeneral">
         <div class="section-group">
           <div class="section-head">
             <h2 class="section-label" data-i18n="secBehavior">동작</h2>
@@ -1128,53 +1428,30 @@
             <div class="row" style="padding-top: 2px;">
               <div class="row-label-group">
                 <span class="row-label" data-i18n="domLabel">빠른 UI 인식</span>
-                <span class="row-sub" data-i18n="domSub">macOS 손쉬운 사용 정보로 버튼·입력칸을 이름으로 빠르게 클릭</span>
+                <span id="domSubText" class="row-sub" data-i18n="domSub">macOS 손쉬운 사용 정보로 버튼·입력칸을 이름으로 빠르게 클릭</span>
               </div>
-              <button id="toggleDom" class="switch on" type="button" role="switch" aria-checked="true" aria-label="빠른 UI 인식"></button>
+              <button id="toggleDom" class="switch on" type="button" role="switch" aria-checked="true" aria-label="빠른 UI 인식" aria-describedby="domSubText"></button>
             </div>
             <div class="row">
               <div class="row-label-group">
                 <span class="row-label" data-i18n="inputLockLabel">작업 중 입력 잠금</span>
-                <span class="row-sub" data-i18n="inputLockSub">마우스·키보드 차단 (끄면 사용자 조작 시 잠시 대기 후 재개 · Esc×2 중단)</span>
+                <span id="inputLockSubText" class="row-sub" data-i18n="inputLockSub">작업 중 마우스·키보드 차단 (끄면 조작 시 잠시 대기)</span>
               </div>
-              <button id="toggleInputLock" class="switch on" type="button" role="switch" aria-checked="true" aria-label="작업 중 입력 잠금"></button>
+              <button id="toggleInputLock" class="switch on" type="button" role="switch" aria-checked="true" aria-label="작업 중 입력 잠금" aria-describedby="inputLockSubText"></button>
             </div>
             <div class="row">
               <div class="row-label-group">
                 <span class="row-label" data-i18n="awakeLabel">작업 중 화면 잠금 방지</span>
-                <span class="row-sub" data-i18n="awakeSub">긴 작업 중 디스플레이 절전 차단</span>
+                <span id="awakeSubText" class="row-sub" data-i18n="awakeSub">긴 작업 중 디스플레이 절전 차단</span>
               </div>
-              <button id="toggleAwake" class="switch on" type="button" role="switch" aria-checked="true" aria-label="작업 중 화면 잠금 방지"></button>
-            </div>
-            <div class="row">
-              <div class="row-label-group">
-                <span class="row-label" data-i18n="wakeLabel">호출어 자동 듣기</span>
-                <span class="row-sub" data-i18n="wakeSub">키보드 없이 호출어로 말하기 · 로컬 처리 (Sherpa-ONNX)</span>
-              </div>
-              <button id="toggleWakeWord" class="switch" type="button" role="switch" aria-checked="false" aria-label="호출어 자동 듣기"></button>
-            </div>
-            <div id="wakeWordDrawer" class="wake-drawer">
-              <div class="input-row">
-                <input id="wakeWordInput" type="text" maxlength="64" placeholder="Hey Dive" autocomplete="off" />
-                <select id="wakeWordLang" class="lang-select" aria-label="호출어 언어">
-                  <option value="en" selected>English</option>
-                  <option value="ko">한국어</option>
-                </select>
-                <button id="saveWakeWord" class="btn btn-primary" type="button" data-i18n="save">저장</button>
-              </div>
-              <div class="wake-meta-row">
-                <span id="wakeWordStatus" class="wake-status">
-                  <span id="wakeWordDot" class="status-dot" aria-hidden="true"></span>
-                  <span id="wakeWordStatusText">꺼짐</span>
-                </span>
-              </div>
+              <button id="toggleAwake" class="switch on" type="button" role="switch" aria-checked="true" aria-label="작업 중 화면 잠금 방지" aria-describedby="awakeSubText"></button>
             </div>
             <div class="row">
               <div class="row-label-group">
                 <span class="row-label" data-i18n="launchLoginLabel">로그인 시 자동 실행</span>
-                <span class="row-sub" data-i18n="launchLoginSub">Mac 로그인 시 메뉴바에서 조용히 시작</span>
+                <span id="launchLoginSubText" class="row-sub" data-i18n="launchLoginSub">Mac 로그인 시 메뉴바에서 조용히 시작</span>
               </div>
-              <button id="toggleLaunchAtLogin" class="switch" type="button" role="switch" aria-checked="false" aria-label="로그인 시 자동 실행"></button>
+              <button id="toggleLaunchAtLogin" class="switch" type="button" role="switch" aria-checked="false" aria-label="로그인 시 자동 실행" aria-describedby="launchLoginSubText"></button>
             </div>
             <div class="row" style="padding-bottom: 2px;">
               <div class="row-label-group">
@@ -1236,7 +1513,7 @@
                 <span class="row-label" data-i18n="updateTitle">소프트웨어 업데이트</span>
                 <span class="row-sub" style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
                   <span id="updateStatusText">v0.4.0</span>
-                  <button id="btnReleaseNotes" class="btn-link" type="button" style="display:none; padding:1px 4px; font-size:11px;" data-i18n="releaseNotes">릴리즈 노트 ↗</button>
+                  <button id="btnReleaseNotes" class="btn-link" type="button" style="display:none; padding:1px 4px;" data-i18n="releaseNotes">릴리즈 노트 ↗</button>
                 </span>
               </div>
               <button id="btnUpdateAction" class="btn btn-subtle" type="button" data-i18n="updateCheck">업데이트 확인</button>
@@ -1244,12 +1521,194 @@
           </div>
         </div>
       </section>
-    </main>
 
-    <div class="shortcuts">
-      <span><kbd>⌥Space</kbd> <span data-i18n="scSpeak">말하기</span></span>
-      <span><kbd>Esc×2</kbd> <span data-i18n="scStop">중단</span></span>
-    </div>
+      <section id="tabModels" class="tab-panel" role="tabpanel" aria-labelledby="tabBtnModels">
+        <div class="section-group">
+          <div class="section-head">
+            <h2 class="section-label" data-i18n="secDefaults">사용 모델</h2>
+          </div>
+          <div class="card">
+            <div class="model-row">
+              <div class="model-row-label">
+                <span class="model-row-title" id="primaryTitle" data-i18n="primaryTitle">화면 조작</span>
+                <span class="model-row-sub" data-i18n="primarySub">기본 에이전트 모델</span>
+              </div>
+              <div class="picker-wrap">
+                <button id="actionModelBtn" class="model-trigger" type="button" aria-haspopup="listbox" aria-expanded="false" aria-controls="actionPopover" aria-labelledby="primaryTitle actionModelLabel">
+                  <span id="actionModelIcon" class="model-icon-slot"></span>
+                  <svg id="actionWarnIcon" class="warn-icon" viewBox="0 0 16 16" fill="none" style="display:none;" aria-hidden="true">
+                    <path d="M8 2.2L14.2 13H1.8L8 2.2Z" fill="#FEF3C7" stroke="#D97706" stroke-width="1.2" stroke-linejoin="round"/>
+                    <path d="M8 6v3.2" stroke="#92400E" stroke-width="1.4" stroke-linecap="round"/>
+                    <circle cx="8" cy="11.2" r="0.8" fill="#92400E"/>
+                  </svg>
+                  <span id="actionModelLabel" class="model-trigger-label">Gemini Helium</span>
+                  <svg class="caret-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                    <path d="M4.5 6.2L8 9.8l3.5-3.6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+                  </svg>
+                </button>
+                <div id="actionPopover" class="popover" role="listbox" aria-label="기본 모델 선택"></div>
+              </div>
+            </div>
+
+            <div id="effortModelRow" class="model-row">
+              <div class="model-row-label">
+                <span class="model-row-title" id="effortRowTitle" data-i18n="effortHeader">추론 깊이</span>
+                <span class="model-row-sub" data-i18n="effortRowSub">복잡한 화면 판단에 쓰는 사고량</span>
+              </div>
+              <div class="picker-wrap">
+                <button id="actionEffortBtn" class="effort-trigger" type="button" aria-haspopup="listbox" aria-expanded="false" aria-controls="actionEffortPopover" aria-labelledby="effortRowTitle actionEffortLabel">
+                  <span id="actionEffortLabel">보통</span>
+                  <svg class="caret-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                    <path d="M4.5 6.2L8 9.8l3.5-3.6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+                  </svg>
+                </button>
+                <div id="actionEffortPopover" class="popover effort-pop" role="listbox" aria-label="기본 추론 깊이"></div>
+              </div>
+            </div>
+
+            <div class="model-row">
+              <div class="model-row-label">
+                <span class="model-row-title" data-i18n="voiceTitle">실시간 음성</span>
+                <span id="liveSubHint" class="model-row-sub">실시간 음성 입력</span>
+              </div>
+              <div id="voicePickerWrap" class="picker-wrap">
+                <button id="liveModelBtn" class="model-trigger" type="button" aria-haspopup="listbox" aria-expanded="false" aria-controls="liveModelPopover" aria-label="음성 모델 선택">
+                  <span id="voiceDot" class="status-dot ok" aria-hidden="true"></span>
+                  <span id="liveModelLabel" class="model-trigger-label">Gemini 4 Live</span>
+                  <svg class="caret-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                    <path d="M4.5 6.2L8 9.8l3.5-3.6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+                  </svg>
+                </button>
+                <div id="liveModelPopover" class="popover live-pop" role="listbox" aria-label="음성 모델 선택"></div>
+              </div>
+              <button id="btnGoLiveKey" class="btn-link" type="button" style="display:none;" data-i18n="addKeyLink">키 등록하기 →</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="section-group prov-group">
+          <div class="section-head">
+            <h2 class="section-label" data-i18n="secProviders">프로바이더</h2>
+            <button id="btnRefreshProviders" class="btn-link muted" type="button" aria-label="프로바이더 상태 새로고침">
+              <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9M13.5 3v3.5H10" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+              <span data-i18n="refresh">새로고침</span>
+            </button>
+          </div>
+          <div id="providersCard" class="card">
+            <div id="providerList"></div>
+
+            <div id="keyDrawer" class="key-drawer">
+              <div class="key-field-head">
+                <label class="key-field-label" for="liveKeyInput" data-i18n="liveKeyTitle">Gemini Live 음성 키</label>
+                <button id="btnOpenAiStudio" class="btn-link" type="button" data-i18n="getKey">키 발급 ↗</button>
+              </div>
+              <div class="input-row">
+                <input id="liveKeyInput" type="password" placeholder="API 키 붙여넣기 (⌘V)" autocomplete="off" />
+                <button id="saveLiveKey" class="btn btn-primary" type="button" data-i18n="save">저장</button>
+                <button id="clearLiveKey" class="btn btn-subtle" type="button" style="display:none;" data-i18n="delete">삭제</button>
+              </div>
+              <div id="keyError" class="key-error" role="alert"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section id="tabInput" class="tab-panel" role="tabpanel" aria-labelledby="tabBtnInput">
+        <div class="section-group">
+          <div class="section-head">
+            <h2 class="section-label" data-i18n="secShortcuts">단축키</h2>
+            <span id="shortcutEditHint" class="section-meta-hint" data-i18n="scEditHint">클릭하여 변경</span>
+            <button id="btnResetAllShortcuts" class="btn-link muted" type="button" style="display:none;" data-i18n="scResetAll">모두 초기화</button>
+          </div>
+          <div class="card padded">
+            <div class="row" style="padding-top: 2px;">
+              <span class="row-label" data-i18n="scPttTitle">길게 눌러 말하기</span>
+              <div class="shortcut-controls">
+                <button id="shortcutResetPtt" class="btn-link muted" type="button" style="display:none;" data-i18n="scReset">초기화</button>
+                <button id="shortcutBtnPtt" class="shortcut-pill" type="button" aria-label="길게 눌러 말하기 단축키 변경">⌥Space</button>
+              </div>
+            </div>
+            <div class="row">
+              <span class="row-label" data-i18n="scApproveTitle">위험 작업 승인</span>
+              <div class="shortcut-controls">
+                <button id="shortcutResetApprove" class="btn-link muted" type="button" style="display:none;" data-i18n="scReset">초기화</button>
+                <button id="shortcutBtnApprove" class="shortcut-pill" type="button" aria-label="위험 작업 승인 단축키 변경">⌘↩</button>
+              </div>
+            </div>
+            <div id="shortcutRowSettings" class="row" style="padding-bottom: 2px;">
+              <span class="row-label" data-i18n="scSettingsTitle">설정 열기</span>
+              <div class="shortcut-controls">
+                <button id="shortcutResetSettings" class="btn-link muted" type="button" style="display:none;" data-i18n="scClear">삭제</button>
+                <button id="shortcutBtnSettings" class="shortcut-pill empty" type="button" aria-label="설정 열기 단축키 변경">단축키 지정</button>
+              </div>
+            </div>
+            <div id="shortcutHint" class="shortcut-hint" role="status" aria-live="polite"></div>
+          </div>
+          <div class="fixed-sc-label" data-i18n="scFixedLabel">고정 단축키</div>
+          <div class="card padded fixed-sc-card">
+            <div class="row" style="padding-top: 2px;">
+              <span class="row-label" data-i18n="scEmergencyTitle">작업 즉시 중단</span>
+              <kbd>Esc×2</kbd>
+            </div>
+            <div class="row" style="padding-bottom: 2px;">
+              <span class="row-label" data-i18n="scCancelTitle">닫기 · 승인 취소</span>
+              <kbd>Esc</kbd>
+            </div>
+          </div>
+        </div>
+
+        <div class="section-group">
+          <div class="section-head">
+            <h2 class="section-label" data-i18n="secWakeWord">호출어</h2>
+          </div>
+          <div class="card padded">
+            <div class="row" style="padding-top: 2px; padding-bottom: 2px;">
+              <div class="row-label-group">
+                <span class="row-label" data-i18n="wakeLabel">호출어 자동 듣기</span>
+                <span id="wakeSubText" class="row-sub" data-i18n="wakeSub">키보드 없이 호출어로 말하기 · 기기 내 로컬 처리</span>
+              </div>
+              <button id="toggleWakeWord" class="switch" type="button" role="switch" aria-checked="false" aria-label="호출어 자동 듣기" aria-describedby="wakeSubText"></button>
+            </div>
+            <div id="wakeWordDrawer" class="wake-drawer">
+              <div class="input-row">
+                <input id="wakeWordInput" type="text" maxlength="64" placeholder="Hey Dive" autocomplete="off" aria-label="호출어 문구" />
+                <select id="wakeWordLang" class="lang-select" aria-label="호출어 언어">
+                  <option value="en" selected>English</option>
+                  <option value="ko">한국어</option>
+                </select>
+                <button id="saveWakeWord" class="btn btn-primary" type="button" data-i18n="save">저장</button>
+              </div>
+              <div class="wake-controls-row">
+                <div class="wake-sens-group">
+                  <span class="wake-sens-label" data-i18n="wakeSensLabel">민감도</span>
+                  <select id="wakeWordSensitivity" class="lang-select" aria-label="호출어 민감도">
+                    <option value="low" data-i18n="wakeSensLow">낮음</option>
+                    <option value="normal" data-i18n="wakeSensNormal" selected>보통</option>
+                    <option value="high" data-i18n="wakeSensHigh">높음</option>
+                  </select>
+                </div>
+                <div class="wake-enroll-actions">
+                  <button id="btnWakeEnroll" class="btn btn-subtle" type="button" data-i18n="wakeEnrollBtn">목소리 보정</button>
+                  <button id="btnWakeEnrollClear" class="btn-link muted" type="button" style="display:none;" data-i18n="wakeEnrollReset">초기화</button>
+                </div>
+              </div>
+              <div id="wakeEnrollBar" class="wake-enroll-bar" role="status" aria-live="polite">
+                <span id="wakeEnrollText" class="wake-enroll-text"></span>
+                <button id="btnWakeEnrollCancel" class="btn-link muted" type="button" data-i18n="cancel">취소</button>
+              </div>
+              <div class="wake-meta-row">
+                <span id="wakeWordStatus" class="wake-status">
+                  <span id="wakeWordDot" class="status-dot" aria-hidden="true"></span>
+                  <span id="wakeWordStatusText">꺼짐</span>
+                </span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
   </div>
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
@@ -1300,10 +1759,12 @@
           title: "Softdive 설정",
           tabModels: "모델",
           tabGeneral: "일반",
-          secDefaults: "기본값",
-          primaryTitle: "기본",
-          primarySub: "화면 조작",
-          voiceTitle: "음성",
+          tabInput: "입력",
+          secDefaults: "사용 모델",
+          primaryTitle: "화면 조작",
+          primarySub: "기본 에이전트 모델",
+          effortRowSub: "복잡한 화면 판단에 쓰는 사고량",
+          voiceTitle: "실시간 음성",
           voiceConnectedSub: "실시간 음성 연결됨",
           voiceMissingSub: "Gemini Live 음성 키를 등록해 주세요",
           addKeyLink: "키 등록하기 →",
@@ -1317,16 +1778,39 @@
           domLabel: "빠른 UI 인식",
           domSub: "macOS 손쉬운 사용 정보로 버튼·입력칸을 이름으로 빠르게 클릭",
           inputLockLabel: "작업 중 입력 잠금",
-          inputLockSub: "마우스·키보드 차단 (끄면 사용자 조작 시 잠시 대기 후 재개 · Esc×2 중단)",
+          inputLockSub: "작업 중 마우스·키보드 차단 (끄면 조작 시 잠시 대기)",
           awakeLabel: "작업 중 화면 잠금 방지",
           awakeSub: "긴 작업 중 디스플레이 절전 차단",
           wakeLabel: "호출어 자동 듣기",
-          wakeSub: "키보드 없이 호출어로 말하기 · 로컬 처리 (Sherpa-ONNX)",
+          wakeSub: "키보드 없이 호출어로 말하기 · 기기 내 로컬 처리",
+          wakeInputAria: "호출어 문구",
+          wakeLangAria: "호출어 언어",
+          wakeSensAria: "호출어 민감도",
+          tabsAria: "설정 탭",
+          langAria: "언어 선택",
+          primaryModelAria: "기본 모델 선택",
+          effortPopAria: "추론 깊이 선택",
+          refreshAria: "프로바이더 상태 새로고침",
+          scPttAria: "길게 눌러 말하기 단축키 변경",
+          scApproveAria: "위험 작업 승인 단축키 변경",
+          scSettingsAria: "설정 열기 단축키 변경",
           wakeOff: "꺼짐",
           wakeDownloading: "모델 다운로드 중… ",
           wakeReadyPrefix: "로컬 대기 중 · ",
           wakeErrorPrefix: "오류: ",
+          wakeSensLabel: "민감도",
+          wakeSensLow: "낮음",
+          wakeSensNormal: "보통",
+          wakeSensHigh: "높음",
+          wakeEnrollBtn: "목소리 보정",
+          wakeEnrollReset: "초기화",
+          wakeCalibratedSuffix: " · 보정됨",
+          wakeEnrollSpeakPrompt: "라고 말해 주세요…",
+          wakeEnrollProcessing: "분석 중…",
+          cancel: "취소",
           tWakeSaved: "호출어 설정 저장됨",
+          tWakeCalibrated: "목소리 보정 완료",
+          tWakeReset: "목소리 보정 초기화됨",
           langLabel: "언어",
           langSub: "앱 UI와 기본 상태 캡션 언어",
           langAuto: "자동 (시스템)",
@@ -1353,6 +1837,8 @@
           updateChecksumFail: "파일 검증 실패 · 잠시 후 다시 시도해 주세요",
           releaseNotes: "릴리즈 노트 ↗",
           obTitle: "시작 설정",
+          obDismiss: "나중에",
+          tObComplete: "시작 설정을 모두 완료했습니다",
           obStep1Title: "macOS 권한 허용",
           obStep2Title: "AI 프로바이더 연결",
           obStep2Sub: "Antigravity 또는 Claude 로그인",
@@ -1419,22 +1905,45 @@
           tKeySaved: "음성 키 저장됨",
           tLockOn: "작업 중 입력 잠금 켜짐",
           tLockOff: "작업 중 입력 잠금 꺼짐",
+          tAwakeOn: "작업 중 화면 잠금 방지 켜짐",
+          tAwakeOff: "작업 중 화면 잠금 방지 꺼짐",
           tDomOn: "빠른 UI 인식 켜짐",
           tDomOff: "빠른 UI 인식 꺼짐",
           launchLoginLabel: "로그인 시 자동 실행",
           launchLoginSub: "Mac 로그인 시 메뉴바에서 조용히 시작",
           tLaunchLoginOn: "로그인 시 자동 실행 켜짐",
           tLaunchLoginOff: "로그인 시 자동 실행 꺼짐",
+          secShortcuts: "단축키",
+          scEditHint: "클릭하여 변경",
+          scFixedLabel: "고정 단축키",
+          secWakeWord: "호출어",
+          scPttTitle: "길게 눌러 말하기",
+          scApproveTitle: "위험 작업 승인",
+          scSettingsTitle: "설정 열기",
+          scApproveShort: "승인",
+          scNone: "단축키 지정",
+          scClear: "삭제",
+          scReset: "초기화",
+          scResetAll: "모두 초기화",
+          scHintRecording: "원하는 키 조합을 누르세요 · Esc 취소 · ⌫ 기본값",
+          scHintRecordingClear: "원하는 키 조합을 누르세요 · Esc 취소 · ⌫ 해제",
+          scRecordingPill: "키 입력 대기…",
+          scEmergencyTitle: "작업 즉시 중단",
+          scCancelTitle: "닫기 · 승인 취소",
+          tShortcutReset: "단축키가 기본값으로 복원됨",
+          tShortcutCleared: "설정 열기 단축키가 해제됨",
           tToggleFail: "설정 변경 실패 (코어 연결 확인)"
         },
         en: {
           title: "Softdive Settings",
           tabModels: "Models",
           tabGeneral: "General",
-          secDefaults: "Defaults",
-          primaryTitle: "Primary",
-          primarySub: "Screen control",
-          voiceTitle: "Voice",
+          tabInput: "Input",
+          secDefaults: "Active Models",
+          primaryTitle: "Screen Control",
+          primarySub: "Primary agent model",
+          effortRowSub: "Depth for complex screen tasks",
+          voiceTitle: "Realtime Voice",
           voiceConnectedSub: "Real-time voice connected",
           voiceMissingSub: "Add a Gemini Live voice key",
           addKeyLink: "Add key →",
@@ -1448,16 +1957,39 @@
           domLabel: "Fast UI recognition",
           domSub: "Uses macOS Accessibility tree to click buttons and inputs by name",
           inputLockLabel: "Lock input while running",
-          inputLockSub: "Blocks mouse & keyboard (off: yields briefly on user input · Esc×2 stops)",
+          inputLockSub: "Blocks mouse & keyboard (off: yields briefly on input)",
           awakeLabel: "Prevent sleep while running",
           awakeSub: "Keeps display awake during long tasks",
           wakeLabel: "Wake Word",
-          wakeSub: "Hands-free local detection (Sherpa-ONNX)",
+          wakeSub: "Hands-free voice trigger · processed locally on Mac",
+          wakeInputAria: "Wake word phrase",
+          wakeLangAria: "Wake word language",
+          wakeSensAria: "Wake word sensitivity",
+          tabsAria: "Settings tabs",
+          langAria: "Select language",
+          primaryModelAria: "Select primary model",
+          effortPopAria: "Select reasoning effort",
+          refreshAria: "Refresh provider status",
+          scPttAria: "Change hold to talk shortcut",
+          scApproveAria: "Change approve action shortcut",
+          scSettingsAria: "Change open settings shortcut",
           wakeOff: "Off",
           wakeDownloading: "Downloading model… ",
           wakeReadyPrefix: "Listening locally · ",
           wakeErrorPrefix: "Error: ",
+          wakeSensLabel: "Sensitivity",
+          wakeSensLow: "Low",
+          wakeSensNormal: "Normal",
+          wakeSensHigh: "High",
+          wakeEnrollBtn: "Calibrate voice",
+          wakeEnrollReset: "Reset",
+          wakeCalibratedSuffix: " · calibrated",
+          wakeEnrollSpeakPrompt: " — speak now…",
+          wakeEnrollProcessing: "Analyzing…",
+          cancel: "Cancel",
           tWakeSaved: "Wake word settings saved",
+          tWakeCalibrated: "Voice calibration complete",
+          tWakeReset: "Voice calibration reset",
           langLabel: "Language",
           langSub: "App UI and default status caption language",
           langAuto: "Auto (System)",
@@ -1484,6 +2016,8 @@
           updateChecksumFail: "Verification failed · try again shortly",
           releaseNotes: "Release notes ↗",
           obTitle: "Getting Started",
+          obDismiss: "Later",
+          tObComplete: "Setup complete",
           obStep1Title: "Allow macOS Permissions",
           obStep2Title: "Connect AI Provider",
           obStep2Sub: "Sign in to Antigravity or Claude",
@@ -1550,12 +2084,33 @@
           tKeySaved: "Voice key saved",
           tLockOn: "Input lock enabled",
           tLockOff: "Input lock disabled",
+          tAwakeOn: "Prevent sleep enabled",
+          tAwakeOff: "Prevent sleep disabled",
           tDomOn: "Fast UI recognition enabled",
           tDomOff: "Fast UI recognition disabled",
           launchLoginLabel: "Launch at login",
           launchLoginSub: "Start quietly in menu bar when you log in",
           tLaunchLoginOn: "Launch at login enabled",
           tLaunchLoginOff: "Launch at login disabled",
+          secShortcuts: "Shortcuts",
+          scEditHint: "Click to change",
+          scFixedLabel: "Fixed shortcuts",
+          secWakeWord: "Wake Word",
+          scPttTitle: "Hold to talk",
+          scApproveTitle: "Approve action",
+          scSettingsTitle: "Open Settings",
+          scApproveShort: "Approve",
+          scNone: "Set shortcut",
+          scClear: "Clear",
+          scReset: "Reset",
+          scResetAll: "Reset all",
+          scHintRecording: "Press keys now · Esc to cancel · ⌫ to reset",
+          scHintRecordingClear: "Press keys now · Esc to cancel · ⌫ to clear",
+          scRecordingPill: "Press keys…",
+          scEmergencyTitle: "Emergency stop",
+          scCancelTitle: "Close / Cancel",
+          tShortcutReset: "Shortcuts reset to default",
+          tShortcutCleared: "Open Settings shortcut cleared",
           tToggleFail: "Failed to update setting (check Core)"
         }
       };
@@ -1579,13 +2134,34 @@
         var livePop = document.getElementById("liveModelPopover");
         if (liveBtn) liveBtn.setAttribute("aria-label", tr("liveModelAria"));
         if (livePop) livePop.setAttribute("aria-label", tr("liveModelAria"));
-        var launchBtn = document.getElementById("toggleLaunchAtLogin");
-        if (launchBtn) launchBtn.setAttribute("aria-label", tr("launchLoginLabel"));
+        var ariaMap = [
+          [".tabs", "tabsAria"],
+          ["#toggleDom", "domLabel"],
+          ["#toggleInputLock", "inputLockLabel"],
+          ["#toggleAwake", "awakeLabel"],
+          ["#toggleLaunchAtLogin", "launchLoginLabel"],
+          ["#toggleWakeWord", "wakeLabel"],
+          ["#languageSelect", "langAria"],
+          ["#actionPopover", "primaryModelAria"],
+          ["#actionEffortPopover", "effortPopAria"],
+          ["#btnRefreshProviders", "refreshAria"],
+          ["#shortcutBtnPtt", "scPttAria"],
+          ["#shortcutBtnApprove", "scApproveAria"],
+          ["#shortcutBtnSettings", "scSettingsAria"],
+          ["#wakeWordInput", "wakeInputAria"],
+          ["#wakeWordLang", "wakeLangAria"],
+          ["#wakeWordSensitivity", "wakeSensAria"]
+        ];
+        for (var ai = 0; ai < ariaMap.length; ai++) {
+          var aEl = document.querySelector(ariaMap[ai][0]);
+          if (aEl) aEl.setAttribute("aria-label", tr(ariaMap[ai][1]));
+        }
         document.getElementById("liveKeyInput").placeholder = currentState.liveKeyMask
           ? tr("savedMask") + currentState.liveKeyMask
           : tr("pasteKey");
         applyPermissions(currentState);
         applyUpdateState(currentState.update);
+        applyShortcuts(currentState.shortcuts);
         renderOnboarding();
       }
       function effortLabel(eff) {
@@ -1615,7 +2191,15 @@
         hasSeparateLiveKey: false,
         keepAwake: true,
         inputLock: true,
-        launchAtLogin: false
+        launchAtLogin: false,
+        shortcuts: {
+          ptt: "⌥Space",
+          pttIsDefault: true,
+          approve: "⌘↩",
+          approveIsDefault: true,
+          recordingTarget: "",
+          errorMessage: ""
+        }
       };
       var providerState = {
         selection: {
@@ -1782,14 +2366,26 @@
           text.textContent = tr("addProviderPrompt");
           return;
         }
-        var label = sel.actionProvider === "claude" ? "Claude" : "Antigravity";
-        if (activeProv && activeProv.loggedIn) {
-          dot.className = "status-dot ok";
-          text.textContent = tr("connectedDot") + label;
-        } else {
-          dot.className = "status-dot warn";
-          text.textContent = label + tr("needLoginSuffix");
+        if (activeProv) {
+          if (activeProv.loggedIn) {
+            dot.className = "status-dot ok";
+            text.textContent = tr("connectedDot") + (activeProv.name || activeProv.id);
+          } else {
+            dot.className = "status-dot warn";
+            text.textContent = (activeProv.name || activeProv.id) + tr("needLoginSuffix");
+          }
+          return;
         }
+        for (var i = 0; i < enabledCli.length; i++) {
+          if (enabledCli[i] && enabledCli[i].loggedIn) {
+            dot.className = "status-dot ok";
+            text.textContent = tr("connectedDot") + (enabledCli[i].name || enabledCli[i].id);
+            return;
+          }
+        }
+        var fallbackLabel = (enabledCli[0] && enabledCli[0].name) || tr("noProvider");
+        dot.className = "status-dot warn";
+        text.textContent = fallbackLabel + tr("needLoginSuffix");
       }
 
       function closePopovers(restoreFocus) {
@@ -2118,12 +2714,12 @@
           document.getElementById("actionModelIcon").innerHTML = miniIconSvg("off");
           document.getElementById("actionModelLabel").textContent = tr("noProvider");
           document.getElementById("actionWarnIcon").style.display = "inline-flex";
-          document.getElementById("actionEffortBtn").style.display = "none";
+          document.getElementById("effortModelRow").style.display = "none";
         } else {
           document.getElementById("actionModelIcon").innerHTML = miniIconSvg(sel.actionProvider);
           document.getElementById("actionModelLabel").textContent = activeEntry ? activeEntry.label : (sel.actionModel || "Gemini Helium");
           document.getElementById("actionWarnIcon").style.display = activeProv && !activeProv.loggedIn ? "inline-flex" : "none";
-          document.getElementById("actionEffortBtn").style.display = "inline-flex";
+          document.getElementById("effortModelRow").style.display = "flex";
           document.getElementById("actionEffortLabel").textContent = effortLabel(sel.actionEffort || "medium");
         }
 
@@ -2368,6 +2964,7 @@
         setTimeout(function () { el.classList.remove("card-highlight"); }, 1150);
       }
 
+      var prevObDoneCount = null;
       function renderOnboarding() {
         var card = document.getElementById("onboardingCard");
         if (!card) return;
@@ -2384,7 +2981,12 @@
         var voiceDone = isLiveKeyConnected();
 
         var doneCount = (permsDone ? 1 : 0) + (providerDone ? 1 : 0) + (voiceDone ? 1 : 0);
-        if (doneCount === 3) {
+        if (prevObDoneCount !== null && prevObDoneCount < 3 && doneCount === 3) {
+          showToast(tr("tObComplete"));
+        }
+        prevObDoneCount = doneCount;
+
+        if (doneCount === 3 || Boolean(currentState.onboardingDismissed)) {
           card.classList.remove("show");
           return;
         }
@@ -2488,14 +3090,97 @@
         }
       }
 
+      function applyShortcuts(sc) {
+        var info = sc || {
+          ptt: "⌥Space",
+          pttIsDefault: true,
+          approve: "⌘↩",
+          approveIsDefault: true,
+          settings: "",
+          settingsIsDefault: true,
+          recordingTarget: "",
+          errorMessage: ""
+        };
+        var rec = info.recordingTarget || "";
+        var pttBtn = document.getElementById("shortcutBtnPtt");
+        var appBtn = document.getElementById("shortcutBtnApprove");
+        var setBtn = document.getElementById("shortcutBtnSettings");
+        var pttReset = document.getElementById("shortcutResetPtt");
+        var appReset = document.getElementById("shortcutResetApprove");
+        var setReset = document.getElementById("shortcutResetSettings");
+        var setRow = document.getElementById("shortcutRowSettings");
+        var resetAll = document.getElementById("btnResetAllShortcuts");
+        var editHint = document.getElementById("shortcutEditHint");
+        var hintEl = document.getElementById("shortcutHint");
+
+        if (pttBtn) {
+          pttBtn.classList.toggle("recording", rec === "ptt");
+          pttBtn.textContent = (rec === "ptt") ? tr("scRecordingPill") : (info.ptt || "⌥Space");
+        }
+        if (appBtn) {
+          appBtn.classList.toggle("recording", rec === "approve");
+          appBtn.textContent = (rec === "approve") ? tr("scRecordingPill") : (info.approve || "⌘↩");
+        }
+        if (setBtn) {
+          var hasSettingsKey = Boolean(info.settings);
+          setBtn.classList.toggle("recording", rec === "settings");
+          setBtn.classList.toggle("empty", rec !== "settings" && !hasSettingsKey);
+          setBtn.textContent = (rec === "settings")
+            ? tr("scRecordingPill")
+            : (hasSettingsKey ? info.settings : tr("scNone"));
+        }
+        if (pttReset) {
+          pttReset.style.display = (!info.pttIsDefault && rec !== "ptt") ? "inline-flex" : "none";
+        }
+        if (appReset) {
+          appReset.style.display = (!info.approveIsDefault && rec !== "approve") ? "inline-flex" : "none";
+        }
+        if (setReset) {
+          setReset.style.display = (!info.settingsIsDefault && Boolean(info.settings) && rec !== "settings") ? "inline-flex" : "none";
+        }
+        var hasCustomShortcut = (!info.pttIsDefault || !info.approveIsDefault || !info.settingsIsDefault);
+        if (resetAll) {
+          resetAll.style.display = hasCustomShortcut ? "inline-flex" : "none";
+        }
+        if (editHint) {
+          editHint.style.display = hasCustomShortcut ? "none" : "inline";
+        }
+
+        var showHint = Boolean(info.errorMessage || rec);
+        if (setRow) {
+          setRow.style.paddingBottom = showHint ? "9px" : "2px";
+        }
+        if (hintEl) {
+          hintEl.className = "shortcut-hint";
+          if (info.errorMessage) {
+            hintEl.className = "shortcut-hint show error";
+            hintEl.textContent = info.errorMessage;
+          } else if (rec) {
+            hintEl.className = "shortcut-hint show recording";
+            hintEl.textContent = (rec === "settings") ? tr("scHintRecordingClear") : tr("scHintRecording");
+          } else {
+            hintEl.textContent = "";
+          }
+        }
+      }
+
       function switchTab(tab) {
-        var isModels = tab === "models";
+        var activeTab = (tab === "models") ? "models" : ((tab === "input" || tab === "shortcuts") ? "input" : "general");
+        var isGeneral = activeTab === "general";
+        var isModels = activeTab === "models";
+        var isInput = activeTab === "input";
+        document.getElementById("tabBtnGeneral").classList.toggle("active", isGeneral);
         document.getElementById("tabBtnModels").classList.toggle("active", isModels);
-        document.getElementById("tabBtnGeneral").classList.toggle("active", !isModels);
+        document.getElementById("tabBtnInput").classList.toggle("active", isInput);
+        document.getElementById("tabBtnGeneral").setAttribute("aria-selected", String(isGeneral));
         document.getElementById("tabBtnModels").setAttribute("aria-selected", String(isModels));
-        document.getElementById("tabBtnGeneral").setAttribute("aria-selected", String(!isModels));
+        document.getElementById("tabBtnInput").setAttribute("aria-selected", String(isInput));
+        document.getElementById("tabGeneral").classList.toggle("active", isGeneral);
         document.getElementById("tabModels").classList.toggle("active", isModels);
-        document.getElementById("tabGeneral").classList.toggle("active", !isModels);
+        document.getElementById("tabInput").classList.toggle("active", isInput);
+        if (!isInput && currentState.shortcuts && currentState.shortcuts.recordingTarget) {
+          post({ type: "shortcut_record_cancel" });
+        }
         var sb = document.getElementById("scrollBody");
         var tc = document.getElementById("topChrome");
         if (sb) sb.scrollTop = 0;
@@ -2503,16 +3188,22 @@
         closePopovers(false);
       }
 
+      var lastWakeEnrollPhase = "idle";
       function applyWakeWord(w) {
-        var ww = w || { enabled: false, status: "disabled", progress: 0, statusMessage: "", activeLanguage: "en", languagePreference: "en", keyword: "", effectiveKeyword: "Hey Dive" };
+        var ww = w || { enabled: false, status: "disabled", progress: 0, statusMessage: "", activeLanguage: "en", languagePreference: "en", keyword: "", effectiveKeyword: "Hey Dive", sensitivity: "normal", enrolledCount: 0, enrollment: { active: false, step: 0, total: 3, phase: "idle", message: "" } };
         var enabled = Boolean(ww.enabled);
         setSwitch("toggleWakeWord", enabled);
         document.getElementById("wakeWordDrawer").classList.toggle("open", enabled);
 
         var resolvedLang = (ww.languagePreference === "ko") ? "ko" : "en";
+        var effectiveKw = ww.effectiveKeyword || (resolvedLang === "ko" ? "헤이 다이브" : "Hey Dive");
         var langSel = document.getElementById("wakeWordLang");
         if (langSel && document.activeElement !== langSel) {
           langSel.value = resolvedLang;
+        }
+        var sensSel = document.getElementById("wakeWordSensitivity");
+        if (sensSel && document.activeElement !== sensSel) {
+          sensSel.value = (ww.sensitivity === "low" || ww.sensitivity === "high") ? ww.sensitivity : "normal";
         }
         var inp = document.getElementById("wakeWordInput");
         if (inp) {
@@ -2521,6 +3212,45 @@
             inp.value = ww.keyword;
           }
         }
+
+        var enroll = ww.enrollment || { active: false, step: 0, total: 3, phase: "idle", message: "" };
+        var enrollActive = Boolean(enroll.active);
+        var enrolledCount = Number(ww.enrolledCount) || 0;
+        var enrollBtn = document.getElementById("btnWakeEnroll");
+        var clearBtn = document.getElementById("btnWakeEnrollClear");
+        var cancelBtn = document.getElementById("btnWakeEnrollCancel");
+        var enrollBar = document.getElementById("wakeEnrollBar");
+        var enrollText = document.getElementById("wakeEnrollText");
+        if (enrollBtn) {
+          enrollBtn.disabled = !enabled || ww.status !== "ready" || enrollActive;
+        }
+        if (clearBtn) {
+          clearBtn.style.display = (enrolledCount > 0 && !enrollActive) ? "inline-flex" : "none";
+        }
+        if (enrollBar && enrollText) {
+          var showBar = enrollActive || enroll.phase === "error";
+          enrollBar.classList.toggle("open", showBar);
+          enrollBar.classList.toggle("error", !enrollActive && enroll.phase === "error");
+          if (cancelBtn) {
+            cancelBtn.style.display = enrollActive ? "inline-flex" : "none";
+          }
+          if (enrollActive) {
+            var prefix = String(enroll.step || 1) + "/" + String(enroll.total || 3) + " · ";
+            if (enroll.phase === "processing") {
+              enrollText.textContent = prefix + tr("wakeEnrollProcessing");
+            } else if (enroll.message) {
+              enrollText.textContent = prefix + enroll.message;
+            } else {
+              enrollText.textContent = prefix + "\"" + effectiveKw + "\"" + tr("wakeEnrollSpeakPrompt");
+            }
+          } else if (enroll.phase === "error") {
+            enrollText.textContent = enroll.message || "";
+          }
+        }
+        if (lastWakeEnrollPhase !== "done" && enroll.phase === "done") {
+          showToast(tr("tWakeCalibrated"));
+        }
+        lastWakeEnrollPhase = enroll.phase || "idle";
 
         var statusWrap = document.getElementById("wakeWordStatus");
         var dot = document.getElementById("wakeWordDot");
@@ -2537,7 +3267,7 @@
         } else if (ww.status === "ready") {
           statusWrap.className = "wake-status ready";
           dot.className = "status-dot ok";
-          textEl.textContent = tr("wakeReadyPrefix") + "\"" + (ww.effectiveKeyword || (resolvedLang === "ko" ? "헤이 다이브" : "Hey Dive")) + "\"";
+          textEl.textContent = tr("wakeReadyPrefix") + "\"" + effectiveKw + "\"" + (enrolledCount > 0 ? tr("wakeCalibratedSuffix") : "");
         } else if (ww.status === "error") {
           statusWrap.className = "wake-status error";
           dot.className = "status-dot warn";
@@ -2576,6 +3306,7 @@
           setSwitch("toggleLaunchAtLogin", Boolean(s.launchAtLogin));
 
           applyWakeWord(currentState.wakeWord);
+          applyShortcuts(currentState.shortcuts);
           applyPermissions(currentState);
           applyUpdateState(currentState.update);
           renderProviders(false);
@@ -2619,8 +3350,37 @@
         });
       }
 
-      document.getElementById("tabBtnModels").addEventListener("click", function () { switchTab("models"); });
       document.getElementById("tabBtnGeneral").addEventListener("click", function () { switchTab("general"); });
+      document.getElementById("tabBtnModels").addEventListener("click", function () { switchTab("models"); });
+      document.getElementById("tabBtnInput").addEventListener("click", function () { switchTab("input"); });
+      document.getElementById("shortcutBtnPtt").addEventListener("click", function () {
+        var rec = currentState.shortcuts && currentState.shortcuts.recordingTarget;
+        post(rec === "ptt" ? { type: "shortcut_record_cancel" } : { type: "shortcut_record_start", target: "ptt" });
+      });
+      document.getElementById("shortcutBtnApprove").addEventListener("click", function () {
+        var rec = currentState.shortcuts && currentState.shortcuts.recordingTarget;
+        post(rec === "approve" ? { type: "shortcut_record_cancel" } : { type: "shortcut_record_start", target: "approve" });
+      });
+      document.getElementById("shortcutBtnSettings").addEventListener("click", function () {
+        var rec = currentState.shortcuts && currentState.shortcuts.recordingTarget;
+        post(rec === "settings" ? { type: "shortcut_record_cancel" } : { type: "shortcut_record_start", target: "settings" });
+      });
+      document.getElementById("shortcutResetPtt").addEventListener("click", function () {
+        post({ type: "shortcut_reset", target: "ptt" });
+        showToast(tr("tShortcutReset"));
+      });
+      document.getElementById("shortcutResetApprove").addEventListener("click", function () {
+        post({ type: "shortcut_reset", target: "approve" });
+        showToast(tr("tShortcutReset"));
+      });
+      document.getElementById("shortcutResetSettings").addEventListener("click", function () {
+        post({ type: "shortcut_reset", target: "settings" });
+        showToast(tr("tShortcutCleared"));
+      });
+      document.getElementById("btnResetAllShortcuts").addEventListener("click", function () {
+        post({ type: "shortcut_reset", target: "all" });
+        showToast(tr("tShortcutReset"));
+      });
       (function () {
         var sb = document.getElementById("scrollBody");
         var tc = document.getElementById("topChrome");
@@ -2633,9 +3393,19 @@
       document.querySelector(".tabs").addEventListener("keydown", function (e) {
         if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
           e.preventDefault();
-          var nextTab = document.getElementById("tabBtnModels").classList.contains("active") ? "general" : "models";
+          var order = ["general", "models", "input"];
+          var btnIds = { general: "tabBtnGeneral", models: "tabBtnModels", input: "tabBtnInput" };
+          var curIdx = 0;
+          for (var i = 0; i < order.length; i++) {
+            if (document.getElementById(btnIds[order[i]]).classList.contains("active")) {
+              curIdx = i;
+              break;
+            }
+          }
+          var delta = (e.key === "ArrowRight") ? 1 : -1;
+          var nextTab = order[(curIdx + delta + order.length) % order.length];
           switchTab(nextTab);
-          document.getElementById(nextTab === "models" ? "tabBtnModels" : "tabBtnGeneral").focus();
+          document.getElementById(btnIds[nextTab]).focus();
         }
       });
 
@@ -2714,6 +3484,11 @@
       });
 
       document.addEventListener("keydown", function (e) {
+        if (e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey && !(currentState.shortcuts && currentState.shortcuts.recordingTarget)) {
+          if (e.key === "1") { e.preventDefault(); switchTab("general"); return; }
+          if (e.key === "2") { e.preventDefault(); switchTab("models"); return; }
+          if (e.key === "3") { e.preventDefault(); switchTab("input"); return; }
+        }
         var openPop = document.querySelector(".popover.open");
         if (!openPop) return;
         if (e.key === "Escape") {
@@ -2793,7 +3568,11 @@
         showToast(next ? tr("tLockOn") : tr("tLockOff"));
       });
       document.getElementById("toggleAwake").addEventListener("click", function () {
-        post({ type: "toggle", key: "keepAwake", value: !currentState.keepAwake });
+        var next = !Boolean(currentState.keepAwake);
+        currentState.keepAwake = next;
+        setSwitch("toggleAwake", next);
+        post({ type: "toggle", key: "keepAwake", value: next });
+        showToast(next ? tr("tAwakeOn") : tr("tAwakeOff"));
       });
       document.getElementById("toggleLaunchAtLogin").addEventListener("click", function () {
         var next = !Boolean(currentState.launchAtLogin);
@@ -2814,7 +3593,8 @@
           type: "wake_word_update",
           enabled: next,
           keyword: document.getElementById("wakeWordInput").value.trim(),
-          language: document.getElementById("wakeWordLang").value
+          language: document.getElementById("wakeWordLang").value,
+          sensitivity: document.getElementById("wakeWordSensitivity").value
         });
       });
       document.getElementById("wakeWordInput").addEventListener("keydown", function (e) {
@@ -2826,13 +3606,15 @@
       document.getElementById("saveWakeWord").addEventListener("click", function () {
         var kw = document.getElementById("wakeWordInput").value.trim();
         var lang = document.getElementById("wakeWordLang").value;
+        var sens = document.getElementById("wakeWordSensitivity").value;
         pendingWakeSaveToast = true;
-        post({ type: "wake_word_update", keyword: kw, language: lang });
+        post({ type: "wake_word_update", keyword: kw, language: lang, sensitivity: sens });
       });
       document.getElementById("wakeWordLang").addEventListener("change", function () {
         var inp = document.getElementById("wakeWordInput");
         var kw = inp.value.trim();
         var lang = this.value;
+        var sens = document.getElementById("wakeWordSensitivity").value;
         var hasHangul = /[ㄱ-ㅎㅏ-ㅣ가-힣]/.test(kw);
         var hasLatin = /[A-Za-z]/.test(kw);
         if ((lang === "en" && hasHangul) || (lang === "ko" && hasLatin && !hasHangul)) {
@@ -2840,7 +3622,21 @@
           inp.value = "";
         }
         pendingWakeSaveToast = true;
-        post({ type: "wake_word_update", keyword: kw, language: lang });
+        post({ type: "wake_word_update", keyword: kw, language: lang, sensitivity: sens });
+      });
+      document.getElementById("wakeWordSensitivity").addEventListener("change", function () {
+        pendingWakeSaveToast = true;
+        post({ type: "wake_word_update", sensitivity: this.value });
+      });
+      document.getElementById("btnWakeEnroll").addEventListener("click", function () {
+        post({ type: "wake_word_enroll_start" });
+      });
+      document.getElementById("btnWakeEnrollCancel").addEventListener("click", function () {
+        post({ type: "wake_word_enroll_cancel" });
+      });
+      document.getElementById("btnWakeEnrollClear").addEventListener("click", function () {
+        post({ type: "wake_word_enroll_clear" });
+        showToast(tr("tWakeReset"));
       });
       document.getElementById("toggleDom").addEventListener("click", function () {
         var prev = hybridDomEnabled;
@@ -2872,15 +3668,16 @@
       document.getElementById("btnPermScreen").addEventListener("click", function () {
         post({ type: "permission", target: "screen" });
       });
+      document.getElementById("obDismissBtn").addEventListener("click", function () {
+        currentState.onboardingDismissed = true;
+        renderOnboarding();
+        post({ type: "dismiss_onboarding" });
+      });
       document.getElementById("obBtnPerms").addEventListener("click", function () {
-        switchTab("general");
         userExpandedPerms = true;
         syncPermissionDisclosure();
-        var permCard = document.getElementById("permCard");
-        if (permCard) {
-          permCard.scrollIntoView({ behavior: "smooth", block: "nearest" });
-          pulseCard(permCard);
-        }
+        var target = !currentState.permAx ? "accessibility" : (!currentState.permScreen ? "screen" : "microphone");
+        post({ type: "permission", target: target });
       });
       document.getElementById("obBtnProvider").addEventListener("click", function () {
         switchTab("models");

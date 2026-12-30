@@ -7,6 +7,7 @@ final class SettingsWindow: NSObject, WKScriptMessageHandler, WKNavigationDelega
     private var webView: WKWebView!
     private var isLoaded = false
     private var pendingJson: String?
+    private var pendingTab: String?
     private var refreshTimer: Timer?
 
     var onSaveApiKey: ((String) -> Void)?
@@ -16,7 +17,16 @@ final class SettingsWindow: NSObject, WKScriptMessageHandler, WKNavigationDelega
     var onSaveBudget: ((Double, Double) -> Void)?
     var onToggleSetting: ((String, Bool) -> Void)?
     var onSetLanguage: ((String) -> Void)?
-    var onUpdateWakeWord: ((Bool?, String?, String?) -> Void)?
+    var onUpdateWakeWord: ((Bool?, String?, String?, String?) -> Void)?
+    var onStartWakeEnrollment: (() -> Void)?
+    var onCancelWakeEnrollment: (() -> Void)?
+    var onClearWakeEnrollment: (() -> Void)?
+    var onStartShortcutRecord: ((String) -> Void)?
+    var onCancelShortcutRecord: (() -> Void)?
+    var onResetShortcut: ((String) -> Void)?
+    var onWindowClosed: (() -> Void)?
+    var onWindowResignedKey: (() -> Void)?
+    var onDismissOnboarding: (() -> Void)?
     var onOpenPermission: ((String) -> Void)?
     var onWindowShown: (() -> Void)?
     var onPermissionsRefresh: (() -> Void)?
@@ -45,13 +55,15 @@ final class SettingsWindow: NSObject, WKScriptMessageHandler, WKNavigationDelega
 
     private func buildWindow() {
         let width: CGFloat = 460
-        let height: CGFloat = 520
+        let height: CGFloat = 580
         let win = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: width, height: height),
-            styleMask: [.titled, .closable, .fullSizeContentView],
+            styleMask: [.titled, .closable, .resizable, .fullSizeContentView],
             backing: .buffered,
             defer: false
         )
+        win.minSize = NSSize(width: 460, height: 480)
+        win.maxSize = NSSize(width: 460, height: 860)
         win.title = "Softdive 설정"
         win.titleVisibility = .hidden
         win.titlebarAppearsTransparent = true
@@ -158,6 +170,11 @@ final class SettingsWindow: NSObject, WKScriptMessageHandler, WKNavigationDelega
 
     func windowWillClose(_ notification: Notification) {
         stopRefreshTimer()
+        onWindowClosed?()
+    }
+
+    func windowDidResignKey(_ notification: Notification) {
+        onWindowResignedKey?()
     }
 
     var isVisible: Bool {
@@ -203,8 +220,18 @@ final class SettingsWindow: NSObject, WKScriptMessageHandler, WKNavigationDelega
 
     func selectTab(_ tab: String) {
         DispatchQueue.main.async {
-            guard self.isLoaded else { return }
-            let safeTab = (tab == "general") ? "general" : "models"
+            let safeTab: String
+            if tab == "models" {
+                safeTab = "models"
+            } else if tab == "input" || tab == "shortcuts" {
+                safeTab = "input"
+            } else {
+                safeTab = "general"
+            }
+            guard self.isLoaded else {
+                self.pendingTab = safeTab
+                return
+            }
             let js = "window.SoftdiveSettings && window.SoftdiveSettings.switchTab && window.SoftdiveSettings.switchTab('\(safeTab)');"
             self.webView.evaluateJavaScript(js, completionHandler: nil)
         }
@@ -217,6 +244,10 @@ final class SettingsWindow: NSObject, WKScriptMessageHandler, WKNavigationDelega
         if let json = pendingJson {
             pendingJson = nil
             pushJson(json)
+        }
+        if let tab = pendingTab {
+            pendingTab = nil
+            selectTab(tab)
         }
     }
 
@@ -260,11 +291,30 @@ final class SettingsWindow: NSObject, WKScriptMessageHandler, WKNavigationDelega
                 let enabled = body["enabled"] as? Bool
                 let keyword = body["keyword"] as? String
                 let language = body["language"] as? String
-                self.onUpdateWakeWord?(enabled, keyword, language)
+                let sensitivity = body["sensitivity"] as? String
+                self.onUpdateWakeWord?(enabled, keyword, language, sensitivity)
+            case "wake_word_enroll_start":
+                self.onStartWakeEnrollment?()
+            case "wake_word_enroll_cancel":
+                self.onCancelWakeEnrollment?()
+            case "wake_word_enroll_clear":
+                self.onClearWakeEnrollment?()
+            case "shortcut_record_start":
+                if let target = body["target"] as? String {
+                    self.onStartShortcutRecord?(target)
+                }
+            case "shortcut_record_cancel":
+                self.onCancelShortcutRecord?()
+            case "shortcut_reset":
+                if let target = body["target"] as? String {
+                    self.onResetShortcut?(target)
+                }
             case "permission":
                 if let target = body["target"] as? String {
                     self.onOpenPermission?(target)
                 }
+            case "dismiss_onboarding":
+                self.onDismissOnboarding?()
             case "relaunch":
                 self.onRelaunchApp?()
             case "open_url":
