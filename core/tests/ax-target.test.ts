@@ -139,6 +139,26 @@ describe("click by name in a session", () => {
     expect(after.domText).not.toContain("this window is on display");
   });
 
+  test("runs the listed actions when the model leaves out mode, and only reads when asked to", async () => {
+    const { session, actions } = makeSession({ app: "Notes", elements: [el("@a1", "button", "공유", 500, 500)] });
+    const click = [{ op: "click" as const, ref: "@a1", intent: "x" }];
+
+    await session.mcpDomAct({ mode: "snapshot", actions: click });
+    await session.mcpDomAct({});
+    expect(actions).toEqual([]);
+
+    expect((await session.mcpDomAct({ actions: click })).summary).toContain("AX executed 1/1");
+    expect(actions.map((a) => a.action)).toEqual(["click"]);
+  });
+
+  test("still asks before an irreversible action when mode is left out", async () => {
+    const { session, actions, approvals } = makeSession({ app: "Shop", elements: [el("@a1", "button", "결제", 500, 500)], approve: false });
+    const res = await session.mcpDomAct({ actions: [{ op: "click", ref: "@a1", intent: "결제" }], risk: "irreversible" });
+    expect(res.ok).toBe(false);
+    expect(approvals.length).toBe(1);
+    expect(actions).toEqual([]);
+  });
+
   test("tells the model when the list was cut short, whatever its length", async () => {
     const world = { app: "Notes", elements: [el("@a1", "button", "공유", 10, 10)], truncated: true };
     const { session } = makeSession(world);

@@ -452,7 +452,7 @@ export async function handleMcpRequest(
           coreUrl,
           "/mcp/dom_act",
           {
-            mode: args.mode === "act" ? "act" : "snapshot",
+            mode: args.mode,
             actions: Array.isArray(args.actions) ? args.actions : undefined,
             risk: typeof args.risk === "string" ? args.risk : undefined,
             riskReason: typeof args.risk_reason === "string" ? args.risk_reason : undefined,

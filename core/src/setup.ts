@@ -57,7 +57,7 @@ async function runIsolatedLogin(provider: "antigravity" | "claude"): Promise<num
   console.log(`[Softdive] CLAUDE_CONFIG_DIR(${manager.claudeConfigDir})로 Claude 로그인을 시작합니다... (macOS 키체인은 기본 HOME 사용)`);
   const proc = Bun.spawn([claude, "auth", "login", "--claudeai"], {
     env: manager.getClaudeEnv(),
-    cwd: manager.workspaceDir,
+    cwd: manager.claudeWorkspace,
     stdin: "inherit",
     stdout: "inherit",
     stderr: "inherit",
