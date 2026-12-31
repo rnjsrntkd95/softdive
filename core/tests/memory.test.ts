@@ -24,9 +24,8 @@ import {
   MAX_HISTORY_ENTRIES,
   MAX_HISTORY_TEXT_CHARS,
   MAX_MEMORY_CHARS,
-  MAX_MEMORY_ITEMS,
   MemoryManager,
-  normalizeMemoryLines,
+  parseMemoryItems,
 } from "../src/memory.ts";
 import type { CoreToShellMessage } from "../src/protocol.ts";
 import { TaskSession } from "../src/session.ts";
@@ -52,7 +51,7 @@ afterEach(() => {
   }
 });
 
-describe("isSafeMemoryItem & normalizeMemoryLines", () => {
+describe("isSafeMemoryItem & parseMemoryItems", () => {
   test("allows durable preferences and blocks secrets, card numbers, and coordinates", () => {
     expect(isSafeMemoryItem("브라우저는 Chrome을 우선 사용")).toBe(true);
     expect(isSafeMemoryItem("Prefer Slack over Mail for team updates")).toBe(true);
@@ -73,7 +72,7 @@ describe("isSafeMemoryItem & normalizeMemoryLines", () => {
     expect(isSafeMemoryItem("버튼 좌표 500, 300")).toBe(false);
   });
 
-  test("normalizes, deduplicates, strips unsafe lines, and enforces MAX_MEMORY_CHARS", () => {
+  test("normalizes, deduplicates, and counts unsafe lines it leaves out", () => {
     const raw = [
       "# Softdive Memory",
       "- 브라우저는 Chrome 우선 사용",
@@ -83,30 +82,22 @@ describe("isSafeMemoryItem & normalizeMemoryLines", () => {
       "- 버튼은 (100, 200)",
     ].join("\n");
 
-    const items = normalizeMemoryLines(raw);
-    expect(items).toEqual([
-      "브라우저는 Chrome 우선 사용",
-      "슬랙 메시지는 보내기 전 확인",
-    ]);
-
-    const manyLines = Array.from(
-      { length: 40 },
-      (_, i) => `- 사용자 환경 설정 항목 번호 ${i + 1} ${"가".repeat(100)}`,
-    ).join("\n");
-    const capped = normalizeMemoryLines(manyLines);
-    const serialized = capped.map((line) => `- ${line}`).join("\n");
-    expect(serialized.length).toBeLessThanOrEqual(MAX_MEMORY_CHARS);
+    expect(parseMemoryItems(raw)).toEqual({
+      items: ["브라우저는 Chrome 우선 사용", "슬랙 메시지는 보내기 전 확인"],
+      filteredCount: 2,
+    });
   });
 });
 
 describe("MemoryManager utterance history, triggers, and model-only judgment", () => {
   test("persists recent 50 utterances in 0600 history file across restarts, filters sensitive utterances, and clears history on clear()", async () => {
     const baseDir = createTempDir();
-    const manager = new MemoryManager({ baseDir, mockMode: true });
+    const manager = new MemoryManager({ baseDir });
 
     // Sensitive utterances must be filtered BEFORE writing to history (even past 500 chars)
     await manager.learnFromInteraction({ prompt: "비밀번호는 987654로 로그인해줘" });
     await manager.learnFromInteraction({ prompt: "4111-1111-1111-1111 결제해줘" });
+    await manager.learnFromInteraction({ prompt: "카드는\n4111 1111\n1111 1111 이야" });
     await manager.learnFromInteraction({
       prompt: `${"가".repeat(600)} sk-proj1234567890abcdef`,
     });
@@ -135,7 +126,7 @@ describe("MemoryManager utterance history, triggers, and model-only judgment", (
     expect(existsSync(manager.historyPath)).toBe(true);
     expect(statSync(manager.historyPath).mode & 0o777).toBe(0o600);
 
-    const reloaded = new MemoryManager({ baseDir, mockMode: true });
+    const reloaded = new MemoryManager({ baseDir });
     const history = reloaded.getHistory();
     expect(history.length).toBe(MAX_HISTORY_ENTRIES);
     expect(history[0]?.prompt).toBe("작업 요청 6");
@@ -150,14 +141,13 @@ describe("MemoryManager utterance history, triggers, and model-only judgment", (
 
   test("does NOT record history when disabled", async () => {
     const baseDir = createTempDir();
-    const manager = new MemoryManager({ baseDir, mockMode: true });
+    const manager = new MemoryManager({ baseDir });
 
     manager.setEnabled(false);
     const res = await manager.learnFromInteraction({
       prompt: "앞으로 링크는 사파리로 열어줘",
     });
-    expect(res.checked).toBe(false);
-    expect(res.updated).toBe(false);
+    expect(res).toBe("not_checked");
     expect(existsSync(manager.historyPath)).toBe(false);
     expect(manager.getHistory()).toEqual([]);
   });
@@ -166,7 +156,6 @@ describe("MemoryManager utterance history, triggers, and model-only judgment", (
     const baseDir = createTempDir();
     const manager = new MemoryManager({
       baseDir,
-      mockMode: false,
       consolidateWithModel: async () =>
         JSON.stringify({ action: "none", add: [], remove: [] }),
     });
@@ -187,7 +176,6 @@ describe("MemoryManager utterance history, triggers, and model-only judgment", (
 
     const manager = new MemoryManager({
       baseDir,
-      mockMode: false,
       consolidateWithModel: async (prompt) => {
         receivedPrompts.push(prompt);
         return JSON.stringify({
@@ -200,16 +188,14 @@ describe("MemoryManager utterance history, triggers, and model-only judgment", (
 
     // Normal task first -> should NOT trigger immediate model check
     const r1 = await manager.learnFromInteraction({ prompt: "이 링크 열어줘" });
-    expect(r1.checked).toBe(false);
+    expect(r1).toBe("not_checked");
     expect(receivedPrompts.length).toBe(0);
 
     // Follow-up correction -> triggers immediate check bundled with previous request
     const r2 = await manager.learnFromInteraction({
       prompt: "아니, 링크는 항상 사파리로 열어",
     });
-    expect(r2.checked).toBe(true);
-    expect(r2.updated).toBe(true);
-    expect(r2.added).toEqual(["링크는 사파리로 열기"]);
+    expect(r2).toBe("updated");
     expect(receivedPrompts.length).toBe(1);
     expect(receivedPrompts[0]).toContain("이 링크 열어줘");
     expect(receivedPrompts[0]).toContain("아니, 링크는 항상 사파리로 열어");
@@ -222,7 +208,6 @@ describe("MemoryManager utterance history, triggers, and model-only judgment", (
 
     const manager = new MemoryManager({
       baseDir,
-      mockMode: false,
       consolidateWithModel: async (prompt) => {
         receivedPrompts.push(prompt);
         // Model only sees user utterances (never AI-chosen actions like Chrome)
@@ -253,7 +238,6 @@ describe("MemoryManager utterance history, triggers, and model-only judgment", (
 
     const manager = new MemoryManager({
       baseDir,
-      mockMode: false,
       consolidateWithModel: async (prompt) => {
         receivedPrompts.push(prompt);
         const historySection = prompt.split("[사용자 발화 이력]")[1] ?? "";
@@ -287,14 +271,13 @@ describe("MemoryManager utterance history, triggers, and model-only judgment", (
     expect(manager.getItems()).toEqual([]);
   });
 
-  test("protects against mid-flight race overwrites and reports capacityFull without evicting old items", async () => {
+  test("protects against mid-flight race overwrites and never evicts old items when full", async () => {
     const baseDir = createTempDir();
 
     // 1. Race condition: user clears while model is in flight -> stale delta discarded
     let releaseSlow!: (v: string | null) => void;
     const raceManager = new MemoryManager({
       baseDir,
-      mockMode: false,
       consolidateWithModel: () =>
         new Promise<string | null>((res) => {
           releaseSlow = res;
@@ -312,32 +295,23 @@ describe("MemoryManager utterance history, triggers, and model-only judgment", (
       }),
     );
     const raceResult = await pending;
-    expect(raceResult.updated).toBe(false);
+    expect(raceResult).toBe("unchanged");
     expect(raceManager.getItems()).toEqual([]);
 
-    // 2. Full capacity (25 items): never silently evicts existing rules, returns capacityFull: true
-    const fullDir = createTempDir();
-    const fullManager = new MemoryManager({
-      baseDir: fullDir,
-      mockMode: false,
-      consolidateWithModel: async () =>
-        JSON.stringify({
-          action: "update",
-          add: ["26번째 새 항목"],
-          remove: [],
-        }),
-    });
-    const seedLines = Array.from(
-      { length: MAX_MEMORY_ITEMS },
-      (_, i) => `- 선호 항목 ${i + 1}`,
-    ).join("\n");
-    fullManager.setContent(seedLines);
-    const fullRes = await fullManager.learnFromInteraction({
-      prompt: "항상 26번째 새 항목 적용해줘",
-    });
-    expect(fullRes.capacityFull).toBe(true);
-    expect(fullManager.getItems()).toContain("선호 항목 1");
-    expect(fullManager.getItems()).not.toContain("26번째 새 항목");
+    // 2. Full: a new item that does not fit is skipped, and so is a merge whose result does not fit
+    const fullItems = Array.from({ length: 20 }, (_, i) => `선호 ${i + 10} ${"가".repeat(90)}`);
+    for (const remove of [[], [fullItems[0]!]]) {
+      const fullManager = new MemoryManager({
+        baseDir: createTempDir(),
+        consolidateWithModel: async () =>
+          JSON.stringify({ action: "update", add: ["나".repeat(155)], remove }),
+      });
+      expect(fullManager.setContent(fullItems.join("\n")).tooLong).toBe(false);
+      expect(await fullManager.learnFromInteraction({ prompt: "항상 이렇게 해줘" })).toBe(
+        "unchanged",
+      );
+      expect(fullManager.getItems()).toEqual(fullItems);
+    }
   });
 
   test("TaskSession executes '파일 저장하고 경로 기억해줘' normally without intercepting and emits 1-line learned caption", async () => {
@@ -347,7 +321,6 @@ describe("MemoryManager utterance history, triggers, and model-only judgment", (
 
     const memoryManager = new MemoryManager({
       baseDir,
-      mockMode: false,
       consolidateWithModel: async () =>
         JSON.stringify({
           action: "update",
@@ -449,7 +422,6 @@ describe("MemoryManager utterance history, triggers, and model-only judgment", (
 
     const manager = new MemoryManager({
       baseDir,
-      mockMode: false,
       consolidateWithModel: async (prompt) => {
         if (prompt.includes("누적된 사용자 발화 이력 전체")) {
           batchCount += 1;
@@ -482,7 +454,6 @@ describe("MemoryManager utterance history, triggers, and model-only judgment", (
 
     const manager = new MemoryManager({
       baseDir,
-      mockMode: false,
       consolidateWithModel: () => {
         calls += 1;
         if (calls === 1) {
@@ -520,7 +491,6 @@ describe("MemoryManager utterance history, triggers, and model-only judgment", (
 
     const manager = new MemoryManager({
       baseDir,
-      mockMode: false,
       consolidateWithModel: async (prompt) => {
         if (prompt.includes("누적된 사용자 발화 이력 전체")) {
           batchAttempts += 1;
@@ -568,12 +538,11 @@ describe("MemoryManager utterance history, triggers, and model-only judgment", (
     writeFileSync(outside, "{}", "utf8");
     symlinkSync(outside, join(baseDir, "memory-history.json"));
 
-    const manager = new MemoryManager({ baseDir, mockMode: true });
+    const manager = new MemoryManager({ baseDir });
     const res = await manager.learnFromInteraction({
       prompt: "앞으로 사파리로 열어줘",
     });
-    expect(res.updated).toBe(false);
-    expect(res.checked).toBe(false);
+    expect(res).toBe("not_checked");
   });
 
   test("delayed immediate check analyzes the queued correction task and its preceding request, not later unrelated tasks", async () => {
@@ -583,7 +552,6 @@ describe("MemoryManager utterance history, triggers, and model-only judgment", (
 
     const manager = new MemoryManager({
       baseDir,
-      mockMode: false,
       consolidateWithModel: (prompt) => {
         receivedPrompts.push(prompt);
         if (receivedPrompts.length === 1) {
@@ -625,7 +593,6 @@ describe("MemoryManager utterance history, triggers, and model-only judgment", (
 
     const manager = new MemoryManager({
       baseDir,
-      mockMode: false,
       consolidateWithModel: async (prompt) => {
         receivedPrompts.push(prompt);
         return JSON.stringify({
@@ -647,49 +614,17 @@ describe("MemoryManager utterance history, triggers, and model-only judgment", (
     expect(rule179.endsWith(suffix)).toBe(true);
 
     const saved = manager.setContent(rule179);
-    expect(saved.tooLong).toBeUndefined();
+    expect(saved.tooLong).toBe(false);
     expect(saved.items).toEqual([rule179]);
     // Reloading from disk never truncates it either
-    const reloaded = new MemoryManager({ baseDir, mockMode: true });
+    const reloaded = new MemoryManager({ baseDir });
     expect(reloaded.getItems()).toEqual([rule179]);
 
-    // 2. Saving >2,000 chars OR >25 lines refuses to save and preserves existing memory
+    // 2. Saving >2,000 chars refuses to save and preserves existing memory
     const over2000 = Array.from({ length: 22 }, (_, i) => `- ${"가".repeat(95)} ${i}`).join("\n");
     const tooLongSnap = manager.setContent(over2000);
     expect(tooLongSnap.tooLong).toBe(true);
     expect(manager.getItems()).toEqual([rule179]);
-
-    const over25Lines = Array.from({ length: 26 }, (_, i) => `- 짧은 선호 ${i + 1}`).join("\n");
-    const tooManyLinesSnap = manager.setContent(over25Lines);
-    expect(tooManyLinesSnap.tooLong).toBe(true);
-    expect(manager.getItems()).toEqual([rule179]);
-
-    // 2b. Even if MEMORY.md on disk already exceeds 25 lines, learning NEVER drops existing lines; only skips new ones
-    const overFileDir = createTempDir();
-    const overDiskLines = Array.from({ length: 26 }, (_, i) => `- 기존 규칙 ${i + 1}`);
-    writeFileSync(
-      join(overFileDir, "MEMORY.md"),
-      overDiskLines.join("\n") + "\n",
-      "utf8",
-    );
-    const overFileManager = new MemoryManager({
-      baseDir: overFileDir,
-      mockMode: false,
-      consolidateWithModel: async () =>
-        JSON.stringify({
-          action: "update",
-          add: ["새로 추가하려는 항목"],
-          remove: [],
-        }),
-    });
-    const overLearnRes = await overFileManager.learnFromInteraction({
-      prompt: "항상 새로 추가하려는 항목 써줘",
-    });
-    expect(overLearnRes.capacityFull).toBe(true);
-    expect(overFileManager.getItems().length).toBe(26);
-    expect(overFileManager.getItems()).toContain("기존 규칙 1");
-    expect(overFileManager.getItems()).toContain("기존 규칙 26");
-    expect(overFileManager.getItems()).not.toContain("새로 추가하려는 항목");
 
     // 3. Long request (>500 chars) ending with "앞으로 회의록은 항상 노션에" triggers immediate check,
     //    stores head 250 + …(중략)… + tail 250, keeps the trailing cue, and drops >160-char model items without truncating.
@@ -698,11 +633,103 @@ describe("MemoryManager utterance history, triggers, and model-only judgment", (
     expect(compactHistoryText(longPrompt)).toContain(HISTORY_OMISSION_MARKER);
 
     const learnRes = await manager.learnFromInteraction({ prompt: longPrompt });
-    expect(learnRes.checked).toBe(true);
+    expect(learnRes).toBe("updated");
     expect(receivedPrompts.length).toBe(1);
     expect(receivedPrompts[0]).toContain("앞으로 회의록은 항상 노션에");
     expect(receivedPrompts[0]).toContain(HISTORY_OMISSION_MARKER);
     expect(manager.getItems()).toEqual([rule179, "회의록은 항상 노션에 작성"]);
+  });
+
+  test("keeps the originals when the model's merged replacement is rejected", async () => {
+    const manager = new MemoryManager({
+      baseDir: createTempDir(),
+      consolidateWithModel: async () =>
+        JSON.stringify({
+          action: "update",
+          add: [`지도와 영상 ${"가".repeat(170)}`],
+          remove: ["지도는 네이버", "영상은 유튜브"],
+        }),
+    });
+    manager.setContent("- 지도는 네이버\n- 영상은 유튜브\n- 메신저는 슬랙");
+    expect(await manager.learnFromInteraction({ prompt: "앞으로 하나로 합쳐" })).toBe("unchanged");
+    expect(manager.getItems()).toEqual(["지도는 네이버", "영상은 유튜브", "메신저는 슬랙"]);
+  });
+
+  test("saves every line up to exactly MAX_MEMORY_CHARS and rejects one more character", () => {
+    const manager = new MemoryManager({ baseDir: createTempDir() });
+    const manyShortLines = Array.from({ length: 60 }, (_, i) => `- 짧은 선호 ${i + 1}`).join("\n");
+    expect(manager.setContent(manyShortLines).tooLong).toBe(false);
+    expect(manager.getItems().length).toBe(60);
+
+    const exact = `- ${"가".repeat(900)}\n- ${"나".repeat(MAX_MEMORY_CHARS - 905)}`;
+    expect(exact.length).toBe(MAX_MEMORY_CHARS);
+    expect(manager.setContent(exact).tooLong).toBe(false);
+    expect(manager.getItems().length).toBe(2);
+    expect(manager.setContent(`${exact}나`).tooLong).toBe(true);
+    expect(manager.getSnapshot().content).toBe(exact);
+  });
+
+  test("learning keeps every line of a hand-edited file over the limit but can still forget one", async () => {
+    const baseDir = createTempDir();
+    const lines = Array.from({ length: 30 }, (_, i) => `기존 규칙 ${i + 10} ${"가".repeat(80)}`);
+    writeFileSync(join(baseDir, "MEMORY.md"), lines.map((l) => `- ${l}`).join("\n"), "utf8");
+    let reply = { action: "update", add: ["새로 추가하려는 항목"], remove: [] as string[] };
+    const manager = new MemoryManager({
+      baseDir,
+      consolidateWithModel: async () => JSON.stringify(reply),
+    });
+
+    expect(await manager.learnFromInteraction({ prompt: "항상 이 항목 써줘" })).toBe("unchanged");
+    expect(manager.getItems()).toEqual(lines);
+
+    reply = { action: "update", add: [], remove: [lines[0]!] };
+    expect(await manager.learnFromInteraction({ prompt: "첫 규칙은 잊어줘" })).toBe("updated");
+    expect(manager.getItems()).toEqual(lines.slice(1));
+  });
+
+  test("a task finishing during the batch check does not start a second one", async () => {
+    let release!: (v: string) => void;
+    let calls = 0;
+    const manager = new MemoryManager({
+      baseDir: createTempDir(),
+      consolidateWithModel: () => {
+        calls += 1;
+        return new Promise((res) => {
+          release = res;
+        });
+      },
+    });
+    for (let i = 1; i < BATCH_CHECK_INTERVAL; i++) {
+      await manager.learnFromInteraction({ prompt: `일반 작업 ${i}` });
+    }
+    const batch = manager.learnFromInteraction({ prompt: "일반 작업 10" });
+    await manager.learnFromInteraction({ prompt: "확인 중에 끝난 작업" });
+    release(JSON.stringify({ action: "none" }));
+    await batch;
+    await new Promise((r) => setTimeout(r, 10));
+    expect(calls).toBe(1);
+  });
+
+  test("a correction waiting for its check is dropped when the user edits memory meanwhile", async () => {
+    let release!: (v: string) => void;
+    let calls = 0;
+    const manager = new MemoryManager({
+      baseDir: createTempDir(),
+      consolidateWithModel: () => {
+        calls += 1;
+        return new Promise((res) => {
+          release = res;
+        });
+      },
+    });
+    const running = manager.learnFromInteraction({ prompt: "항상 크롬 써" });
+    await manager.learnFromInteraction({ prompt: "앞으로 링크는 사파리로" });
+    manager.setContent("- 링크는 파이어폭스");
+    release(JSON.stringify({ action: "update", add: ["크롬 사용"], remove: [] }));
+    await running;
+    await new Promise((r) => setTimeout(r, 10));
+    expect(calls).toBe(1);
+    expect(manager.getItems()).toEqual(["링크는 파이어폭스"]);
   });
 });
 

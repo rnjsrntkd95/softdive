@@ -159,9 +159,10 @@ export function startSoftdiveServer(
   const memoryManager = new MemoryManager({
     baseDir: providerManager.baseDir,
     defaultEnabled: config.memoryEnabled,
-    consolidateWithModel: (prompt, signal) =>
-      cliRunner.runTextPrompt(providerManager.getSelection(), prompt, signal),
-    mockMode: config.mockMode,
+    consolidateWithModel: config.mockMode
+      ? undefined
+      : (prompt, signal) =>
+          cliRunner.runTextPrompt(providerManager.getSelection(), prompt, signal),
   });
 
   let separateLiveKey = config.liveFreeTier ? config.liveApiKey : "";
@@ -419,17 +420,18 @@ export function startSoftdiveServer(
           if (typeof body.enabled === "boolean") {
             memoryManager.setEnabled(body.enabled);
           }
-          let snap = memoryManager.getSnapshot();
           if (body.clear === true) {
-            snap = memoryManager.clear();
+            const cleared = memoryManager.clear();
             latestSession?.clearRecentTasks();
-          } else if (typeof body.content === "string") {
-            snap = memoryManager.setContent(body.content);
-            if (snap.tooLong) {
-              return jsonResp({ ok: false, error: "too_long", ...snap }, { status: 400 });
-            }
+            return jsonResp({ ok: true, ...cleared });
           }
-          return jsonResp({ ok: true, ...snap });
+          if (typeof body.content === "string") {
+            const saved = memoryManager.setContent(body.content);
+            return saved.tooLong
+              ? jsonResp({ ok: false, error: "too_long", ...saved }, { status: 400 })
+              : jsonResp({ ok: true, ...saved });
+          }
+          return jsonResp({ ok: true, ...memoryManager.getSnapshot() });
         } catch {
           return jsonResp({ ok: false, error: "memory_write_failed" }, { status: 500 });
         }
