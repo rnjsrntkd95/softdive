@@ -159,6 +159,7 @@ export function startSoftdiveServer(
   const memoryManager = new MemoryManager({
     baseDir: providerManager.baseDir,
     defaultEnabled: config.memoryEnabled,
+    persistHistory: !config.mockMode,
     consolidateWithModel: config.mockMode
       ? undefined
       : (prompt, signal) =>
@@ -421,9 +422,7 @@ export function startSoftdiveServer(
             memoryManager.setEnabled(body.enabled);
           }
           if (body.clear === true) {
-            const cleared = memoryManager.clear();
-            latestSession?.clearRecentTasks();
-            return jsonResp({ ok: true, ...cleared });
+            return jsonResp({ ok: true, ...memoryManager.clear() });
           }
           if (typeof body.content === "string") {
             const saved = memoryManager.setContent(body.content);
