@@ -402,11 +402,126 @@ describe("MemoryManager utterance history, triggers, and model-only judgment", (
     expect(cliExecutedPrompt).toContain("파일 저장하고 경로 기억해줘");
     expect(memoryManager.getItems()).toEqual(["파일은 ~/Documents에 저장"]);
 
-    // 1-line learned caption was emitted after task completion
+    // Learning MUST stay silent — no extra task_finished caption emitted
     const finishedCaptions = sentMessages
       .filter((m): m is Extract<CoreToShellMessage, { type: "task_finished" }> => m.type === "task_finished")
       .map((m) => m.summary);
-    expect(finishedCaptions).toContain("기억함: 파일은 ~/Documents에 저장");
+    expect(finishedCaptions).toEqual(["파일을 저장했습니다."]);
+  });
+
+  test("periodic 10-task batch check still runs multiple times across 50 tasks even with a correction every 9 tasks", async () => {
+    const baseDir = createTempDir();
+    let batchCount = 0;
+    let immediateCount = 0;
+
+    const manager = new MemoryManager({
+      baseDir,
+      mockMode: false,
+      consolidateWithModel: async (prompt) => {
+        if (prompt.includes("누적된 사용자 발화 이력 전체")) {
+          batchCount += 1;
+        } else {
+          immediateCount += 1;
+        }
+        return JSON.stringify({ action: "none", add: [], remove: [] });
+      },
+    });
+
+    for (let i = 1; i <= 50; i++) {
+      if (i % 9 === 0) {
+        await manager.learnFromInteraction({
+          prompt: `작업 ${i}`,
+          steers: ["사파리 말고 크롬 써"],
+        });
+      } else {
+        await manager.learnFromInteraction({ prompt: `일반 작업 ${i}` });
+      }
+    }
+
+    expect(immediateCount).toBeGreaterThanOrEqual(4);
+    expect(batchCount).toBe(5);
+  });
+
+  test("persists BOTH utterances finished while a model check is already in flight", async () => {
+    const baseDir = createTempDir();
+    let releaseFirst!: (v: string | null) => void;
+    let calls = 0;
+
+    const manager = new MemoryManager({
+      baseDir,
+      mockMode: false,
+      consolidateWithModel: () => {
+        calls += 1;
+        if (calls === 1) {
+          return new Promise<string | null>((res) => {
+            releaseFirst = res;
+          });
+        }
+        return Promise.resolve(JSON.stringify({ action: "none", add: [], remove: [] }));
+      },
+    });
+
+    // Start an in-flight immediate check
+    const firstCheck = manager.learnFromInteraction({
+      prompt: "앞으로 사파리로 열어줘",
+    });
+
+    // While firstCheck is still in flight, 2 more tasks finish
+    await manager.learnFromInteraction({ prompt: "동시 완료 작업 1" });
+    await manager.learnFromInteraction({ prompt: "동시 완료 작업 2" });
+
+    releaseFirst(JSON.stringify({ action: "none", add: [], remove: [] }));
+    await firstCheck;
+
+    const prompts = manager.getHistory().map((e) => e.prompt);
+    expect(prompts).toEqual([
+      "앞으로 사파리로 열어줘",
+      "동시 완료 작업 1",
+      "동시 완료 작업 2",
+    ]);
+  });
+
+  test("retries 10-task batch check on the next task after a failure/timeout and allows deleting the sole remaining memory item", async () => {
+    const baseDir = createTempDir();
+    let batchAttempts = 0;
+
+    const manager = new MemoryManager({
+      baseDir,
+      mockMode: false,
+      consolidateWithModel: async (prompt) => {
+        if (prompt.includes("누적된 사용자 발화 이력 전체")) {
+          batchAttempts += 1;
+          // Fail on first attempt, succeed on retry
+          if (batchAttempts === 1) return null;
+          return JSON.stringify({
+            action: "update",
+            add: ["링크는 사파리로 열기"],
+            remove: [],
+          });
+        }
+        // Immediate forget check for sole item
+        return JSON.stringify({
+          action: "update",
+          add: [],
+          remove: ["링크는 사파리로 열기"],
+        });
+      },
+    });
+
+    for (let i = 1; i <= BATCH_CHECK_INTERVAL; i++) {
+      await manager.learnFromInteraction({ prompt: `반복 작업 ${i}` });
+    }
+    expect(batchAttempts).toBe(1);
+    expect(manager.getItems()).toEqual([]);
+
+    // Next task retries the failed batch check and succeeds
+    await manager.learnFromInteraction({ prompt: "반복 작업 11" });
+    expect(batchAttempts).toBe(2);
+    expect(manager.getItems()).toEqual(["링크는 사파리로 열기"]);
+
+    // Deleting the sole remaining item works when user asks to forget it
+    await manager.learnFromInteraction({ prompt: "사파리 기억 잊어줘" });
+    expect(manager.getItems()).toEqual([]);
   });
 });
 

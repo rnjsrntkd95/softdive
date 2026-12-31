@@ -2979,46 +2979,10 @@ export class TaskSession {
         result: completed.summary,
         status: "completed",
       });
-      void this.memoryManager
-        ?.learnFromInteraction({
-          prompt,
-          steers: appliedSteers,
-        })
-        .then((res) => {
-          if (!res || this.activeTaskId) return;
-          if (res.added.length > 0) {
-            const first = res.added[0]!;
-            const notice =
-              res.added.length > 1
-                ? this.t(
-                    `Remembered: ${first} (+${res.added.length - 1})`,
-                    `기억함: ${first} 외 ${res.added.length - 1}건`,
-                  )
-                : this.t(`Remembered: ${first}`, `기억함: ${first}`);
-            this.send({
-              type: "task_finished",
-              taskId: `memory-${Date.now()}`,
-              status: "completed",
-              summary: notice,
-              steps: 0,
-              estimatedUsd: 0,
-            });
-          } else if (res.capacityFull) {
-            const notice = this.t(
-              "Memory is full (manage in Settings → Memory)",
-              "기억이 가득 찼습니다 (설정 → 기억 관리에서 정리)",
-            );
-            this.send({
-              type: "task_finished",
-              taskId: `memory-full-${Date.now()}`,
-              status: "completed",
-              summary: notice,
-              steps: 0,
-              estimatedUsd: 0,
-            });
-          }
-        })
-        .catch(() => {});
+      void this.memoryManager?.learnFromInteraction({
+        prompt,
+        steers: appliedSteers,
+      });
       if (!mcpState.hasAnnotations) {
         this.send({ type: "overlay_clear" });
       }

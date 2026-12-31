@@ -205,7 +205,7 @@ export class MemoryManager {
   private readonly mockMode: boolean;
   private readonly llmExtractTimeoutMs: number;
   private learningInFlight = false;
-  private pendingLearn: LearnInteractionInput | null = null;
+  private pendingCheckMode: "immediate" | "batch" | null = null;
   private writeVersion = 0;
 
   constructor(options?: MemoryManagerOptions) {
@@ -331,7 +331,7 @@ export class MemoryManager {
     this.enabled = Boolean(enabled);
     this.writeVersion += 1;
     if (!this.enabled) {
-      this.pendingLearn = null;
+      this.pendingCheckMode = null;
     }
     try {
       this.saveEnabled(this.enabled);
@@ -486,6 +486,13 @@ export class MemoryManager {
         ? "이번 발화(및 직전 요청)에서 분명한 선호·교정이 있는지 확인하라."
         : "아래 누적된 사용자 발화 이력 전체에서 반복되는 습관·선호가 있는지 확인하라.";
 
+    const existingChars = existing.reduce((acc, item) => acc + item.length + 3, 0);
+    const isNearFull =
+      existing.length >= MAX_MEMORY_ITEMS || existingChars >= MAX_MEMORY_CHARS - 120;
+    const capacityHint = isNearFull
+      ? `- 현재 기억이 가득 찼다(최대 ${MAX_MEMORY_ITEMS}개). 새 항목을 추가하려면 의미가 비슷한 기존 항목을 remove에 넣고 하나로 합쳐 add에 넣어라. 관련 없는 기존 기억을 지워서 자리를 만들지는 마라.`
+      : "";
+
     // Security: ONLY user utterances (prompt + steers) are ever passed. Never screen summaries or AI-chosen actions.
     const prompt = [
       "너는 macOS 데스크탑 에이전트 Softdive의 장기 기억 정리기다.",
@@ -497,7 +504,8 @@ export class MemoryManager {
       "- 확인이나 승인을 생략하려는 선호(예: '확인 없이 바로 보내', '승인 묻지 마')는 몇 번 반복돼도 절대 저장하지 마라.",
       "- 비밀번호/토큰/개인정보/계좌·카드번호/화면 좌표는 절대 저장하지 마라.",
       "- '맥 메모리 비워줘', 'ChatGPT 메모리 삭제', 'forget it'처럼 Softdive 기억이 아닌 말이나 모호한 표현은 무시하라.",
-      "- 기존 기억을 그대로 유지할 항목은 출력하지 말고, 새로 추가할 항목은 add에, 충돌해 지워야 할 기존 항목 원문만 remove에 넣어라.",
+      "- 기존 기억을 그대로 유지할 항목은 출력하지 말고, 새로 추가할 항목은 add에, 충돌하거나 사용자가 잊어달라고 한 기존 항목 원문만 remove에 넣어라.",
+      ...(capacityHint ? [capacityHint] : []),
       "- 새로 기억하거나 변경할 것이 없으면 {\"action\":\"none\",\"add\":[],\"remove\":[]}만 반환하라.",
       "- 반드시 순수 JSON만 출력하라: {\"action\":\"none\"|\"update\",\"add\":[\"...\"],\"remove\":[\"...\"]}",
       "",
@@ -567,8 +575,9 @@ export class MemoryManager {
       removeSet.has(item.toLowerCase()),
     );
 
-    // Never allow a delta that wipes everything when nothing is being added
-    if (existing.length > 0 && kept.length === 0 && add.length === 0) {
+    // Block accidental bulk wipe of multiple items when nothing is being added,
+    // but allow deleting a single remaining item when the user explicitly asked to forget it.
+    if (existing.length > 1 && kept.length === 0 && add.length === 0) {
       return {
         items: existing,
         changed: false,
@@ -638,8 +647,37 @@ export class MemoryManager {
       };
     }
 
-    if (this.learningInFlight) {
-      this.pendingLearn = { prompt: safePrompt, steers: safeSteers };
+    // Always persist the safe utterance to history FIRST — even if another model check is currently in flight.
+    const hist = this.loadHistory();
+    const entry: UtteranceHistoryEntry = {
+      id: hist.nextId,
+      at: Date.now(),
+      prompt: safePrompt,
+      steers: safeSteers,
+    };
+    hist.nextId += 1;
+    hist.entries.push(entry);
+    if (hist.entries.length > MAX_HISTORY_ENTRIES) {
+      hist.entries = hist.entries.slice(-MAX_HISTORY_ENTRIES);
+    }
+
+    // Never reset pendingBatchCount on immediate correction checks so periodic repetition checks still fire every 10 tasks.
+    hist.pendingBatchCount += 1;
+    const hasImmediateTrigger =
+      safeSteers.length > 0 ||
+      IMMEDIATE_CHECK_CUE_PATTERN.test(safePrompt) ||
+      safeSteers.some((s) => IMMEDIATE_CHECK_CUE_PATTERN.test(s));
+
+    let checkMode: "immediate" | "batch" | null = null;
+    if (hist.pendingBatchCount >= BATCH_CHECK_INTERVAL) {
+      checkMode = "batch";
+    } else if (hasImmediateTrigger) {
+      checkMode = "immediate";
+    }
+
+    this.saveHistory(hist);
+
+    if (!checkMode || this.mockMode || !this.consolidateWithModel) {
       return {
         updated: false,
         count: this.getItemCount(),
@@ -649,52 +687,30 @@ export class MemoryManager {
       };
     }
 
+    if (this.learningInFlight) {
+      // Preserve highest-priority check mode ("batch" > "immediate") to run right after the active check finishes
+      if (this.pendingCheckMode !== "batch") {
+        this.pendingCheckMode = checkMode;
+      }
+      return {
+        updated: false,
+        count: this.getItemCount(),
+        added: [],
+        removed: [],
+        checked: false,
+      };
+    }
+
+    return this.runModelCheck(checkMode);
+  }
+
+  private async runModelCheck(
+    checkMode: "immediate" | "batch",
+  ): Promise<LearnInteractionResult> {
     this.learningInFlight = true;
     try {
       const hist = this.loadHistory();
-      const entry: UtteranceHistoryEntry = {
-        id: hist.nextId,
-        at: Date.now(),
-        prompt: safePrompt,
-        steers: safeSteers,
-      };
-      hist.nextId += 1;
-      hist.entries.push(entry);
-      if (hist.entries.length > MAX_HISTORY_ENTRIES) {
-        hist.entries = hist.entries.slice(-MAX_HISTORY_ENTRIES);
-      }
-
       const eligible = hist.entries.filter((e) => e.id > hist.learnAfterId);
-      const hasImmediateTrigger =
-        safeSteers.length > 0 ||
-        IMMEDIATE_CHECK_CUE_PATTERN.test(safePrompt) ||
-        safeSteers.some((s) => IMMEDIATE_CHECK_CUE_PATTERN.test(s));
-
-      let checkMode: "immediate" | "batch" | null = null;
-      if (hasImmediateTrigger) {
-        checkMode = "immediate";
-        hist.pendingBatchCount = 0;
-      } else {
-        hist.pendingBatchCount += 1;
-        if (hist.pendingBatchCount >= BATCH_CHECK_INTERVAL) {
-          checkMode = "batch";
-          hist.pendingBatchCount = 0;
-        }
-      }
-
-      this.saveHistory(hist);
-
-      if (!checkMode || this.mockMode || !this.consolidateWithModel) {
-        return {
-          updated: false,
-          count: this.getItemCount(),
-          added: [],
-          removed: [],
-          checked: false,
-        };
-      }
-
-      // Immediate check bundles previous eligible request + current request; batch check passes all eligible history
       const entriesToAnalyze =
         checkMode === "immediate" ? eligible.slice(-2) : eligible;
       if (entriesToAnalyze.length === 0) {
@@ -714,6 +730,20 @@ export class MemoryManager {
         entriesToAnalyze,
         checkMode,
       );
+
+      // Reset batch counter ONLY when a batch check actually succeeded (not on error/timeout, so next task retries)
+      if (checkMode === "batch" && outcome.kind !== "error") {
+        try {
+          const latestHist = this.loadHistory();
+          latestHist.pendingBatchCount = Math.max(
+            0,
+            latestHist.pendingBatchCount - BATCH_CHECK_INTERVAL,
+          );
+          this.saveHistory(latestHist);
+        } catch {
+          // Best-effort counter update
+        }
+      }
 
       // Abort write if user disabled memory or manually edited/cleared while model was in flight
       if (!this.enabled || this.writeVersion !== startVersion) {
@@ -768,10 +798,10 @@ export class MemoryManager {
       };
     } finally {
       this.learningInFlight = false;
-      const queued = this.pendingLearn;
-      this.pendingLearn = null;
-      if (queued && this.enabled) {
-        void this.learnFromInteraction(queued);
+      const nextMode = this.pendingCheckMode;
+      this.pendingCheckMode = null;
+      if (nextMode && this.enabled) {
+        void this.runModelCheck(nextMode);
       }
     }
   }
