@@ -41,6 +41,69 @@ private struct ShortcutBinding: Equatable {
         return [54, 55, 56, 57, 58, 59, 60, 61, 62, 63].contains(keyCode)
     }
 
+    static func isStandalonePttModifierKey(_ keyCode: UInt16) -> Bool {
+        // Right/Left Cmd (54,55), Shift (60,56), Opt (61,58), Ctrl (62,59), Fn/Globe (63). Excludes CapsLock (57).
+        return [54, 55, 56, 58, 59, 60, 61, 62, 63].contains(keyCode)
+    }
+
+    var isStandaloneModifier: Bool {
+        return modifiers == 0 && Self.isStandalonePttModifierKey(keyCode)
+    }
+
+    static func isModifierPressed(keyCode: UInt16, cgFlags: CGEventFlags) -> Bool {
+        switch keyCode {
+        case 54, 55: return cgFlags.contains(.maskCommand)
+        case 56, 60: return cgFlags.contains(.maskShift)
+        case 58, 61: return cgFlags.contains(.maskAlternate)
+        case 59, 62: return cgFlags.contains(.maskControl)
+        case 63: return cgFlags.contains(.maskSecondaryFn)
+        default: return false
+        }
+    }
+
+    static func isModifierPressed(keyCode: UInt16, nsFlags: NSEvent.ModifierFlags) -> Bool {
+        switch keyCode {
+        case 54, 55: return nsFlags.contains(.command)
+        case 56, 60: return nsFlags.contains(.shift)
+        case 58, 61: return nsFlags.contains(.option)
+        case 59, 62: return nsFlags.contains(.control)
+        case 63: return nsFlags.contains(.function)
+        default: return false
+        }
+    }
+
+    static func hasAnyOtherModifier(keyCode: UInt16, cgFlags: CGEventFlags) -> Bool {
+        let mods = modifiers(from: cgFlags)
+        let ownMod: UInt32
+        switch keyCode {
+        case 54, 55: ownMod = modCmd
+        case 56, 60: ownMod = modShift
+        case 58, 61: ownMod = modOpt
+        case 59, 62: ownMod = modCtrl
+        case 63: ownMod = 0
+        default: ownMod = 0
+        }
+        if (mods & ~ownMod) != 0 { return true }
+        if keyCode != 63 && cgFlags.contains(.maskSecondaryFn) { return true }
+        return false
+    }
+
+    static func hasAnyOtherModifier(keyCode: UInt16, nsFlags: NSEvent.ModifierFlags) -> Bool {
+        let mods = modifiers(from: nsFlags)
+        let ownMod: UInt32
+        switch keyCode {
+        case 54, 55: ownMod = modCmd
+        case 56, 60: ownMod = modShift
+        case 58, 61: ownMod = modOpt
+        case 59, 62: ownMod = modCtrl
+        case 63: ownMod = 0
+        default: ownMod = 0
+        }
+        if (mods & ~ownMod) != 0 { return true }
+        if keyCode != 63 && nsFlags.contains(.function) { return true }
+        return false
+    }
+
     static func isFunctionKey(_ keyCode: UInt16) -> Bool {
         return [122, 120, 99, 118, 96, 97, 98, 100, 101, 109, 103, 111, 105, 107, 113, 106, 64, 79, 80].contains(keyCode)
     }
@@ -56,6 +119,35 @@ private struct ShortcutBinding: Equatable {
         case 124: return "→"
         case 125: return "↓"
         case 126: return "↑"
+        case 115: return "Home"
+        case 119: return "End"
+        case 116: return "PgUp"
+        case 121: return "PgDn"
+        case 54: return "R⌘"
+        case 55: return "L⌘"
+        case 56: return "L⇧"
+        case 60: return "R⇧"
+        case 58: return "L⌥"
+        case 61: return "R⌥"
+        case 59: return "L⌃"
+        case 62: return "R⌃"
+        case 63: return "Fn"
+        case 82: return "Num 0"
+        case 83: return "Num 1"
+        case 84: return "Num 2"
+        case 85: return "Num 3"
+        case 86: return "Num 4"
+        case 87: return "Num 5"
+        case 88: return "Num 6"
+        case 89: return "Num 7"
+        case 91: return "Num 8"
+        case 92: return "Num 9"
+        case 65: return "Num ."
+        case 67: return "Num *"
+        case 69: return "Num +"
+        case 75: return "Num /"
+        case 78: return "Num -"
+        case 81: return "Num ="
         case 122: return "F1"
         case 120: return "F2"
         case 99: return "F3"
@@ -154,6 +246,10 @@ private struct ShortcutBinding: Equatable {
         case 124: key = String(Character(UnicodeScalar(NSRightArrowFunctionKey)!))
         case 125: key = String(Character(UnicodeScalar(NSDownArrowFunctionKey)!))
         case 126: key = String(Character(UnicodeScalar(NSUpArrowFunctionKey)!))
+        case 115: key = String(Character(UnicodeScalar(NSHomeFunctionKey)!))
+        case 119: key = String(Character(UnicodeScalar(NSEndFunctionKey)!))
+        case 116: key = String(Character(UnicodeScalar(NSPageUpFunctionKey)!))
+        case 121: key = String(Character(UnicodeScalar(NSPageDownFunctionKey)!))
         case 122: key = String(Character(UnicodeScalar(NSF1FunctionKey)!))
         case 120: key = String(Character(UnicodeScalar(NSF2FunctionKey)!))
         case 99: key = String(Character(UnicodeScalar(NSF3FunctionKey)!))
@@ -193,7 +289,10 @@ private struct ShortcutBinding: Equatable {
         return false
     }
 
-    func isValidCustomBinding() -> Bool {
+    func isValidCustomBinding(allowStandaloneModifier: Bool = false) -> Bool {
+        if allowStandaloneModifier && isStandaloneModifier {
+            return true
+        }
         if Self.isModifierKey(keyCode) { return false }
         if Self.keyLabel(for: keyCode) == nil { return false }
         if isReservedSystemCombo() { return false }
@@ -448,6 +547,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var approveShortcut: ShortcutBinding = .defaultApprove
     private var settingsShortcut: ShortcutBinding = .defaultSettings
     private var recordingShortcutTarget: String? = nil
+    private var pendingStandaloneModifierKeyCode: UInt16? = nil
     private var shortcutErrorMessage: String = ""
     private var isScreenLocked: Bool = false
     private var onboardingDismissed: Bool = false
@@ -818,7 +918,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 keyCode: ShortcutBinding.normalizedKeyCode(UInt16(max(0, ud.integer(forKey: PrefKey.pttShortcutKeyCode)))),
                 modifiers: UInt32(max(0, ud.integer(forKey: PrefKey.pttShortcutModifiers)))
             )
-            if loaded.isValidCustomBinding() {
+            if loaded.isValidCustomBinding(allowStandaloneModifier: true) {
                 pttShortcut = loaded
             }
         }
@@ -2195,12 +2295,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             finishWakeCommand(sendAudioEnd: false)
         }
         recordingShortcutTarget = target
+        pendingStandaloneModifierKeyCode = nil
         shortcutErrorMessage = ""
         pushSettingsState()
     }
 
     private func cancelShortcutRecording() {
         recordingShortcutTarget = nil
+        pendingStandaloneModifierKeyCode = nil
         shortcutErrorMessage = ""
         pushSettingsState()
     }
@@ -2221,16 +2323,44 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             settingsShortcut = .defaultSettings
         }
         recordingShortcutTarget = nil
+        pendingStandaloneModifierKeyCode = nil
         shortcutErrorMessage = ""
         saveShortcuts()
         updateSettingsMenuShortcut()
         syncAllUI()
     }
 
+    private func handleRecordingFlagsChanged(keyCode: UInt16, isPressed: Bool, hasOtherMods: Bool) {
+        guard recordingShortcutTarget == "ptt" else {
+            pendingStandaloneModifierKeyCode = nil
+            return
+        }
+        guard ShortcutBinding.isStandalonePttModifierKey(keyCode) else {
+            pendingStandaloneModifierKeyCode = nil
+            return
+        }
+        if isPressed {
+            if !hasOtherMods {
+                pendingStandaloneModifierKeyCode = keyCode
+            } else {
+                pendingStandaloneModifierKeyCode = nil
+            }
+        } else {
+            if pendingStandaloneModifierKeyCode == keyCode && !hasOtherMods {
+                pendingStandaloneModifierKeyCode = nil
+                handleShortcutCapture(keyCode: keyCode, modifiers: 0)
+            } else {
+                pendingStandaloneModifierKeyCode = nil
+            }
+        }
+    }
+
     private func handleShortcutCapture(keyCode: UInt16, modifiers: UInt32) {
         guard let target = recordingShortcutTarget else { return }
+        pendingStandaloneModifierKeyCode = nil
         let normKeyCode = ShortcutBinding.normalizedKeyCode(keyCode)
-        if ShortcutBinding.isModifierKey(normKeyCode) {
+        let allowStandalone = (target == "ptt")
+        if ShortcutBinding.isModifierKey(normKeyCode) && !(allowStandalone && modifiers == 0 && ShortcutBinding.isStandalonePttModifierKey(normKeyCode)) {
             return
         }
         if normKeyCode == 53 && modifiers == 0 {
@@ -2243,9 +2373,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         let candidate = ShortcutBinding(keyCode: normKeyCode, modifiers: modifiers)
-        guard candidate.isValidCustomBinding() else {
+        guard candidate.isValidCustomBinding(allowStandaloneModifier: allowStandalone) else {
             if candidate.isReservedSystemCombo() {
                 shortcutErrorMessage = L("That shortcut is reserved by macOS.", "macOS 시스템 예약 단축키는 사용할 수 없습니다.")
+            } else if allowStandalone {
+                shortcutErrorMessage = L("Use a modifier combo (⌃ ⌥ ⇧ ⌘), F1–F19, or a standalone modifier/Fn key.", "보조키(⌃ ⌥ ⇧ ⌘) 조합, F1–F19, 또는 단독 보조키/Fn을 사용해 주세요.")
             } else {
                 shortcutErrorMessage = L("Include a modifier key (⌃ ⌥ ⇧ ⌘) or use F1–F19.", "보조키(⌃ ⌥ ⇧ ⌘)를 함께 누르거나 F1–F19를 사용해 주세요.")
             }
@@ -2279,10 +2411,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func handleCGKeyEvent(type: CGEventType, event: CGEvent) -> Bool {
         if recordingShortcutTarget != nil {
+            let keyCode = UInt16(event.getIntegerValueField(.keyboardEventKeycode))
             if type == .flagsChanged {
+                let isPressed = ShortcutBinding.isModifierPressed(keyCode: keyCode, cgFlags: event.flags)
+                let hasOther = ShortcutBinding.hasAnyOtherModifier(keyCode: keyCode, cgFlags: event.flags)
+                runOnMainSyncIfNeeded { [weak self] in
+                    self?.handleRecordingFlagsChanged(keyCode: keyCode, isPressed: isPressed, hasOtherMods: hasOther)
+                }
                 return false
             }
-            let keyCode = UInt16(event.getIntegerValueField(.keyboardEventKeycode))
             let isRepeat = event.getIntegerValueField(.keyboardEventAutorepeat) != 0
             if type == .keyDown && !isRepeat {
                 let mods = ShortcutBinding.modifiers(from: event.flags)
@@ -2294,6 +2431,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         if type == .flagsChanged {
+            let keyCode = UInt16(event.getIntegerValueField(.keyboardEventKeycode))
+            if pttShortcut.isStandaloneModifier {
+                let isPressed = ShortcutBinding.isModifierPressed(keyCode: pttShortcut.keyCode, cgFlags: event.flags)
+                let hasOther = ShortcutBinding.hasAnyOtherModifier(keyCode: pttShortcut.keyCode, cgFlags: event.flags)
+                if keyCode == pttShortcut.keyCode && isPressed && !hasOther && !isPttActive {
+                    runOnMainSyncIfNeeded { [weak self] in
+                        self?.beginPtt()
+                    }
+                } else if isPttActive && (!isPressed || hasOther) {
+                    runOnMainSyncIfNeeded { [weak self] in
+                        self?.endPtt()
+                    }
+                }
+                return false
+            }
             let currentMods = ShortcutBinding.modifiers(from: event.flags)
             if isPttActive && pttShortcut.modifiers != 0 && (currentMods & pttShortcut.modifiers) != pttShortcut.modifiers {
                 runOnMainSyncIfNeeded { [weak self] in
@@ -2366,6 +2518,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self?.settingsWindow.show()
             }
             return true
+        }
+
+        if pttShortcut.isStandaloneModifier {
+            if type == .keyDown && isPttActive {
+                runOnMainSyncIfNeeded { [weak self] in
+                    self?.endPtt(sendAudioEnd: false)
+                }
+            }
+            return false
         }
 
         guard normKeyCode == pttShortcut.keyCode else { return false }
@@ -2469,6 +2630,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return true
         }
 
+        if pttShortcut.isStandaloneModifier {
+            if event.type == .keyDown && isPttActive {
+                runOnMainSyncIfNeeded { [weak self] in
+                    self?.endPtt(sendAudioEnd: false)
+                }
+            }
+            return false
+        }
+
         guard normKeyCode == pttShortcut.keyCode else { return false }
 
         if event.type == .keyDown {
@@ -2493,6 +2663,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func handleFlagsChanged(_ event: NSEvent) {
+        if recordingShortcutTarget != nil {
+            let isPressed = ShortcutBinding.isModifierPressed(keyCode: event.keyCode, nsFlags: event.modifierFlags)
+            let hasOther = ShortcutBinding.hasAnyOtherModifier(keyCode: event.keyCode, nsFlags: event.modifierFlags)
+            runOnMainSyncIfNeeded { [weak self] in
+                self?.handleRecordingFlagsChanged(keyCode: event.keyCode, isPressed: isPressed, hasOtherMods: hasOther)
+            }
+            return
+        }
+        if pttShortcut.isStandaloneModifier {
+            let isPressed = ShortcutBinding.isModifierPressed(keyCode: pttShortcut.keyCode, nsFlags: event.modifierFlags)
+            let hasOther = ShortcutBinding.hasAnyOtherModifier(keyCode: pttShortcut.keyCode, nsFlags: event.modifierFlags)
+            if event.keyCode == pttShortcut.keyCode && isPressed && !hasOther && !isPttActive {
+                runOnMainSyncIfNeeded { [weak self] in
+                    self?.beginPtt()
+                }
+            } else if isPttActive && (!isPressed || hasOther) {
+                runOnMainSyncIfNeeded { [weak self] in
+                    self?.endPtt()
+                }
+            }
+            return
+        }
         let currentMods = ShortcutBinding.modifiers(from: event.modifierFlags)
         if isPttActive && pttShortcut.modifiers != 0 && (currentMods & pttShortcut.modifiers) != pttShortcut.modifiers {
             runOnMainSyncIfNeeded { [weak self] in
