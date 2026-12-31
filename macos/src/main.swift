@@ -213,13 +213,97 @@ private enum LaunchAtLogin {
         return FileManager.default.fileExists(atPath: plistURL.path)
     }
 
-    private static func preferredAppPath() -> String {
-        let installedPath = "/Applications/Softdive.app"
-        if FileManager.default.fileExists(atPath: installedPath) {
-            return installedPath
+    private static func isTransientBundlePath(_ path: String) -> Bool {
+        if !path.hasSuffix(".app") { return true }
+        let prefixes = ["/Volumes/", "/tmp/", "/private/tmp/", "/private/var/folders/"]
+        for p in prefixes {
+            if path.hasPrefix(p) { return true }
         }
-        let rawPath = Bundle.main.bundleURL.resolvingSymlinksInPath().path
-        return rawPath.hasSuffix(".app") ? rawPath : installedPath
+        return path.contains("/AppTranslocation/")
+    }
+
+    private static func parseLeadingInt(_ raw: Substring) -> Int {
+        var digits = ""
+        for ch in raw {
+            if ch.isNumber {
+                digits.append(ch)
+            } else {
+                break
+            }
+        }
+        return Int(digits) ?? 0
+    }
+
+    private static func bundleVersion(atAppPath path: String) -> [Int]? {
+        let infoURL = URL(fileURLWithPath: path).appendingPathComponent("Contents/Info.plist")
+        guard let data = try? Data(contentsOf: infoURL),
+              let obj = try? PropertyListSerialization.propertyList(from: data, options: [], format: nil) as? [String: Any] else {
+            return nil
+        }
+        let shortRaw = (obj["CFBundleShortVersionString"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let buildRaw = (obj["CFBundleVersion"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if shortRaw.isEmpty && buildRaw.isEmpty {
+            return nil
+        }
+        let cleanedShort = shortRaw.hasPrefix("v") || shortRaw.hasPrefix("V")
+            ? String(shortRaw.dropFirst())
+            : shortRaw
+        let parts = cleanedShort.split(separator: ".")
+        let major = parts.count > 0 ? parseLeadingInt(parts[0]) : 0
+        let minor = parts.count > 1 ? parseLeadingInt(parts[1]) : 0
+        let patch = parts.count > 2 ? parseLeadingInt(parts[2]) : 0
+        let build = parseLeadingInt(buildRaw[...])
+        return [major, minor, patch, build]
+    }
+
+    private static func isVersion(_ lhs: [Int], newerThan rhs: [Int]) -> Bool {
+        let count = max(lhs.count, rhs.count)
+        for i in 0..<count {
+            let l = i < lhs.count ? lhs[i] : 0
+            let r = i < rhs.count ? rhs[i] : 0
+            if l != r {
+                return l > r
+            }
+        }
+        return false
+    }
+
+    private static func preferredAppPath() -> String {
+        let fm = FileManager.default
+        let systemInstalled = "/Applications/Softdive.app"
+        let userInstalled = NSHomeDirectory() + "/Applications/Softdive.app"
+        let installedCandidates = [systemInstalled, userInstalled].filter { fm.fileExists(atPath: $0) }
+
+        var bestInstalled: String? = nil
+        var bestInstalledVersion: [Int]? = nil
+        for candidate in installedCandidates {
+            let ver = bundleVersion(atAppPath: candidate)
+            if bestInstalled == nil {
+                bestInstalled = candidate
+                bestInstalledVersion = ver
+            } else if let v = ver {
+                if bestInstalledVersion == nil || isVersion(v, newerThan: bestInstalledVersion!) {
+                    bestInstalled = candidate
+                    bestInstalledVersion = v
+                }
+            }
+        }
+
+        let currentPath = Bundle.main.bundleURL.resolvingSymlinksInPath().path
+        if !isTransientBundlePath(currentPath) && fm.fileExists(atPath: currentPath) {
+            if let installed = bestInstalled,
+               let instVer = bestInstalledVersion,
+               let curVer = bundleVersion(atAppPath: currentPath),
+               isVersion(instVer, newerThan: curVer) {
+                return installed
+            }
+            return currentPath
+        }
+
+        if let installed = bestInstalled {
+            return installed
+        }
+        return currentPath.hasSuffix(".app") ? currentPath : systemInstalled
     }
 
     private static func expectedProgramArguments() -> [String] {
@@ -228,12 +312,28 @@ private enum LaunchAtLogin {
 
     static func syncPathIfNeeded() {
         guard isEnabled() else { return }
+        let fm = FileManager.default
         let expected = expectedProgramArguments()
         if let data = try? Data(contentsOf: plistURL),
            let obj = try? PropertyListSerialization.propertyList(from: data, options: [], format: nil) as? [String: Any],
-           let existing = obj["ProgramArguments"] as? [String],
-           existing == expected {
-            return
+           let existing = obj["ProgramArguments"] as? [String] {
+            if existing == expected {
+                return
+            }
+            if existing.count >= 3 && existing[0] == "/usr/bin/open" && existing[1] == "-a" {
+                let existingPath = existing[2]
+                if !isTransientBundlePath(existingPath) && fm.fileExists(atPath: existingPath),
+                   let existingVer = bundleVersion(atAppPath: existingPath) {
+                    let candidatePath = expected[2]
+                    if let candidateVer = bundleVersion(atAppPath: candidatePath) {
+                        if isVersion(existingVer, newerThan: candidateVer) {
+                            return
+                        }
+                    } else {
+                        return
+                    }
+                }
+            }
         }
         _ = setEnabled(true)
     }
