@@ -43,6 +43,7 @@ import type {
 } from "./protocol.ts";
 import { ModelRouter, ThinkingLevelRouter } from "./router.ts";
 import { evaluateActionSafety, hasSafetyDecision } from "./safety.ts";
+import { TaskHistory, type FinishedTask, type TaskStatus } from "./task-history.ts";
 
 interface PendingRequest<T> {
   resolve: (value: T) => void;
@@ -58,16 +59,11 @@ export interface TaskEvent {
 
 export type TaskQueueMode = "queue" | "replace";
 
-export interface TaskContextEntry {
-  taskId: string;
-  prompt: string;
-  actions: string[];
-  result: string;
-  status: "completed" | "stopped" | "error";
-  finishedAt: number;
-}
-
-const MAX_RECENT_TASKS = 5;
+const TASK_STATUS_LABEL: Record<TaskStatus, string> = {
+  completed: "완료",
+  stopped: "중단",
+  error: "오류",
+};
 
 function truncateInline(text: string, maxLen: number): string {
   const clean = text.replace(/\s+/g, " ").trim();
@@ -444,13 +440,13 @@ export class TaskSession {
   } | null = null;
   private onTaskEvent?: (evt: TaskEvent) => void;
   private readonly memoryManager?: MemoryManager;
+  private readonly taskHistory: TaskHistory;
 
   private router: ModelRouter;
   private thinkingRouter: ThinkingLevelRouter;
   private activeTaskId: string | null = null;
   private activePrompt: string | null = null;
   private pendingSteering: string[] = [];
-  private recentTasks: TaskContextEntry[] = [];
   private taskQueue: Array<{ taskId: string; prompt: string }> = [];
   private activeTaskPromise: Promise<void> | null = null;
   private replacingCurrentTask = false;
@@ -545,6 +541,7 @@ export class TaskSession {
     this.send = options.send;
     this.keepAwake = options.keepAwake;
     this.memoryManager = options.memoryManager;
+    this.taskHistory = options.memoryManager?.history ?? new TaskHistory();
     this.isHybridDomEnabled =
       options.isHybridDomEnabled ?? (() => this.config.hybridDomEnabled);
     this.getUiLanguage = options.getUiLanguage ?? (() => "ko");
@@ -626,91 +623,44 @@ export class TaskSession {
     return this.taskQueue.length;
   }
 
-  public getRecentTasks(): TaskContextEntry[] {
-    return this.recentTasks.map((entry) => ({
-      ...entry,
-      actions: [...entry.actions],
-    }));
+  public getRecentTasks(): readonly FinishedTask[] {
+    return this.taskHistory.getRecent();
   }
 
-  public clearRecentTasks(): void {
-    this.recentTasks = [];
-  }
-
-  private recordRecentTask(entry: Omit<TaskContextEntry, "finishedAt">): void {
-    const cleanPrompt = truncateInline(entry.prompt, 120);
-    if (!cleanPrompt) return;
-    const cleanActions = entry.actions
-      .map((a) => truncateInline(a, 60))
-      .filter((a) => a.length > 0)
-      .slice(-5);
-    const cleanResult = truncateInline(entry.result, 140);
-    this.recentTasks.push({
-      taskId: entry.taskId,
-      prompt: cleanPrompt,
-      actions: cleanActions,
-      result: cleanResult,
-      status: entry.status,
-      finishedAt: Date.now(),
-    });
-    if (this.recentTasks.length > MAX_RECENT_TASKS) {
-      this.recentTasks = this.recentTasks.slice(-MAX_RECENT_TASKS);
-    }
+  private recordTask(task: FinishedTask): void {
+    this.taskHistory.add(task);
+    void this.memoryManager?.learnFromHistory().catch(() => {});
   }
 
   public formatRecentTasksForCli(): string {
-    const blocks: string[] = [];
-    const memBlock = this.memoryManager?.formatForCli() ?? "";
-    if (memBlock) {
-      blocks.push(memBlock);
-    }
-    if (this.recentTasks.length > 0) {
-      const statusLabel: Record<TaskContextEntry["status"], string> = {
-        completed: "완료",
-        stopped: "중단",
-        error: "오류",
-      };
-      const lines = [
-        "[참고: 최근 작업 (현재 요청과 화면이 항상 우선이며, 명시적 요청 없이 이전 작업을 임의로 재개·반복하지 말 것)]",
-      ];
-      this.recentTasks.forEach((entry, idx) => {
-        const actionPart = entry.actions.length > 0
-          ? ` | 동작: ${entry.actions.join(", ")}`
-          : "";
-        const resultPart = entry.result ? ` | 결과: ${entry.result}` : "";
-        lines.push(
-          `${idx + 1}. [${statusLabel[entry.status]}] ${entry.prompt}${actionPart}${resultPart}`,
-        );
-      });
-      blocks.push(lines.join("\n"));
-    }
-    return blocks.join("\n\n");
+    const lines = this.getRecentTasks().map((task, idx) => {
+      const actions = task.actions.map((action) => truncateInline(action, 60)).join(", ");
+      const actionPart = actions ? ` | 동작: ${actions}` : "";
+      const resultPart = task.result ? ` | 결과: ${truncateInline(task.result, 140)}` : "";
+      return `${idx + 1}. [${TASK_STATUS_LABEL[task.status]}] ${truncateInline(task.prompt, 120)}${actionPart}${resultPart}`;
+    });
+    return this.joinContext(
+      this.memoryManager?.formatForCli(),
+      "[참고: 최근 작업 (현재 요청과 화면이 항상 우선이며, 명시적 요청 없이 이전 작업을 임의로 재개·반복하지 말 것)]",
+      lines,
+    );
   }
 
   public formatRecentTasksForLive(): string {
-    const blocks: string[] = [];
-    const memBlock = this.memoryManager?.formatForLive() ?? "";
-    if (memBlock) {
-      blocks.push(memBlock);
-    }
-    if (this.recentTasks.length > 0) {
-      const statusLabel: Record<TaskContextEntry["status"], string> = {
-        completed: "완료",
-        stopped: "중단",
-        error: "오류",
-      };
-      const lines = [
-        "[참고: 최근 작업 (사용자가 \"아까 그거\", \"방금 찾은 것\" 등을 말할 때만 참고. 관련 없는 새 요청에는 섞지 말 것)]",
-      ];
-      this.recentTasks.forEach((entry, idx) => {
-        const resultPart = entry.result ? ` -> ${entry.result}` : "";
-        lines.push(
-          `${idx + 1}. ${entry.prompt} (${statusLabel[entry.status]})${resultPart}`,
-        );
-      });
-      blocks.push(lines.join("\n"));
-    }
-    return blocks.join("\n\n");
+    const lines = this.getRecentTasks().map((task, idx) => {
+      const resultPart = task.result ? ` -> ${truncateInline(task.result, 140)}` : "";
+      return `${idx + 1}. ${truncateInline(task.prompt, 120)} (${TASK_STATUS_LABEL[task.status]})${resultPart}`;
+    });
+    return this.joinContext(
+      this.memoryManager?.formatForLive(),
+      "[참고: 최근 작업 (사용자가 \"아까 그거\", \"방금 찾은 것\" 등을 말할 때만 참고. 관련 없는 새 요청에는 섞지 말 것)]",
+      lines,
+    );
+  }
+
+  private joinContext(memoryBlock: string | undefined, header: string, lines: string[]): string {
+    const recentBlock = lines.length > 0 ? [header, ...lines].join("\n") : "";
+    return [memoryBlock, recentBlock].filter(Boolean).join("\n\n");
   }
 
   private trackMcpOp<T>(fn: () => Promise<T>): Promise<T> {
@@ -2482,9 +2432,9 @@ export class TaskSession {
           steps: stepsDone,
           estimatedUsd: this.budget.getTaskUsd(taskId),
         });
-        this.recordRecentTask({
-          taskId,
+        this.recordTask({
           prompt,
+          steers: appliedSteers,
           actions: [],
           result: summary,
           status: "stopped",
@@ -2504,9 +2454,9 @@ export class TaskSession {
         estimatedUsd: this.budget.getTaskUsd(taskId),
       });
       this.emitStatus("idle", this.router.getCurrentModel(), stepsDone, "준비 완료");
-      this.recordRecentTask({
-        taskId,
+      this.recordTask({
         prompt,
+        steers: appliedSteers,
         actions: [],
         result: maxSummary,
         status: "completed",
@@ -2525,9 +2475,9 @@ export class TaskSession {
           steps: stepsDone,
           estimatedUsd: this.budget.getTaskUsd(taskId),
         });
-        this.recordRecentTask({
-          taskId,
+        this.recordTask({
           prompt,
+          steers: appliedSteers,
           actions: [],
           result: summary,
           status: "stopped",
@@ -2548,9 +2498,9 @@ export class TaskSession {
           steps: stepsDone,
           estimatedUsd: this.budget.getTaskUsd(taskId),
         });
-        this.recordRecentTask({
-          taskId,
+        this.recordTask({
           prompt,
+          steers: appliedSteers,
           actions: [],
           result: err.message,
           status: "stopped",
@@ -2572,9 +2522,9 @@ export class TaskSession {
         steps: stepsDone,
         estimatedUsd: this.budget.getTaskUsd(taskId),
       });
-      this.recordRecentTask({
-        taskId,
+      this.recordTask({
         prompt,
+        steers: appliedSteers,
         actions: [],
         result: message,
         status: "error",
@@ -2634,9 +2584,9 @@ export class TaskSession {
         `Stopped (${this.abortReason ?? "menu_stop"})`,
         `즉시 중단됨 (${this.abortReason ?? "menu_stop"})`,
       );
-      this.recordRecentTask({
-        taskId,
+      this.recordTask({
         prompt,
+        steers: mcpState.deliveredSteers,
         actions: mcpState.executedActions,
         result: stopSummary,
         status: "stopped",
@@ -2889,7 +2839,9 @@ export class TaskSession {
 
         while (passCount < maxPasses) {
           if (this.pendingSteering.length > 0) {
-            appliedSteers.push(...this.pendingSteering.splice(0));
+            const earlySteers = this.pendingSteering.splice(0);
+            appliedSteers.push(...earlySteers);
+            mcpState.deliveredSteers.push(...earlySteers);
           }
 
           const basePrompt = buildCliTaskPrompt({
@@ -2954,19 +2906,13 @@ export class TaskSession {
         summary: this.t("Done.", "완료되었습니다."),
         modelLabel: primaryLabel,
       };
-      this.recordRecentTask({
-        taskId,
+      this.recordTask({
         prompt,
+        steers: mcpState.deliveredSteers,
         actions: mcpState.executedActions,
         result: completed.summary,
         status: "completed",
       });
-      void this.memoryManager
-        ?.learnFromInteraction({
-          prompt,
-          steers: appliedSteers,
-        })
-        .catch(() => {});
       if (!mcpState.hasAnnotations) {
         this.send({ type: "overlay_clear" });
       }
@@ -2996,9 +2942,9 @@ export class TaskSession {
         return;
       }
       const message = err instanceof Error ? err.message : String(err);
-      this.recordRecentTask({
-        taskId,
+      this.recordTask({
         prompt,
+        steers: mcpState.deliveredSteers,
         actions: mcpState.executedActions,
         result: message,
         status: "error",
