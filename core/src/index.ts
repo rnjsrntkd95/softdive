@@ -32,6 +32,7 @@ import {
   MockLiveProvider,
   type LiveProvider,
 } from "./live.ts";
+import { MemoryManager } from "./memory.ts";
 import type {
   CoreToShellMessage,
   LiveClientToCoreMessage,
@@ -155,6 +156,13 @@ export function startSoftdiveServer(
     enabled: config.keepAwakeEnabled,
   });
 
+  const memoryManager = new MemoryManager({
+    baseDir: providerManager.baseDir,
+    defaultEnabled: config.memoryEnabled,
+    getApiKey: () => config.liveApiKey || config.apiKey,
+    mockMode: config.mockMode,
+  });
+
   let separateLiveKey = config.liveFreeTier ? config.liveApiKey : "";
   let hybridDomEnabled = config.hybridDomEnabled;
   let uiLanguage: "en" | "ko" = "ko";
@@ -262,6 +270,8 @@ export function startSoftdiveServer(
           keepAwakeEnabled: keepAwake.isEnabled(),
           keepAwakeActive: keepAwake.isActive(),
           hybridDomEnabled,
+          memoryEnabled: memoryManager.isEnabled(),
+          memoryCount: memoryManager.getItemCount(),
           devEndpointsEnabled: config.devEndpointsEnabled,
           pendingApproval: latestSession?.getPendingApproval() ?? null,
           monthlyUsd: budget.getMonthlyUsd(),
@@ -274,6 +284,7 @@ export function startSoftdiveServer(
         let body: {
           keepAwakeEnabled?: boolean;
           hybridDomEnabled?: boolean;
+          memoryEnabled?: boolean;
           uiLanguage?: "en" | "ko";
           apiKey?: string;
           liveApiKey?: string;
@@ -285,6 +296,7 @@ export function startSoftdiveServer(
           body = (await req.json()) as {
             keepAwakeEnabled?: boolean;
             hybridDomEnabled?: boolean;
+            memoryEnabled?: boolean;
             uiLanguage?: "en" | "ko";
             apiKey?: string;
             liveApiKey?: string;
@@ -313,6 +325,9 @@ export function startSoftdiveServer(
         }
         if (typeof body.hybridDomEnabled === "boolean") {
           hybridDomEnabled = body.hybridDomEnabled;
+        }
+        if (typeof body.memoryEnabled === "boolean") {
+          memoryManager.setEnabled(body.memoryEnabled);
         }
         if (body.uiLanguage === "en" || body.uiLanguage === "ko") {
           uiLanguage = body.uiLanguage;
@@ -372,6 +387,8 @@ export function startSoftdiveServer(
           keepAwakeEnabled: keepAwake.isEnabled(),
           keepAwakeActive: keepAwake.isActive(),
           hybridDomEnabled,
+          memoryEnabled: memoryManager.isEnabled(),
+          memoryCount: memoryManager.getItemCount(),
           uiLanguage,
           hasApiKey: config.mockMode || Boolean(config.apiKey),
           hasSeparateLiveKey: Boolean(separateLiveKey),
@@ -380,6 +397,36 @@ export function startSoftdiveServer(
           warnUsd: budget.getWarnUsd(),
           limitUsd: budget.getLimitUsd(),
         });
+      }
+
+      if (url.pathname === "/memory" && req.method === "GET") {
+        return jsonResp({ ok: true, ...memoryManager.getSnapshot() });
+      }
+
+      if (url.pathname === "/memory" && req.method === "POST") {
+        let body: { enabled?: boolean; content?: string; clear?: boolean } = {};
+        try {
+          body = (await req.json()) as {
+            enabled?: boolean;
+            content?: string;
+            clear?: boolean;
+          };
+        } catch {
+          return jsonResp({ ok: false, error: "invalid_json" }, { status: 400 });
+        }
+        try {
+          if (typeof body.enabled === "boolean") {
+            memoryManager.setEnabled(body.enabled);
+          }
+          if (body.clear === true) {
+            memoryManager.clear();
+          } else if (typeof body.content === "string") {
+            memoryManager.setContent(body.content);
+          }
+          return jsonResp({ ok: true, ...memoryManager.getSnapshot() });
+        } catch {
+          return jsonResp({ ok: false, error: "memory_write_failed" }, { status: 500 });
+        }
       }
 
       if (url.pathname === "/providers" && req.method === "GET") {
@@ -759,6 +806,7 @@ export function startSoftdiveServer(
           budget,
           send,
           keepAwake,
+          memoryManager,
           isHybridDomEnabled: () => hybridDomEnabled,
           getUiLanguage: () => uiLanguage,
           getActiveActionSelection: () => providerManager.getSelection(),

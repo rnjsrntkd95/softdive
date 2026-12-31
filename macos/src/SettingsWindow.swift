@@ -57,6 +57,7 @@ final class SettingsWindow: NSObject, WKScriptMessageHandler, WKNavigationDelega
     private static let allowedCorePaths: Set<String> = [
         "/health",
         "/settings",
+        "/memory",
         "/providers",
         "/providers?refresh=1",
         "/providers/select",

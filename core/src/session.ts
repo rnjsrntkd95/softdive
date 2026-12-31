@@ -29,6 +29,7 @@ import {
   type PlannedAction,
 } from "./gemini.ts";
 import { ensurePngBase64 } from "./image.ts";
+import type { MemoryManager } from "./memory.ts";
 import type {
   AXElementInfo,
   AXTreeElement,
@@ -447,6 +448,7 @@ export class TaskSession {
     capturedAt: number;
   } | null = null;
   private onTaskEvent?: (evt: TaskEvent) => void;
+  private readonly memoryManager?: MemoryManager;
 
   private router: ModelRouter;
   private thinkingRouter: ThinkingLevelRouter;
@@ -539,6 +541,7 @@ export class TaskSession {
     postActionSettleMs?: number;
     postActionRetryMs?: number;
     userYieldIdleMs?: number;
+    memoryManager?: MemoryManager;
     onTaskEvent?: (evt: TaskEvent) => void;
   }) {
     this.config = options.config;
@@ -546,6 +549,7 @@ export class TaskSession {
     this.budget = options.budget;
     this.send = options.send;
     this.keepAwake = options.keepAwake;
+    this.memoryManager = options.memoryManager;
     this.isHybridDomEnabled =
       options.isHybridDomEnabled ?? (() => this.config.hybridDomEnabled);
     this.getUiLanguage = options.getUiLanguage ?? (() => "ko");
@@ -656,44 +660,58 @@ export class TaskSession {
   }
 
   public formatRecentTasksForCli(): string {
-    if (this.recentTasks.length === 0) return "";
-    const statusLabel: Record<TaskContextEntry["status"], string> = {
-      completed: "완료",
-      stopped: "중단",
-      error: "오류",
-    };
-    const lines = [
-      "[참고: 최근 작업 (현재 요청과 화면이 항상 우선이며, 명시적 요청 없이 이전 작업을 임의로 재개·반복하지 말 것)]",
-    ];
-    this.recentTasks.forEach((entry, idx) => {
-      const actionPart = entry.actions.length > 0
-        ? ` | 동작: ${entry.actions.join(", ")}`
-        : "";
-      const resultPart = entry.result ? ` | 결과: ${entry.result}` : "";
-      lines.push(
-        `${idx + 1}. [${statusLabel[entry.status]}] ${entry.prompt}${actionPart}${resultPart}`,
-      );
-    });
-    return lines.join("\n");
+    const blocks: string[] = [];
+    const memBlock = this.memoryManager?.formatForCli() ?? "";
+    if (memBlock) {
+      blocks.push(memBlock);
+    }
+    if (this.recentTasks.length > 0) {
+      const statusLabel: Record<TaskContextEntry["status"], string> = {
+        completed: "완료",
+        stopped: "중단",
+        error: "오류",
+      };
+      const lines = [
+        "[참고: 최근 작업 (현재 요청과 화면이 항상 우선이며, 명시적 요청 없이 이전 작업을 임의로 재개·반복하지 말 것)]",
+      ];
+      this.recentTasks.forEach((entry, idx) => {
+        const actionPart = entry.actions.length > 0
+          ? ` | 동작: ${entry.actions.join(", ")}`
+          : "";
+        const resultPart = entry.result ? ` | 결과: ${entry.result}` : "";
+        lines.push(
+          `${idx + 1}. [${statusLabel[entry.status]}] ${entry.prompt}${actionPart}${resultPart}`,
+        );
+      });
+      blocks.push(lines.join("\n"));
+    }
+    return blocks.join("\n\n");
   }
 
   public formatRecentTasksForLive(): string {
-    if (this.recentTasks.length === 0) return "";
-    const statusLabel: Record<TaskContextEntry["status"], string> = {
-      completed: "완료",
-      stopped: "중단",
-      error: "오류",
-    };
-    const lines = [
-      "[참고: 최근 작업 (사용자가 \"아까 그거\", \"방금 찾은 것\" 등을 말할 때만 참고. 관련 없는 새 요청에는 섞지 말 것)]",
-    ];
-    this.recentTasks.forEach((entry, idx) => {
-      const resultPart = entry.result ? ` -> ${entry.result}` : "";
-      lines.push(
-        `${idx + 1}. ${entry.prompt} (${statusLabel[entry.status]})${resultPart}`,
-      );
-    });
-    return lines.join("\n");
+    const blocks: string[] = [];
+    const memBlock = this.memoryManager?.formatForLive() ?? "";
+    if (memBlock) {
+      blocks.push(memBlock);
+    }
+    if (this.recentTasks.length > 0) {
+      const statusLabel: Record<TaskContextEntry["status"], string> = {
+        completed: "완료",
+        stopped: "중단",
+        error: "오류",
+      };
+      const lines = [
+        "[참고: 최근 작업 (사용자가 \"아까 그거\", \"방금 찾은 것\" 등을 말할 때만 참고. 관련 없는 새 요청에는 섞지 말 것)]",
+      ];
+      this.recentTasks.forEach((entry, idx) => {
+        const resultPart = entry.result ? ` -> ${entry.result}` : "";
+        lines.push(
+          `${idx + 1}. ${entry.prompt} (${statusLabel[entry.status]})${resultPart}`,
+        );
+      });
+      blocks.push(lines.join("\n"));
+    }
+    return blocks.join("\n\n");
   }
 
   private trackMcpOp<T>(fn: () => Promise<T>): Promise<T> {
@@ -2960,6 +2978,11 @@ export class TaskSession {
         actions: mcpState.executedActions,
         result: completed.summary,
         status: "completed",
+      });
+      void this.memoryManager?.learnFromInteraction({
+        prompt,
+        steers: appliedSteers,
+        summary: completed.summary,
       });
       if (!mcpState.hasAnnotations) {
         this.send({ type: "overlay_clear" });

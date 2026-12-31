@@ -131,6 +131,7 @@ export interface SoftdiveConfig {
   mockMode: boolean;
   disableAX: boolean;
   hybridDomEnabled: boolean;
+  memoryEnabled: boolean;
   devEndpointsEnabled: boolean;
   protectedDomains: string[];
 }
@@ -309,6 +310,8 @@ export function loadConfig(overrides?: Partial<SoftdiveConfig>): SoftdiveConfig 
   const disableAX = overrides?.disableAX ?? process.env.SOFTDIVE_DISABLE_AX === "1";
   const hybridDomEnabled =
     overrides?.hybridDomEnabled ?? process.env.SOFTDIVE_HYBRID_DOM !== "0";
+  const memoryEnabled =
+    overrides?.memoryEnabled ?? process.env.SOFTDIVE_MEMORY !== "0";
   const devEndpointsEnabled =
     overrides?.devEndpointsEnabled ?? process.env.SOFTDIVE_DEV_ENDPOINTS === "1";
   const protectedDomains = (
@@ -353,6 +356,7 @@ export function loadConfig(overrides?: Partial<SoftdiveConfig>): SoftdiveConfig 
     mockMode,
     disableAX,
     hybridDomEnabled,
+    memoryEnabled,
     devEndpointsEnabled,
     protectedDomains,
   };

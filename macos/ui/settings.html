@@ -554,6 +554,52 @@
       gap: 7px;
     }
     .wake-drawer.open { display: flex; }
+    .memory-row-controls {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+    .memory-drawer {
+      display: none;
+      padding: 6px 0 8px;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .memory-drawer.open { display: flex; }
+    .memory-textarea {
+      width: 100%;
+      min-height: 78px;
+      max-height: 160px;
+      resize: vertical;
+      border-radius: 8px;
+      border: 0.75px solid rgba(15, 23, 42, 0.16);
+      background: #FFFFFF;
+      padding: 8px 10px;
+      font-family: inherit;
+      font-size: 12px;
+      line-height: 1.45;
+      color: #0F172A;
+      transition: border-color 120ms ease;
+    }
+    .memory-textarea::placeholder { color: #64748B; }
+    .memory-textarea:focus { border-color: #0D9488; outline: none; }
+    .memory-drawer-foot {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .memory-count {
+      font-size: 12px;
+      color: #475569;
+      font-variant-numeric: tabular-nums;
+    }
+    .memory-actions {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
     .wake-meta-row {
       display: flex;
       align-items: center;
@@ -1207,15 +1253,19 @@
       }
       input[type="password"],
       input[type="text"],
-      .lang-select {
+      .lang-select,
+      .memory-textarea {
         background-color: #1D222B;
         border-color: rgba(255, 255, 255, 0.18);
         color: #F8FAFC;
       }
       input[type="password"]::placeholder,
-      input[type="text"]::placeholder { color: #8B9BB2; }
+      input[type="text"]::placeholder,
+      .memory-textarea::placeholder { color: #8B9BB2; }
       input[type="password"]:focus,
-      input[type="text"]:focus { border-color: #2DD4BF; }
+      input[type="text"]:focus,
+      .memory-textarea:focus { border-color: #2DD4BF; }
+      .memory-count { color: #A6B4C8; }
       .lang-select {
         background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 16 16' fill='none'%3E%3Cpath d='M4.5 6.2L8 9.8l3.5-3.6' stroke='%23A6B4C8' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
         background-repeat: no-repeat;
@@ -1432,24 +1482,32 @@
               <button id="toggleInputLock" class="switch on" type="button" role="switch" aria-checked="true" aria-label="작업 중 입력 잠금" aria-describedby="inputLockSubText"></button>
             </div>
             <div class="row">
-              <div class="row-label-group">
-                <span class="row-label" data-i18n="awakeLabel">작업 중 화면 잠금 방지</span>
-                <span id="awakeSubText" class="row-sub" data-i18n="awakeSub">긴 작업 중 디스플레이 절전 차단</span>
-              </div>
-              <button id="toggleAwake" class="switch on" type="button" role="switch" aria-checked="true" aria-label="작업 중 화면 잠금 방지" aria-describedby="awakeSubText"></button>
+              <span class="row-label" data-i18n="awakeLabel">작업 중 화면 잠금 방지</span>
+              <button id="toggleAwake" class="switch on" type="button" role="switch" aria-checked="true" aria-label="작업 중 화면 잠금 방지"></button>
             </div>
             <div class="row">
-              <div class="row-label-group">
-                <span class="row-label" data-i18n="launchLoginLabel">로그인 시 자동 실행</span>
-                <span id="launchLoginSubText" class="row-sub" data-i18n="launchLoginSub">Mac 로그인 시 메뉴바에서 조용히 시작</span>
+              <span class="row-label" data-i18n="memoryLabel">기억 관리</span>
+              <div class="memory-row-controls">
+                <button id="btnToggleMemoryDrawer" class="btn-link muted" type="button" aria-expanded="false" aria-controls="memoryDrawer" data-i18n="memoryEdit">편집</button>
+                <button id="toggleMemory" class="switch on" type="button" role="switch" aria-checked="true" aria-label="기억 관리"></button>
               </div>
-              <button id="toggleLaunchAtLogin" class="switch" type="button" role="switch" aria-checked="false" aria-label="로그인 시 자동 실행" aria-describedby="launchLoginSubText"></button>
+            </div>
+            <div id="memoryDrawer" class="memory-drawer">
+              <textarea id="memoryTextarea" class="memory-textarea" maxlength="2000" rows="4" aria-label="기억 관리 내용" placeholder="- 브라우저는 Chrome 우선 사용&#10;- 메일은 바로 전송하지 말고 임시저장만"></textarea>
+              <div class="memory-drawer-foot">
+                <span id="memoryCharCount" class="memory-count">0 / 2,000</span>
+                <div class="memory-actions">
+                  <button id="btnClearMemory" class="btn-link muted" type="button" data-i18n="memoryClear">초기화</button>
+                  <button id="btnSaveMemory" class="btn btn-primary" type="button" data-i18n="save">저장</button>
+                </div>
+              </div>
+            </div>
+            <div class="row">
+              <span class="row-label" data-i18n="launchLoginLabel">로그인 시 자동 실행</span>
+              <button id="toggleLaunchAtLogin" class="switch" type="button" role="switch" aria-checked="false" aria-label="로그인 시 자동 실행"></button>
             </div>
             <div class="row" style="padding-bottom: 2px;">
-              <div class="row-label-group">
-                <span class="row-label" data-i18n="langLabel">언어</span>
-                <span class="row-sub" data-i18n="langSub">앱 UI와 기본 상태 캡션 언어</span>
-              </div>
+              <span class="row-label" data-i18n="langLabel">언어</span>
               <select id="languageSelect" class="lang-select" aria-label="Language">
                 <option value="auto" data-i18n="langAuto">자동 (시스템)</option>
                 <option value="en">English</option>
@@ -1523,7 +1581,6 @@
             <div class="model-row">
               <div class="model-row-label">
                 <span class="model-row-title" id="primaryTitle" data-i18n="primaryTitle">화면 조작</span>
-                <span class="model-row-sub" data-i18n="primarySub">기본 에이전트 모델</span>
               </div>
               <div class="picker-wrap">
                 <button id="actionModelBtn" class="model-trigger" type="button" aria-haspopup="listbox" aria-expanded="false" aria-controls="actionPopover" aria-labelledby="primaryTitle actionModelLabel">
@@ -1545,7 +1602,6 @@
             <div id="effortModelRow" class="model-row">
               <div class="model-row-label">
                 <span class="model-row-title" id="effortRowTitle" data-i18n="effortHeader">추론 깊이</span>
-                <span class="model-row-sub" data-i18n="effortRowSub">복잡한 화면 판단에 쓰는 사고량</span>
               </div>
               <div class="picker-wrap">
                 <button id="actionEffortBtn" class="effort-trigger" type="button" aria-haspopup="listbox" aria-expanded="false" aria-controls="actionEffortPopover" aria-labelledby="effortRowTitle actionEffortLabel">
@@ -1898,6 +1954,16 @@
           tAwakeOff: "작업 중 화면 잠금 방지 꺼짐",
           tDomOn: "빠른 UI 인식 켜짐",
           tDomOff: "빠른 UI 인식 꺼짐",
+          memoryLabel: "기억 관리",
+          memorySub: "선호 앱과 작업 습관을 기억해 다음 작업에 반영",
+          memoryEdit: "편집",
+          memoryClear: "초기화",
+          memoryPlaceholder: "- 브라우저는 Chrome 우선 사용\n- 메일은 바로 전송하지 말고 임시저장만",
+          memoryAreaAria: "기억 관리 내용",
+          tMemoryOn: "기억 관리 켜짐",
+          tMemoryOff: "기억 관리 꺼짐",
+          tMemorySaved: "기억이 저장됨",
+          tMemoryCleared: "기억이 초기화됨",
           launchLoginLabel: "로그인 시 자동 실행",
           launchLoginSub: "Mac 로그인 시 메뉴바에서 조용히 시작",
           tLaunchLoginOn: "로그인 시 자동 실행 켜짐",
@@ -2076,6 +2142,16 @@
           tAwakeOff: "Prevent sleep disabled",
           tDomOn: "Fast UI recognition enabled",
           tDomOff: "Fast UI recognition disabled",
+          memoryLabel: "Memory",
+          memorySub: "Remembers preferred apps and habits for future tasks",
+          memoryEdit: "Edit",
+          memoryClear: "Clear",
+          memoryPlaceholder: "- Prefer Chrome as the default browser\n- Save emails as drafts instead of sending",
+          memoryAreaAria: "Memory notes",
+          tMemoryOn: "Memory enabled",
+          tMemoryOff: "Memory disabled",
+          tMemorySaved: "Memory saved",
+          tMemoryCleared: "Memory cleared",
           launchLoginLabel: "Launch at login",
           launchLoginSub: "Start quietly in menu bar when you log in",
           tLaunchLoginOn: "Launch at login enabled",
@@ -2126,6 +2202,8 @@
           ["#toggleDom", "domLabel"],
           ["#toggleInputLock", "inputLockLabel"],
           ["#toggleAwake", "awakeLabel"],
+          ["#toggleMemory", "memoryLabel"],
+          ["#memoryTextarea", "memoryAreaAria"],
           ["#toggleLaunchAtLogin", "launchLoginLabel"],
           ["#toggleWakeWord", "wakeLabel"],
           ["#languageSelect", "langAria"],
@@ -2146,6 +2224,10 @@
         document.getElementById("liveKeyInput").placeholder = currentState.liveKeyMask
           ? tr("savedMask") + currentState.liveKeyMask
           : tr("pasteKey");
+        var memArea = document.getElementById("memoryTextarea");
+        if (memArea) memArea.placeholder = tr("memoryPlaceholder");
+        var memBtn = document.getElementById("btnToggleMemoryDrawer");
+        if (memBtn) memBtn.textContent = memoryDrawerOpen ? tr("hide") : tr("memoryEdit");
         applyPermissions(currentState);
         applyUpdateState(currentState.update);
         applyShortcuts(currentState.shortcuts);
@@ -2166,6 +2248,9 @@
       var userExpandedPerms = false;
       var allPermsGranted = false;
       var hybridDomEnabled = true;
+      var memoryEnabled = true;
+      var memoryDrawerOpen = false;
+      var memoryMaxChars = 2000;
       var lastProviderJson = "";
       var activePopoverTriggerId = null;
       var loginPending = { antigravity: false, claude: false };
@@ -2771,6 +2856,51 @@
           });
       }
 
+      function updateMemoryCharCount() {
+        var area = document.getElementById("memoryTextarea");
+        var countEl = document.getElementById("memoryCharCount");
+        if (!area || !countEl) return;
+        countEl.textContent = area.value.length.toLocaleString() + " / " + memoryMaxChars.toLocaleString();
+      }
+
+      function syncMemoryControls() {
+        var btn = document.getElementById("btnToggleMemoryDrawer");
+        var drawer = document.getElementById("memoryDrawer");
+        if (!memoryEnabled && memoryDrawerOpen) {
+          memoryDrawerOpen = false;
+        }
+        if (btn) {
+          btn.style.display = memoryEnabled ? "inline-flex" : "none";
+          btn.setAttribute("aria-expanded", memoryDrawerOpen ? "true" : "false");
+          btn.textContent = memoryDrawerOpen ? tr("hide") : tr("memoryEdit");
+        }
+        if (drawer) {
+          drawer.classList.toggle("open", memoryEnabled && memoryDrawerOpen);
+        }
+      }
+
+      function fetchMemory() {
+        coreFetch("/memory")
+          .then(function (r) { return r.json(); })
+          .then(function (data) {
+            if (!data || !data.ok) return;
+            if (typeof data.enabled === "boolean") {
+              memoryEnabled = data.enabled;
+              setSwitch("toggleMemory", memoryEnabled);
+              syncMemoryControls();
+            }
+            if (typeof data.maxChars === "number" && data.maxChars > 0) {
+              memoryMaxChars = data.maxChars;
+            }
+            var area = document.getElementById("memoryTextarea");
+            if (area && typeof data.content === "string") {
+              area.value = data.content;
+              updateMemoryCharCount();
+            }
+          })
+          .catch(function () {});
+      }
+
       function fetchHealthDom() {
         coreFetch("/health")
           .then(function (r) { return r.json(); })
@@ -2778,6 +2908,11 @@
             if (typeof data.hybridDomEnabled === "boolean") {
               hybridDomEnabled = data.hybridDomEnabled;
               setSwitch("toggleDom", hybridDomEnabled);
+            }
+            if (typeof data.memoryEnabled === "boolean") {
+              memoryEnabled = data.memoryEnabled;
+              setSwitch("toggleMemory", memoryEnabled);
+              syncMemoryControls();
             }
           })
           .catch(function () {});
@@ -3620,6 +3755,80 @@
       document.getElementById("btnWakeEnrollClear").addEventListener("click", function () {
         post({ type: "wake_word_enroll_clear" });
         showToast(tr("tWakeReset"));
+      });
+      document.getElementById("toggleMemory").addEventListener("click", function () {
+        var prev = memoryEnabled;
+        var next = !prev;
+        memoryEnabled = next;
+        setSwitch("toggleMemory", next);
+        syncMemoryControls();
+        coreFetch("/settings", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ memoryEnabled: next })
+        })
+          .then(function (r) {
+            if (!r.ok) throw new Error("http");
+            showToast(next ? tr("tMemoryOn") : tr("tMemoryOff"));
+          })
+          .catch(function () {
+            memoryEnabled = prev;
+            setSwitch("toggleMemory", prev);
+            syncMemoryControls();
+            showToast(tr("tToggleFail"));
+          });
+      });
+      document.getElementById("btnToggleMemoryDrawer").addEventListener("click", function () {
+        if (!memoryEnabled) return;
+        memoryDrawerOpen = !memoryDrawerOpen;
+        syncMemoryControls();
+        if (memoryDrawerOpen) {
+          fetchMemory();
+          setTimeout(function () {
+            var area = document.getElementById("memoryTextarea");
+            if (area) area.focus();
+          }, 40);
+        }
+      });
+      document.getElementById("memoryTextarea").addEventListener("input", updateMemoryCharCount);
+      document.getElementById("btnSaveMemory").addEventListener("click", function () {
+        var area = document.getElementById("memoryTextarea");
+        if (!area) return;
+        coreFetch("/memory", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ content: area.value })
+        })
+          .then(function (r) { return r.json(); })
+          .then(function (data) {
+            if (!data || !data.ok) throw new Error("save");
+            area.value = data.content || "";
+            updateMemoryCharCount();
+            showToast(tr("tMemorySaved"));
+          })
+          .catch(function () {
+            showToast(tr("tSaveFail"));
+          });
+      });
+      document.getElementById("btnClearMemory").addEventListener("click", function () {
+        coreFetch("/memory", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ clear: true })
+        })
+          .then(function (r) { return r.json(); })
+          .then(function (data) {
+            if (!data || !data.ok) throw new Error("clear");
+            var area = document.getElementById("memoryTextarea");
+            if (area) {
+              area.value = "";
+              updateMemoryCharCount();
+            }
+            showToast(tr("tMemoryCleared"));
+          })
+          .catch(function () {
+            showToast(tr("tSaveFail"));
+          });
       });
       document.getElementById("toggleDom").addEventListener("click", function () {
         var prev = hybridDomEnabled;
