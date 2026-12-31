@@ -653,11 +653,43 @@ describe("MemoryManager utterance history, triggers, and model-only judgment", (
     const reloaded = new MemoryManager({ baseDir, mockMode: true });
     expect(reloaded.getItems()).toEqual([rule179]);
 
-    // 2. Saving >2,000 chars refuses to save and preserves existing memory
+    // 2. Saving >2,000 chars OR >25 lines refuses to save and preserves existing memory
     const over2000 = Array.from({ length: 22 }, (_, i) => `- ${"가".repeat(95)} ${i}`).join("\n");
     const tooLongSnap = manager.setContent(over2000);
     expect(tooLongSnap.tooLong).toBe(true);
     expect(manager.getItems()).toEqual([rule179]);
+
+    const over25Lines = Array.from({ length: 26 }, (_, i) => `- 짧은 선호 ${i + 1}`).join("\n");
+    const tooManyLinesSnap = manager.setContent(over25Lines);
+    expect(tooManyLinesSnap.tooLong).toBe(true);
+    expect(manager.getItems()).toEqual([rule179]);
+
+    // 2b. Even if MEMORY.md on disk already exceeds 25 lines, learning NEVER drops existing lines; only skips new ones
+    const overFileDir = createTempDir();
+    const overDiskLines = Array.from({ length: 26 }, (_, i) => `- 기존 규칙 ${i + 1}`);
+    writeFileSync(
+      join(overFileDir, "MEMORY.md"),
+      overDiskLines.join("\n") + "\n",
+      "utf8",
+    );
+    const overFileManager = new MemoryManager({
+      baseDir: overFileDir,
+      mockMode: false,
+      consolidateWithModel: async () =>
+        JSON.stringify({
+          action: "update",
+          add: ["새로 추가하려는 항목"],
+          remove: [],
+        }),
+    });
+    const overLearnRes = await overFileManager.learnFromInteraction({
+      prompt: "항상 새로 추가하려는 항목 써줘",
+    });
+    expect(overLearnRes.capacityFull).toBe(true);
+    expect(overFileManager.getItems().length).toBe(26);
+    expect(overFileManager.getItems()).toContain("기존 규칙 1");
+    expect(overFileManager.getItems()).toContain("기존 규칙 26");
+    expect(overFileManager.getItems()).not.toContain("새로 추가하려는 항목");
 
     // 3. Long request (>500 chars) ending with "앞으로 회의록은 항상 노션에" triggers immediate check,
     //    stores head 250 + …(중략)… + tail 250, keeps the trailing cue, and drops >160-char model items without truncating.

@@ -147,6 +147,11 @@ export function normalizeMemoryLinesDetailed(
   return { items: result, filteredCount, truncatedCount, totalChars };
 }
 
+function serializedMemoryLength(items: string[]): number {
+  if (items.length === 0) return 0;
+  return items.map((i) => `- ${i}`).join("\n").length;
+}
+
 export function normalizeMemoryLines(
   raw: string,
   options?: {
@@ -419,20 +424,18 @@ export class MemoryManager {
     };
   }
 
-  private writeItems(
-    items: string[],
-    options?: { enforceMaxItemChars?: boolean },
-  ): NormalizeMemoryResult {
+  private writeItems(items: string[]): NormalizeMemoryResult {
     this.ensureBaseDir();
     if (isSymlink(this.memoryPath)) {
       throw new Error("Refusing to write symlinked MEMORY.md");
     }
+    // Never silently drop already-approved items here; callers enforce limits without evicting existing entries.
     const normalized = normalizeMemoryLinesDetailed(
       items.map((i) => `- ${i}`).join("\n"),
       {
         filterUnsafe: true,
-        enforceMaxItemChars: options?.enforceMaxItemChars ?? false,
-        enforceTotalLimits: true,
+        enforceMaxItemChars: false,
+        enforceTotalLimits: false,
       },
     );
     const body =
@@ -448,18 +451,16 @@ export class MemoryManager {
   }
 
   public setContent(raw: string): MemorySnapshot {
-    // User manual edits: no per-line 160-char limit, only total 2,000-char limit.
-    // If total length exceeds MAX_MEMORY_CHARS, refuse to save and leave existing memory untouched.
+    // User manual edits: reject save if >25 items OR >2,000 chars so not a single line is silently dropped.
     const parsedAll = normalizeMemoryLinesDetailed(raw, {
       filterUnsafe: true,
       enforceMaxItemChars: false,
       enforceTotalLimits: false,
     });
-    const serialized =
-      parsedAll.items.length > 0
-        ? parsedAll.items.map((i) => `- ${i}`).join("\n")
-        : "";
-    if (serialized.length > MAX_MEMORY_CHARS) {
+    if (
+      parsedAll.items.length > MAX_MEMORY_ITEMS ||
+      serializedMemoryLength(parsedAll.items) > MAX_MEMORY_CHARS
+    ) {
       return {
         ...this.getSnapshot({
           filteredCount: parsedAll.filteredCount,
@@ -469,12 +470,7 @@ export class MemoryManager {
       };
     }
 
-    const detailed = normalizeMemoryLinesDetailed(raw, {
-      filterUnsafe: true,
-      enforceMaxItemChars: false,
-      enforceTotalLimits: true,
-    });
-    this.writeItems(detailed.items, { enforceMaxItemChars: false });
+    this.writeItems(parsedAll.items);
     // Advance learn watermark so history recorded BEFORE user manual edit/deletion is never re-learned
     try {
       const hist = this.loadHistory();
@@ -485,8 +481,8 @@ export class MemoryManager {
       // Best-effort watermark update
     }
     return this.getSnapshot({
-      filteredCount: detailed.filteredCount,
-      truncatedCount: detailed.truncatedCount,
+      filteredCount: parsedAll.filteredCount,
+      truncatedCount: 0,
     });
   }
 
@@ -655,30 +651,39 @@ export class MemoryManager {
       };
     }
 
-    // Existing items may exceed 160 chars (if user-edited); new model items were already vetted at <=160 chars.
-    const detailed = normalizeMemoryLinesDetailed(
-      [...kept, ...add].map((i) => `- ${i}`).join("\n"),
-      {
-        filterUnsafe: true,
-        enforceMaxItemChars: false,
-        enforceTotalLimits: true,
-      },
-    );
+    // Keep EVERY existing item in `kept` unconditionally — never drop existing items due to limits.
+    // Only skip new items from `add` that would exceed MAX_MEMORY_ITEMS or MAX_MEMORY_CHARS.
+    const nextItems = [...kept];
+    const seen = new Set(kept.map((k) => k.toLowerCase()));
+    const actuallyAdded: string[] = [];
+    let capacityFull = false;
 
-    const existingSet = new Set(kept.map((k) => k.toLowerCase()));
-    const actuallyAdded = detailed.items.filter(
-      (item) => !existingSet.has(item.toLowerCase()),
-    );
+    for (const candidate of add) {
+      const key = candidate.toLowerCase();
+      if (seen.has(key)) continue;
+      const withCandidate = [...nextItems, candidate];
+      if (
+        withCandidate.length > MAX_MEMORY_ITEMS ||
+        serializedMemoryLength(withCandidate) > MAX_MEMORY_CHARS
+      ) {
+        capacityFull = true;
+        continue;
+      }
+      nextItems.push(candidate);
+      seen.add(key);
+      actuallyAdded.push(candidate);
+    }
+
     const changed =
-      detailed.items.length !== existing.length ||
-      detailed.items.some((v, idx) => v !== existing[idx]);
+      nextItems.length !== existing.length ||
+      nextItems.some((v, idx) => v !== existing[idx]);
 
     return {
-      items: detailed.items,
+      items: nextItems,
       changed,
       added: actuallyAdded,
       removed: actuallyRemoved,
-      capacityFull: detailed.truncatedCount > 0,
+      capacityFull,
     };
   }
 
