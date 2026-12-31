@@ -13,7 +13,7 @@ import {
   unlinkSync,
   writeFileSync,
 } from "node:fs";
-import { homedir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { AgyAcpClient, type AcpLiveSession } from "./acp-client.ts";
 import {
@@ -157,6 +157,9 @@ export const SOFTDIVE_CLI_SYSTEM_PROMPT = [
   "- If the user only states a preference or asks you to remember/forget something with no on-screen task to perform, do NOT click or manipulate the screen; finish immediately with a brief acknowledgement. If an on-screen task is included, perform the task normally.",
   "- Always verify the requested outcome actually took effect on screen before declaring completion, then reply in the user's language with 1 plain sentence (<=60 chars, no markdown, no bullets, no line breaks); use 2-3 short lines ONLY if the user explicitly asked a question or requested a summary/comparison.",
 ].join("\n");
+
+const TEXT_PROMPT_SYSTEM_PROMPT =
+  "Follow the instructions in the user message and reply with text only.";
 
 export const SOFTDIVE_ACP_DIRECT_SYSTEM_PROMPT = [
   "You control the user's macOS desktop directly through Softdive's JSON protocol.",
@@ -1885,7 +1888,6 @@ export class CliTaskRunner {
       const claude = this.manager.getClaudeBinary();
       if (!claude) return null;
       mkdirSync(this.manager.claudeConfigDir, { recursive: true });
-      mkdirSync(this.manager.workspaceDir, { recursive: true });
       const invocation = resolveCliModelInvocation("claude", selection.actionModel, "low");
       const proc = Bun.spawn(
         [
@@ -1895,17 +1897,20 @@ export class CliTaskRunner {
           "text",
           "--tools",
           "",
+          "--strict-mcp-config",
+          "--system-prompt",
+          TEXT_PROMPT_SYSTEM_PROMPT,
           "--no-session-persistence",
           "--effort",
           invocation.effortArg ?? "low",
           "--model",
           invocation.modelArg,
-          prompt,
         ],
         {
           env: this.manager.getClaudeEnv(),
-          cwd: this.manager.workspaceDir,
-          stdin: "ignore",
+          // workspaceDir has a CLAUDE.md with screen-control instructions that would be loaded too.
+          cwd: tmpdir(),
+          stdin: new Blob([prompt]),
           stdout: "pipe",
           stderr: "ignore",
         },

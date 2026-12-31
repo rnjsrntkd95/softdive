@@ -1966,7 +1966,6 @@
           tMemoryTooLong: "너무 길어서 저장하지 못함",
           tMemorySavedFiltered: "보안 필터로 일부 제외 후 저장됨",
           tMemoryBlockedAll: "민감한 정보·안전 규칙으로 저장되지 않음",
-          tMemorySavedTruncated: "최대 한도 초과 항목 제외 후 저장됨",
           tMemoryCleared: "기억이 초기화됨",
           launchLoginLabel: "로그인 시 자동 실행",
           launchLoginSub: "Mac 로그인 시 메뉴바에서 조용히 시작",
@@ -2158,7 +2157,6 @@
           tMemoryTooLong: "Too long to save",
           tMemorySavedFiltered: "Saved (some sensitive items excluded)",
           tMemoryBlockedAll: "Not saved due to safety filter",
-          tMemorySavedTruncated: "Saved (items over limit trimmed)",
           tMemoryCleared: "Memory cleared",
           launchLoginLabel: "Launch at login",
           launchLoginSub: "Start quietly in menu bar when you log in",
@@ -3819,13 +3817,10 @@
             area.value = data.content || "";
             updateMemoryCharCount();
             var filtered = Number(data.filteredCount) || 0;
-            var truncated = Number(data.truncatedCount) || 0;
             if (filtered > 0 && (Number(data.count) || 0) === 0) {
               showToast(tr("tMemoryBlockedAll"));
             } else if (filtered > 0) {
               showToast(tr("tMemorySavedFiltered"));
-            } else if (truncated > 0) {
-              showToast(tr("tMemorySavedTruncated"));
             } else {
               showToast(tr("tMemorySaved"));
             }
