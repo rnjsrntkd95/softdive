@@ -2637,36 +2637,6 @@ export class TaskSession {
     this.cliMcpState = mcpState;
 
     const primaryLabel = `${selection.actionProvider}:${selection.actionModel}:${selection.actionEffort}`;
-    const directMemory = this.memoryManager?.tryHandleDirectMemoryCommand(
-      prompt,
-      this.getUiLanguage(),
-    );
-    if (directMemory?.handled) {
-      this.send({ type: "overlay_clear" });
-      this.send({
-        type: "task_finished",
-        taskId,
-        status: "completed",
-        summary: directMemory.summary,
-        steps: 1,
-        estimatedUsd: 0,
-      });
-      this.emitStatus("idle", primaryLabel, 1, this.t("Ready", "준비 완료"));
-      this.onTaskEvent?.({
-        type: "finished",
-        taskId,
-        summary: directMemory.summary,
-      });
-      if (this.activeTaskId === taskId) {
-        this.activeTaskId = null;
-        this.activePrompt = null;
-        this.pendingSteering = [];
-        this.cliMcpState = null;
-        this.externalAbortController = null;
-      }
-      return;
-    }
-
     const recentContext = this.formatRecentTasksForCli();
     this.keepAwake?.acquire(`task:${taskId}`);
     this.emitStatus(
@@ -3009,10 +2979,46 @@ export class TaskSession {
         result: completed.summary,
         status: "completed",
       });
-      void this.memoryManager?.learnFromInteraction({
-        prompt,
-        steers: appliedSteers,
-      });
+      void this.memoryManager
+        ?.learnFromInteraction({
+          prompt,
+          steers: appliedSteers,
+        })
+        .then((res) => {
+          if (!res || this.activeTaskId) return;
+          if (res.added.length > 0) {
+            const first = res.added[0]!;
+            const notice =
+              res.added.length > 1
+                ? this.t(
+                    `Remembered: ${first} (+${res.added.length - 1})`,
+                    `기억함: ${first} 외 ${res.added.length - 1}건`,
+                  )
+                : this.t(`Remembered: ${first}`, `기억함: ${first}`);
+            this.send({
+              type: "task_finished",
+              taskId: `memory-${Date.now()}`,
+              status: "completed",
+              summary: notice,
+              steps: 0,
+              estimatedUsd: 0,
+            });
+          } else if (res.capacityFull) {
+            const notice = this.t(
+              "Memory is full (manage in Settings → Memory)",
+              "기억이 가득 찼습니다 (설정 → 기억 관리에서 정리)",
+            );
+            this.send({
+              type: "task_finished",
+              taskId: `memory-full-${Date.now()}`,
+              status: "completed",
+              summary: notice,
+              steps: 0,
+              estimatedUsd: 0,
+            });
+          }
+        })
+        .catch(() => {});
       if (!mcpState.hasAnnotations) {
         this.send({ type: "overlay_clear" });
       }

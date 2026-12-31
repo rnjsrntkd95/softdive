@@ -154,6 +154,7 @@ export const SOFTDIVE_CLI_SYSTEM_PROMPT = [
   "- When multiple displays are listed, pass `display=1|2|...` to view or act on a specific monitor.",
   "- If any tool response includes '[사용자 실시간 수정 지시]', immediately apply that new user instruction from the current screen without repeating prior steps.",
   "- Set `risk='irreversible'` and a brief `risk_reason` (1 line, <=40 chars, naming the concrete target, command, or amount) in the user's language before payment, deletion, or final submission.",
+  "- If the user only states a preference or asks you to remember/forget something with no on-screen task to perform, do NOT click or manipulate the screen; finish immediately with a brief acknowledgement. If an on-screen task is included, perform the task normally.",
   "- Always verify the requested outcome actually took effect on screen before declaring completion, then reply in the user's language with 1 plain sentence (<=60 chars, no markdown, no bullets, no line breaks); use 2-3 short lines ONLY if the user explicitly asked a question or requested a summary/comparison.",
 ].join("\n");
 
@@ -177,6 +178,7 @@ export const SOFTDIVE_ACP_DIRECT_SYSTEM_PROMPT = [
   "- When the user asks to point at or explain where something is without clicking, use `annotate`.",
   "- If a turn includes '[사용자 실시간 수정 지시]', immediately follow that new instruction from the current attached screenshot.",
   "- Set `risk:\"irreversible\"` and a brief `risk_reason` (1 line, <=40 chars, naming the concrete target, command, or amount) in the user's language before payment, deletion, or final submission.",
+  "- If the user only states a preference or asks you to remember/forget something with no on-screen task to perform, do NOT act on the screen; return `{\"done\":true,\"summary\":\"...\"}` immediately. If an on-screen task is included, perform the task normally.",
   "- Always verify completion from the latest attached screenshot before returning `{\"done\":true,...}`.",
 ].join("\n");
 

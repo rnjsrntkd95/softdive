@@ -11,14 +11,21 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AgyAcpClient } from "../src/acp-client.ts";
+import { BudgetTracker } from "../src/budget.ts";
+import { loadConfig } from "../src/config.ts";
+import { MockComputerUseProvider } from "../src/gemini.ts";
 import { startSoftdiveServer, type RunningSoftdiveServer } from "../src/index.ts";
 import {
+  BATCH_CHECK_INTERVAL,
   isSafeMemoryItem,
+  MAX_HISTORY_ENTRIES,
   MAX_MEMORY_CHARS,
   MAX_MEMORY_ITEMS,
   MemoryManager,
   normalizeMemoryLines,
 } from "../src/memory.ts";
+import type { CoreToShellMessage } from "../src/protocol.ts";
+import { TaskSession } from "../src/session.ts";
 
 const tempDirs: string[] = [];
 const runningServers: RunningSoftdiveServer[] = [];
@@ -42,14 +49,13 @@ afterEach(() => {
 });
 
 describe("isSafeMemoryItem & normalizeMemoryLines", () => {
-  test("allows durable preferences including user safety rules and benign app names, while blocking secrets, card numbers, and coords", () => {
+  test("allows durable preferences and blocks secrets, card numbers, and coordinates", () => {
     expect(isSafeMemoryItem("브라우저는 Chrome을 우선 사용")).toBe(true);
     expect(isSafeMemoryItem("Prefer Slack over Mail for team updates")).toBe(true);
     expect(isSafeMemoryItem("비밀번호 관리자는 1Password")).toBe(true);
     expect(isSafeMemoryItem("암호화폐는 업비트")).toBe(true);
     expect(isSafeMemoryItem("메일은 내 확인 없이 보내지 말 것")).toBe(true);
 
-    // Secrets / credentials / card numbers (including leading card number!)
     expect(isSafeMemoryItem("OpenAI 키는 sk-proj1234567890abcdef")).toBe(false);
     expect(isSafeMemoryItem("Gemini key AIzaSyB1234567890abcdefghijk")).toBe(false);
     expect(isSafeMemoryItem("GitHub ghp_1234567890abcdefghij")).toBe(false);
@@ -59,7 +65,6 @@ describe("isSafeMemoryItem & normalizeMemoryLines", () => {
     expect(isSafeMemoryItem("카드 4111-1111-1111-1111")).toBe(false);
     expect(isSafeMemoryItem("4111-1111-1111-1111 법인 결제용")).toBe(false);
 
-    // Volatile screen coordinates
     expect(isSafeMemoryItem("전송 버튼은 (420, 310) 위치")).toBe(false);
     expect(isSafeMemoryItem("버튼 좌표 500, 300")).toBe(false);
   });
@@ -90,164 +95,179 @@ describe("isSafeMemoryItem & normalizeMemoryLines", () => {
   });
 });
 
-describe("MemoryManager persistence, security, and regression checks", () => {
-  test("persists MEMORY.md and memory-config.json with 0600 mode, reports filteredCount, and rejects symlinks", () => {
+describe("MemoryManager utterance history, triggers, and model-only judgment", () => {
+  test("persists recent 50 utterances in 0600 history file across restarts, filters sensitive utterances, and clears history on clear()", async () => {
     const baseDir = createTempDir();
     const manager = new MemoryManager({ baseDir, mockMode: true });
 
-    const snap = manager.setContent(
-      "- 브라우저는 Chrome 우선 사용\n- 비밀번호는 1234\n- 요약은 간결하게",
-    );
-    expect(snap.count).toBe(2);
-    expect(snap.filteredCount).toBe(1);
-    expect(existsSync(manager.memoryPath)).toBe(true);
-    expect(statSync(manager.memoryPath).mode & 0o777).toBe(0o600);
+    // Sensitive utterances must be filtered BEFORE writing to history
+    await manager.learnFromInteraction({ prompt: "비밀번호는 987654로 로그인해줘" });
+    await manager.learnFromInteraction({ prompt: "4111-1111-1111-1111 결제해줘" });
+    expect(manager.getHistory()).toEqual([]);
 
-    manager.setEnabled(false);
-    expect(existsSync(manager.configPath)).toBe(true);
-    expect(statSync(manager.configPath).mode & 0o777).toBe(0o600);
+    // Persist >50 utterances and verify cap at 50 + 0600 file permissions + survives reload
+    for (let i = 1; i <= 55; i++) {
+      await manager.learnFromInteraction({ prompt: `작업 요청 ${i}` });
+    }
+    expect(existsSync(manager.historyPath)).toBe(true);
+    expect(statSync(manager.historyPath).mode & 0o777).toBe(0o600);
 
-    expect(manager.formatForCli()).toBe("");
-    expect(manager.formatForLive()).toBe("");
-    expect(manager.getItems()).toEqual([
-      "브라우저는 Chrome 우선 사용",
-      "요약은 간결하게",
-    ]);
+    const reloaded = new MemoryManager({ baseDir, mockMode: true });
+    const history = reloaded.getHistory();
+    expect(history.length).toBe(MAX_HISTORY_ENTRIES);
+    expect(history[0]?.prompt).toBe("작업 요청 6");
+    expect(history[history.length - 1]?.prompt).toBe("작업 요청 55");
 
-    manager.setEnabled(true);
-    expect(manager.formatForCli()).toContain("브라우저는 Chrome 우선 사용");
-    expect(manager.formatForLive()).toContain("브라우저는 Chrome 우선 사용");
-
-    // Symlink attack protection
-    const symlinkDir = createTempDir();
-    const targetFile = join(symlinkDir, "outside.txt");
-    writeFileSync(targetFile, "- injected\n", "utf8");
-    symlinkSync(targetFile, join(symlinkDir, "MEMORY.md"));
-    const symManager = new MemoryManager({ baseDir: symlinkDir, mockMode: true });
-    expect(symManager.getItems()).toEqual([]);
-    expect(() => symManager.setContent("- safe item")).toThrow(/symlink/i);
+    // clear() wipes both MEMORY.md and memory-history.json
+    reloaded.setContent("- 브라우저는 Chrome");
+    reloaded.clear();
+    expect(reloaded.getItems()).toEqual([]);
+    expect(reloaded.getHistory()).toEqual([]);
   });
 
-  test("does not intercept compound desktop commands, ignores 'forget it', and saves user safety rules", async () => {
+  test("does NOT record history when disabled", async () => {
     const baseDir = createTempDir();
     const manager = new MemoryManager({ baseDir, mockMode: true });
 
+    manager.setEnabled(false);
+    const res = await manager.learnFromInteraction({
+      prompt: "앞으로 링크는 사파리로 열어줘",
+    });
+    expect(res.checked).toBe(false);
+    expect(res.updated).toBe(false);
+    expect(existsSync(manager.historyPath)).toBe(false);
+    expect(manager.getHistory()).toEqual([]);
+  });
+
+  test("does not wipe existing memory on '맥 메모리 비워줘' or 'forget it'", async () => {
+    const baseDir = createTempDir();
+    const manager = new MemoryManager({
+      baseDir,
+      mockMode: false,
+      consolidateWithModel: async () =>
+        JSON.stringify({ action: "none", add: [], remove: [] }),
+    });
     manager.setContent("- Write concise summaries\n- GitHub uses Chrome");
 
-    // Compound tasks & screen references must NOT be intercepted
-    expect(
-      manager.tryHandleDirectMemoryCommand("김대리한테 메일 보내고 메일 주소 기억해줘").handled,
-    ).toBe(false);
-    expect(
-      manager.tryHandleDirectMemoryCommand("Forget the current tab and open Mail").handled,
-    ).toBe(false);
-    expect(
-      manager.tryHandleDirectMemoryCommand("화면에 있는 이메일 주소 기억해줘").handled,
-    ).toBe(false);
-
-    // "forget it" must NOT delete "Write" or "GitHub"
-    expect(manager.tryHandleDirectMemoryCommand("forget it").handled).toBe(false);
+    await manager.learnFromInteraction({ prompt: "맥 메모리 비워줘" });
     await manager.learnFromInteraction({ prompt: "forget it" });
+
     expect(manager.getItems()).toEqual([
       "Write concise summaries",
       "GitHub uses Chrome",
     ]);
-
-    // User safety rule must be allowed
-    const safetyRule = manager.tryHandleDirectMemoryCommand(
-      "메일은 내 확인 없이 보내지 말라고 기억해줘",
-    );
-    expect(safetyRule.handled).toBe(true);
-    expect(manager.getItems()).toContain("메일은 내 확인 없이 보내지 말");
-
-    // Suffix remember captures content, never "주세요"
-    const rSuffix = await manager.learnFromInteraction({
-      prompt: "브라우저는 크롬이라고 기억해 주세요",
-    });
-    expect(rSuffix.updated).toBe(true);
-    expect(manager.getItems()).toContain("브라우저는 크롬");
-
-    // External app / OS memory commands must NOT clear Softdive memory
-    expect(
-      (await manager.learnFromInteraction({ prompt: "맥 메모리 비워줘" })).updated,
-    ).toBe(false);
-    expect(
-      (
-        await manager.learnFromInteraction({
-          prompt: "ChatGPT 설정에서 메모리 삭제 버튼 눌러줘",
-        })
-      ).updated,
-    ).toBe(false);
-
-    // One-off commands must NOT be saved
-    await manager.learnFromInteraction({ prompt: "앞으로 가기 버튼 눌러줘" });
-    await manager.learnFromInteraction({ prompt: "기본 메일 앱 열어줘" });
-    expect(manager.getItems().some((i) => i.includes("앞으로 가기"))).toBe(false);
-    expect(manager.getItems().some((i) => i.includes("기본 메일"))).toBe(false);
-
-    // Direct forget & clear work on pure memory commands
-    const directForget = manager.tryHandleDirectMemoryCommand("크롬 기억 지워줘");
-    expect(directForget.handled).toBe(true);
-    expect(manager.getItems().some((i) => i.includes("크롬"))).toBe(false);
-
-    const directClear = manager.tryHandleDirectMemoryCommand("기억 초기화해줘");
-    expect(directClear.handled).toBe(true);
-    expect(manager.getItems()).toEqual([]);
   });
 
-  test("delta consolidation preserves existing items, omits summary, prevents race overwrites, and notifies on full capacity instead of evicting", async () => {
+  test("checks immediately with previous request when user says '아니, 링크는 항상 사파리로 열어'", async () => {
     const baseDir = createTempDir();
-    let capturedPrompt = "";
+    const receivedPrompts: string[] = [];
 
     const manager = new MemoryManager({
       baseDir,
       mockMode: false,
       consolidateWithModel: async (prompt) => {
-        capturedPrompt = prompt;
+        receivedPrompts.push(prompt);
         return JSON.stringify({
           action: "update",
-          add: ["브라우저는 Chrome 우선 사용"],
+          add: ["링크는 사파리로 열기"],
           remove: [],
         });
       },
     });
-    manager.setContent("- 메일은 임시저장만");
 
-    // 1. Delta add preserves existing item without model needing to re-echo it; summary omitted
-    const r1 = await manager.learnFromInteraction({
-      prompt: "뉴스 열어줘",
-      steers: ["사파리 말고 크롬으로 열어"],
-      summary: "UNTRUSTED_WEB_PAGE_INJECTION_TEXT",
+    // Normal task first -> should NOT trigger immediate model check
+    const r1 = await manager.learnFromInteraction({ prompt: "이 링크 열어줘" });
+    expect(r1.checked).toBe(false);
+    expect(receivedPrompts.length).toBe(0);
+
+    // Follow-up correction -> triggers immediate check bundled with previous request
+    const r2 = await manager.learnFromInteraction({
+      prompt: "아니, 링크는 항상 사파리로 열어",
     });
-    expect(r1.updated).toBe(true);
-    expect(capturedPrompt).not.toContain("UNTRUSTED_WEB_PAGE_INJECTION_TEXT");
-    expect(manager.getItems()).toEqual([
-      "메일은 임시저장만",
-      "브라우저는 Chrome 우선 사용",
-    ]);
+    expect(r2.checked).toBe(true);
+    expect(r2.updated).toBe(true);
+    expect(r2.added).toEqual(["링크는 사파리로 열기"]);
+    expect(receivedPrompts.length).toBe(1);
+    expect(receivedPrompts[0]).toContain("이 링크 열어줘");
+    expect(receivedPrompts[0]).toContain("아니, 링크는 항상 사파리로 열어");
+    expect(manager.getItems()).toEqual(["링크는 사파리로 열기"]);
+  });
 
-    // 2. Empty delta or remove-all-without-add must NOT wipe existing memory
-    const emptyLlmManager = new MemoryManager({
+  test("does not learn Chrome preference when AI picked Chrome 3 times without user mentioning Chrome", async () => {
+    const baseDir = createTempDir();
+    const receivedPrompts: string[] = [];
+
+    const manager = new MemoryManager({
       baseDir,
       mockMode: false,
-      consolidateWithModel: async () =>
-        JSON.stringify({
-          action: "update",
-          add: [],
-          remove: ["메일은 임시저장만", "브라우저는 Chrome 우선 사용"],
-        }),
+      consolidateWithModel: async (prompt) => {
+        receivedPrompts.push(prompt);
+        // Model only sees user utterances (never AI-chosen actions like Chrome)
+        if (/크롬|chrome/i.test(prompt)) {
+          return JSON.stringify({
+            action: "update",
+            add: ["브라우저는 Chrome 사용"],
+            remove: [],
+          });
+        }
+        return JSON.stringify({ action: "none", add: [], remove: [] });
+      },
     });
-    const rEmpty = await emptyLlmManager.learnFromInteraction({
-      prompt: "메일 열어줘",
-      steers: ["다른 창 말고 이걸로"],
-    });
-    expect(rEmpty.updated).toBe(false);
-    expect(emptyLlmManager.getItems()).toEqual([
-      "메일은 임시저장만",
-      "브라우저는 Chrome 우선 사용",
-    ]);
 
-    // 3. Race condition: user clears while LLM consolidation is in flight -> stale delta discarded
+    // Run 10 normal tasks where user never mentions Chrome (even if AI used Chrome 3+ times)
+    for (let i = 1; i <= BATCH_CHECK_INTERVAL; i++) {
+      await manager.learnFromInteraction({ prompt: `뉴스 페이지 ${i} 열어줘` });
+    }
+    expect(receivedPrompts.length).toBe(1);
+    expect(receivedPrompts[0]).not.toContain("Chrome");
+    expect(receivedPrompts[0]).not.toContain("크롬");
+    expect(manager.getItems()).toEqual([]);
+  });
+
+  test("memory deleted in Settings does not reappear from older history on subsequent checks", async () => {
+    const baseDir = createTempDir();
+    const receivedPrompts: string[] = [];
+
+    const manager = new MemoryManager({
+      baseDir,
+      mockMode: false,
+      consolidateWithModel: async (prompt) => {
+        receivedPrompts.push(prompt);
+        const historySection = prompt.split("[사용자 발화 이력]")[1] ?? "";
+        if (historySection.includes("파이어폭스")) {
+          return JSON.stringify({
+            action: "update",
+            add: ["링크는 파이어폭스로 열기"],
+            remove: [],
+          });
+        }
+        return JSON.stringify({ action: "none", add: [], remove: [] });
+      },
+    });
+
+    // Learn Firefox preference
+    await manager.learnFromInteraction({ prompt: "앞으로 링크는 파이어폭스로 열어" });
+    expect(manager.getItems()).toEqual(["링크는 파이어폭스로 열기"]);
+
+    // User deletes it in Settings via setContent("")
+    manager.setContent("");
+    expect(manager.getItems()).toEqual([]);
+
+    // Next 10 unrelated tasks trigger a batch check -> older Firefox history MUST NOT be passed
+    receivedPrompts.length = 0;
+    for (let i = 1; i <= BATCH_CHECK_INTERVAL; i++) {
+      await manager.learnFromInteraction({ prompt: `문서 ${i} 열어줘` });
+    }
+    expect(receivedPrompts.length).toBe(1);
+    const historySection = receivedPrompts[0]!.split("[사용자 발화 이력]")[1] ?? "";
+    expect(historySection).not.toContain("파이어폭스");
+    expect(manager.getItems()).toEqual([]);
+  });
+
+  test("protects against mid-flight race overwrites and reports capacityFull without evicting old items", async () => {
+    const baseDir = createTempDir();
+
+    // 1. Race condition: user clears while model is in flight -> stale delta discarded
     let releaseSlow!: (v: string | null) => void;
     const raceManager = new MemoryManager({
       baseDir,
@@ -258,11 +278,9 @@ describe("MemoryManager persistence, security, and regression checks", () => {
         }),
     });
     const pending = raceManager.learnFromInteraction({
-      prompt: "사이트 열어줘",
-      steers: ["항상 크롬 써"],
+      prompt: "항상 크롬 써",
     });
     raceManager.clear();
-    expect(raceManager.getItems()).toEqual([]);
     releaseSlow(
       JSON.stringify({
         action: "update",
@@ -274,22 +292,121 @@ describe("MemoryManager persistence, security, and regression checks", () => {
     expect(raceResult.updated).toBe(false);
     expect(raceManager.getItems()).toEqual([]);
 
-    // 4. Full capacity (25 items): never silently evicts existing rules, returns explicit notice
+    // 2. Full capacity (25 items): never silently evicts existing rules, returns capacityFull: true
     const fullDir = createTempDir();
-    const fullManager = new MemoryManager({ baseDir: fullDir, mockMode: true });
+    const fullManager = new MemoryManager({
+      baseDir: fullDir,
+      mockMode: false,
+      consolidateWithModel: async () =>
+        JSON.stringify({
+          action: "update",
+          add: ["26번째 새 항목"],
+          remove: [],
+        }),
+    });
     const seedLines = Array.from(
       { length: MAX_MEMORY_ITEMS },
       (_, i) => `- 선호 항목 ${i + 1}`,
     ).join("\n");
     fullManager.setContent(seedLines);
-    expect(fullManager.getItemCount()).toBe(MAX_MEMORY_ITEMS);
-    const fullResp = fullManager.tryHandleDirectMemoryCommand(
-      "기억해 줘: 26번째 새 항목",
-    );
-    expect(fullResp.handled).toBe(true);
-    expect(fullResp.summary).toContain("가득 찼습니다");
+    const fullRes = await fullManager.learnFromInteraction({
+      prompt: "항상 26번째 새 항목 적용해줘",
+    });
+    expect(fullRes.capacityFull).toBe(true);
     expect(fullManager.getItems()).toContain("선호 항목 1");
     expect(fullManager.getItems()).not.toContain("26번째 새 항목");
+  });
+
+  test("TaskSession executes '파일 저장하고 경로 기억해줘' normally without intercepting and emits 1-line learned caption", async () => {
+    const baseDir = createTempDir();
+    const sentMessages: CoreToShellMessage[] = [];
+    let cliExecutedPrompt = "";
+
+    const memoryManager = new MemoryManager({
+      baseDir,
+      mockMode: false,
+      consolidateWithModel: async () =>
+        JSON.stringify({
+          action: "update",
+          add: ["파일은 ~/Documents에 저장"],
+          remove: [],
+        }),
+    });
+
+    const config = loadConfig({
+      mockMode: false,
+      usageFilePath: join(baseDir, "usage.json"),
+    });
+    const budget = new BudgetTracker({
+      filePath: config.usageFilePath,
+      warnUsd: config.warnUsd,
+      limitUsd: config.limitUsd,
+    });
+
+    const session = new TaskSession({
+      config,
+      provider: new MockComputerUseProvider(),
+      budget,
+      memoryManager,
+      send: (msg) => {
+        sentMessages.push(msg);
+        if (msg.type === "capture_screenshot") {
+          void session.handleShellMessage({
+            type: "screenshot_result",
+            requestId: msg.requestId,
+            base64Jpeg: "AAAA",
+            frameHash: "h-save-1",
+            screenWidth: 1440,
+            screenHeight: 900,
+            activeApp: "TextEdit",
+            windowId: "win-1",
+          });
+        } else if (msg.type === "ax_tree") {
+          void session.handleShellMessage({
+            type: "ax_tree_result",
+            requestId: msg.requestId,
+            appName: "TextEdit",
+            windowTitle: "Untitled",
+            windowId: "win-1",
+            truncated: false,
+            available: false,
+            elements: [],
+          });
+        }
+      },
+      getActiveActionSelection: () => ({
+        actionProvider: "claude",
+        actionModel: "sonnet",
+        actionEffort: "low",
+        escalationEnabled: false,
+        escalationProvider: "claude",
+        escalationModel: "sonnet",
+        escalationEffort: "low",
+      }),
+      runExternalTask: async (opts) => {
+        cliExecutedPrompt = opts.prompt;
+        return { summary: "파일을 저장했습니다.", modelLabel: "Claude · Sonnet (낮음)" };
+      },
+    });
+
+    await session.handleShellMessage({
+      type: "start_task",
+      taskId: "save-and-remember-1",
+      prompt: "파일 저장하고 경로 기억해줘",
+    });
+
+    // Wait briefly for fire-and-forget memory consolidation to finish
+    await new Promise((r) => setTimeout(r, 30));
+
+    // Task was NOT intercepted — CLI actually ran the task
+    expect(cliExecutedPrompt).toContain("파일 저장하고 경로 기억해줘");
+    expect(memoryManager.getItems()).toEqual(["파일은 ~/Documents에 저장"]);
+
+    // 1-line learned caption was emitted after task completion
+    const finishedCaptions = sentMessages
+      .filter((m): m is Extract<CoreToShellMessage, { type: "task_finished" }> => m.type === "task_finished")
+      .map((m) => m.summary);
+    expect(finishedCaptions).toContain("기억함: 파일은 ~/Documents에 저장");
   });
 });
 

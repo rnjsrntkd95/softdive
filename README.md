@@ -72,7 +72,7 @@ Run `bun run setup` if you need to re-initialize `~/.softdive`.
 | <kbd>⌘</kbd> + <kbd>,</kbd> | Open Settings (model, reasoning effort, language, input lock) |
 
 - **Input lock (Settings → General):** On by default to block accidental mouse/keyboard input. Turn it off to pause automatically whenever you move the mouse or type, then resume after you stop.
-- **Memory (Settings → General):** On by default (`~/.softdive/MEMORY.md`, `0600`). Stores durable app/workflow preferences learned from explicit remember/forget commands or mid-task steering using your configured CLI provider. When enabled, saved memory is included in context sent to your active CLI provider and to Google Gemini Live when voice is connected. Credentials and screen coordinates are filtered out automatically, and you can view, edit, clear, or turn Memory off anytime in Settings.
+- **Memory (Settings → General):** On by default (`~/.softdive/MEMORY.md`, `0600`). Keeps up to 50 recent user utterances (`~/.softdive/memory-history.json`, `0600`, filtered for passwords/card numbers) and sends eligible user utterances to your selected CLI provider to learn durable habits and preferences (never screen summaries or AI-chosen actions). When enabled, saved memory is included in context for your active CLI provider and Google Gemini Live when voice is connected. You can turn it off, edit, or clear memory (which also clears utterance history) anytime in Settings.
 - **Dismissing results & guides:** Press `Esc`, click the `Esc` button on the caption, or start a new voice command to clear completion summaries and on-screen guides. Long summaries scroll directly inside the card.
 - **Multi-monitor:** Mention which display to check or act on when using multiple monitors.
 
