@@ -1493,7 +1493,7 @@
               </div>
             </div>
             <div id="memoryDrawer" class="memory-drawer">
-              <textarea id="memoryTextarea" class="memory-textarea" maxlength="2000" rows="4" aria-label="기억 관리 내용" placeholder="- 브라우저는 Chrome 우선 사용&#10;- 메일은 바로 전송하지 말고 임시저장만"></textarea>
+              <textarea id="memoryTextarea" class="memory-textarea" rows="4" aria-label="기억 관리 내용" placeholder="- 브라우저는 Chrome 우선 사용&#10;- 메일은 바로 전송하지 말고 임시저장만"></textarea>
               <div class="memory-drawer-foot">
                 <span id="memoryCharCount" class="memory-count">0 / 2,000</span>
                 <div class="memory-actions">
@@ -1963,6 +1963,7 @@
           tMemoryOn: "기억 관리 켜짐",
           tMemoryOff: "기억 관리 꺼짐",
           tMemorySaved: "기억이 저장됨",
+          tMemoryTooLong: "너무 길어서 저장하지 못함",
           tMemorySavedFiltered: "보안 필터로 일부 제외 후 저장됨",
           tMemoryBlockedAll: "민감한 정보·안전 규칙으로 저장되지 않음",
           tMemorySavedTruncated: "최대 한도 초과 항목 제외 후 저장됨",
@@ -2154,6 +2155,7 @@
           tMemoryOn: "Memory enabled",
           tMemoryOff: "Memory disabled",
           tMemorySaved: "Memory saved",
+          tMemoryTooLong: "Too long to save",
           tMemorySavedFiltered: "Saved (some sensitive items excluded)",
           tMemoryBlockedAll: "Not saved due to safety filter",
           tMemorySavedTruncated: "Saved (items over limit trimmed)",
@@ -3807,7 +3809,13 @@
         })
           .then(function (r) { return r.json(); })
           .then(function (data) {
-            if (!data || !data.ok) throw new Error("save");
+            if (!data || !data.ok) {
+              if (data && data.error === "too_long") {
+                showToast(tr("tMemoryTooLong"));
+                return;
+              }
+              throw new Error("save");
+            }
             area.value = data.content || "";
             updateMemoryCharCount();
             var filtered = Number(data.filteredCount) || 0;

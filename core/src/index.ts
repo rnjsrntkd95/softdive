@@ -422,8 +422,12 @@ export function startSoftdiveServer(
           let snap = memoryManager.getSnapshot();
           if (body.clear === true) {
             snap = memoryManager.clear();
+            latestSession?.clearRecentTasks();
           } else if (typeof body.content === "string") {
             snap = memoryManager.setContent(body.content);
+            if (snap.tooLong) {
+              return jsonResp({ ok: false, error: "too_long", ...snap }, { status: 400 });
+            }
           }
           return jsonResp({ ok: true, ...snap });
         } catch {

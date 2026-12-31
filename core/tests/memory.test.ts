@@ -17,6 +17,9 @@ import { MockComputerUseProvider } from "../src/gemini.ts";
 import { startSoftdiveServer, type RunningSoftdiveServer } from "../src/index.ts";
 import {
   BATCH_CHECK_INTERVAL,
+  compactHistoryText,
+  HISTORY_EDGE_CHARS,
+  HISTORY_OMISSION_MARKER,
   isSafeMemoryItem,
   MAX_HISTORY_ENTRIES,
   MAX_HISTORY_TEXT_CHARS,
@@ -109,14 +112,20 @@ describe("MemoryManager utterance history, triggers, and model-only judgment", (
     });
     expect(manager.getHistory()).toEqual([]);
 
-    // Long prompt & steer are capped at 500 chars each when saved to history
+    // Long prompt & steer are compacted to first 250 + "…(중략)…" + last 250 chars
     await manager.learnFromInteraction({
-      prompt: "가".repeat(700),
-      steers: ["나".repeat(650)],
+      prompt: `${"가".repeat(300)}${"다".repeat(200)}${"라".repeat(300)}`,
+      steers: [`${"나".repeat(300)}${"마".repeat(200)}${"바".repeat(300)}`],
     });
     const cappedEntry = manager.getHistory()[0];
-    expect(cappedEntry?.prompt.length).toBe(MAX_HISTORY_TEXT_CHARS);
-    expect(cappedEntry?.steers[0]?.length).toBe(MAX_HISTORY_TEXT_CHARS);
+    const expectedCompactedLen =
+      HISTORY_EDGE_CHARS * 2 + HISTORY_OMISSION_MARKER.length;
+    expect(cappedEntry?.prompt.length).toBe(expectedCompactedLen);
+    expect(cappedEntry?.prompt.startsWith("가".repeat(250))).toBe(true);
+    expect(cappedEntry?.prompt.includes(HISTORY_OMISSION_MARKER)).toBe(true);
+    expect(cappedEntry?.prompt.endsWith("라".repeat(250))).toBe(true);
+    expect(cappedEntry?.steers[0]?.length).toBe(expectedCompactedLen);
+    expect(cappedEntry?.steers[0]?.includes(HISTORY_OMISSION_MARKER)).toBe(true);
     manager.clear();
 
     // Persist >50 utterances and verify cap at 50 + 0600 file permissions + survives reload
@@ -421,6 +430,16 @@ describe("MemoryManager utterance history, triggers, and model-only judgment", (
       .filter((m): m is Extract<CoreToShellMessage, { type: "task_finished" }> => m.type === "task_finished")
       .map((m) => m.summary);
     expect(finishedCaptions).toEqual(["파일을 저장했습니다."]);
+
+    // Turning memory OFF must preserve recentTasks ("아까 그거" still works)
+    memoryManager.setEnabled(false);
+    expect(session.getRecentTasks().length).toBe(1);
+    expect(session.formatRecentTasksForLive()).toContain("파일 저장하고 경로 기억해줘");
+
+    // Clearing memory via clearRecentTasks() wipes recentTasks too
+    session.clearRecentTasks();
+    expect(session.getRecentTasks()).toEqual([]);
+    expect(session.formatRecentTasksForLive()).toBe("");
   });
 
   test("periodic 10-task batch check still runs multiple times across 50 tasks even with a correction every 9 tasks", async () => {
@@ -598,6 +617,60 @@ describe("MemoryManager utterance history, triggers, and model-only judgment", (
     expect(delayedHistory).toContain("이 링크 열어줘");
     expect(delayedHistory).toContain("아니, 링크는 사파리로 열어");
     expect(delayedHistory).not.toContain("관계없는 이후 작업");
+  });
+
+  test("preserves 179-char user rule ending with '전송하지 말 것', rejects >2000-char save, drops >160-char model items, and triggers immediate check for trailing '앞으로 회의록은 항상 노션에'", async () => {
+    const baseDir = createTempDir();
+    const receivedPrompts: string[] = [];
+
+    const manager = new MemoryManager({
+      baseDir,
+      mockMode: false,
+      consolidateWithModel: async (prompt) => {
+        receivedPrompts.push(prompt);
+        return JSON.stringify({
+          action: "update",
+          add: [
+            "회의록은 항상 노션에 작성",
+            "이것은 모델이 생성한 너무 긴 항목입니다 ".repeat(10), // >160 chars -> must be dropped, never truncated
+          ],
+          remove: [],
+        });
+      },
+    });
+
+    // 1. 179-char user rule ending with "전송하지 말 것" is saved intact and read back intact
+    const suffix = "전송하지 말 것";
+    const prefix = "외부 거래처 메일은 반드시 검토 후 임시저장만 하고 ".repeat(5);
+    const rule179 = `${prefix}${"가".repeat(179 - prefix.length - suffix.length)}${suffix}`;
+    expect(rule179.length).toBe(179);
+    expect(rule179.endsWith(suffix)).toBe(true);
+
+    const saved = manager.setContent(rule179);
+    expect(saved.tooLong).toBeUndefined();
+    expect(saved.items).toEqual([rule179]);
+    // Reloading from disk never truncates it either
+    const reloaded = new MemoryManager({ baseDir, mockMode: true });
+    expect(reloaded.getItems()).toEqual([rule179]);
+
+    // 2. Saving >2,000 chars refuses to save and preserves existing memory
+    const over2000 = Array.from({ length: 22 }, (_, i) => `- ${"가".repeat(95)} ${i}`).join("\n");
+    const tooLongSnap = manager.setContent(over2000);
+    expect(tooLongSnap.tooLong).toBe(true);
+    expect(manager.getItems()).toEqual([rule179]);
+
+    // 3. Long request (>500 chars) ending with "앞으로 회의록은 항상 노션에" triggers immediate check,
+    //    stores head 250 + …(중략)… + tail 250, keeps the trailing cue, and drops >160-char model items without truncating.
+    const longPrompt = `${"회의 내용을 정리해 줘. ".repeat(45)}앞으로 회의록은 항상 노션에`;
+    expect(longPrompt.length).toBeGreaterThan(MAX_HISTORY_TEXT_CHARS);
+    expect(compactHistoryText(longPrompt)).toContain(HISTORY_OMISSION_MARKER);
+
+    const learnRes = await manager.learnFromInteraction({ prompt: longPrompt });
+    expect(learnRes.checked).toBe(true);
+    expect(receivedPrompts.length).toBe(1);
+    expect(receivedPrompts[0]).toContain("앞으로 회의록은 항상 노션에");
+    expect(receivedPrompts[0]).toContain(HISTORY_OMISSION_MARKER);
+    expect(manager.getItems()).toEqual([rule179, "회의록은 항상 노션에 작성"]);
   });
 });
 

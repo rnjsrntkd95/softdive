@@ -23,7 +23,6 @@ import {
 } from "./config.ts";
 import { normalizedToScreen } from "./coordinates.ts";
 import {
-  compactVisionHistory,
   toPartMediaResolution,
   type ComputerUseProvider,
   type PlannedAction,
@@ -636,6 +635,10 @@ export class TaskSession {
       ...entry,
       actions: [...entry.actions],
     }));
+  }
+
+  public clearRecentTasks(): void {
+    this.recentTasks = [];
   }
 
   private recordRecentTask(entry: Omit<TaskContextEntry, "finishedAt">): void {
@@ -1783,23 +1786,6 @@ export class TaskSession {
             );
           }
           console.log(`[Softdive] steer applied task=${taskId}: ${instructions.join(" | ")}`);
-        }
-
-        const compacted = compactVisionHistory(history, {
-          maxImages: this.config.maxScreenshotsInContext,
-          keepImages: this.config.pruneKeepScreenshots,
-          prompt,
-          activeApp: currentShot.activeApp,
-          step,
-          stepsDone,
-          steerNotes: appliedSteers,
-        });
-        if (compacted.compacted) {
-          const prevTurns = history.length;
-          history = compacted.history;
-          console.log(
-            `[Softdive] epoch-compact mode=vision step=${step} imgs=${compacted.beforeImages}->${compacted.afterImages} turns=${prevTurns}->${history.length}`,
-          );
         }
 
         const model = this.router.getCurrentModel();

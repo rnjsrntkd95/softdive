@@ -7,7 +7,6 @@ import { BudgetTracker, calculateCostUsd } from "../src/budget.ts";
 import { loadConfig, shortModelName } from "../src/config.ts";
 import { normalizedToScreen } from "../src/coordinates.ts";
 import {
-  compactVisionHistory,
   pruneOldScreenshots,
   SOFTDIVE_SYSTEM_INSTRUCTION,
   type ComputerUseProvider,
@@ -1847,98 +1846,7 @@ describe("output token compression", () => {
   });
 });
 
-describe("epoch compaction & renewable checkpoints", () => {
-  test("compactVisionHistory leaves <=16 images untouched and compacts 17 images to 3 recent turns with valid alternation and steer notes", () => {
-    const history: Content[] = [
-      {
-        role: "user",
-        parts: [
-          { text: "원래 목표" },
-          { inlineData: { mimeType: "image/png", data: "IMG0" } },
-        ],
-      },
-    ];
-    for (let i = 1; i <= 15; i++) {
-      history.push({
-        role: "model",
-        parts: [{ functionCall: { id: `c-${i}`, name: "click", args: { x: i, y: i } } }],
-      });
-      history.push({
-        role: "user",
-        parts: [
-          {
-            functionResponse: {
-              id: `c-${i}`,
-              name: "click",
-              response: { output: "ok" },
-              parts: [{ inlineData: { mimeType: "image/png", data: `IMG${i}` } }],
-            },
-          },
-        ],
-      });
-    }
-
-    const untouched = compactVisionHistory(history, {
-      maxImages: 16,
-      keepImages: 3,
-      prompt: "원래 목표",
-      activeApp: "Google Chrome",
-      step: 16,
-      stepsDone: 15,
-      steerNotes: ["초록색으로"],
-    });
-    expect(untouched.compacted).toBe(false);
-    expect(untouched.beforeImages).toBe(16);
-    expect(untouched.history).toBe(history);
-
-    // Add 17th image
-    history.push({
-      role: "model",
-      parts: [{ functionCall: { id: "c-16", name: "click", args: { x: 16, y: 16 } } }],
-    });
-    history.push({
-      role: "user",
-      parts: [
-        {
-          functionResponse: {
-            id: "c-16",
-            name: "click",
-            response: { output: "ok" },
-            parts: [{ inlineData: { mimeType: "image/png", data: "IMG16" } }],
-          },
-        },
-      ],
-    });
-
-    const compacted = compactVisionHistory(history, {
-      maxImages: 16,
-      keepImages: 3,
-      prompt: "원래 목표",
-      activeApp: "Google Chrome",
-      step: 17,
-      stepsDone: 16,
-      steerNotes: ["초록색으로"],
-    });
-    expect(compacted.compacted).toBe(true);
-    expect(compacted.beforeImages).toBe(17);
-    expect(compacted.afterImages).toBe(3);
-    expect(compacted.history[0]?.role).toBe("user");
-    const anchorText = compacted.history[0]?.parts?.[0]?.text ?? "";
-    expect(anchorText).toContain("원래 목표");
-    expect(anchorText).toContain("초록색으로");
-    expect(anchorText).toContain("Epoch 압축");
-
-    // Verify strict user/model alternation and preserved functionCall/functionResponse pair
-    for (let i = 1; i < compacted.history.length; i++) {
-      expect(compacted.history[i]?.role).not.toBe(compacted.history[i - 1]?.role);
-    }
-    const serialized = JSON.stringify(compacted.history);
-    expect(serialized).toContain("IMG14");
-    expect(serialized).toContain("IMG15");
-    expect(serialized).toContain("IMG16");
-    expect(serialized).not.toContain("IMG13");
-  });
-
+describe("renewable checkpoints", () => {
   test("renewable checkpoints pause on step/budget/stall limits, continue when approved via voice, and stop when rejected", async () => {
     const dir = mkdtempSync(join(tmpdir(), "softdive-checkpoint-"));
     try {

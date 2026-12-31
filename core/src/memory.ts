@@ -14,6 +14,8 @@ export const MAX_MEMORY_ITEMS = 25;
 export const MAX_ITEM_CHARS = 160;
 export const MAX_HISTORY_ENTRIES = 50;
 export const MAX_HISTORY_TEXT_CHARS = 500;
+export const HISTORY_EDGE_CHARS = 250;
+export const HISTORY_OMISSION_MARKER = "…(중략)…";
 export const BATCH_CHECK_INTERVAL = 10;
 export const BATCH_RETRY_DELAY = 3;
 
@@ -54,9 +56,22 @@ export function containsSensitiveData(raw: string): boolean {
   return false;
 }
 
-export function isSafeMemoryItem(raw: string): boolean {
+export function compactHistoryText(raw: string): string {
+  if (raw.length <= MAX_HISTORY_TEXT_CHARS) {
+    return raw;
+  }
+  return `${raw.slice(0, HISTORY_EDGE_CHARS)}${HISTORY_OMISSION_MARKER}${raw.slice(-HISTORY_EDGE_CHARS)}`;
+}
+
+export function isSafeMemoryItem(
+  raw: string,
+  options?: { enforceMaxItemChars?: boolean },
+): boolean {
   const cleaned = stripListMarker(raw);
-  if (cleaned.length < 3 || cleaned.length > MAX_ITEM_CHARS) {
+  if (cleaned.length < 3) {
+    return false;
+  }
+  if ((options?.enforceMaxItemChars ?? true) && cleaned.length > MAX_ITEM_CHARS) {
     return false;
   }
   if (containsSensitiveData(cleaned)) {
@@ -72,13 +87,20 @@ export interface NormalizeMemoryResult {
   items: string[];
   filteredCount: number;
   truncatedCount: number;
+  totalChars: number;
 }
 
 export function normalizeMemoryLinesDetailed(
   raw: string,
-  options?: { filterUnsafe?: boolean },
+  options?: {
+    filterUnsafe?: boolean;
+    enforceMaxItemChars?: boolean;
+    enforceTotalLimits?: boolean;
+  },
 ): NormalizeMemoryResult {
   const filterUnsafe = options?.filterUnsafe ?? true;
+  const enforceMaxItemChars = options?.enforceMaxItemChars ?? true;
+  const enforceTotalLimits = options?.enforceTotalLimits ?? true;
   const lines = raw.split(/\r?\n/);
   const candidates: string[] = [];
   const seen = new Set<string>();
@@ -90,19 +112,19 @@ export function normalizeMemoryLinesDetailed(
     if (trimmed.startsWith("#")) continue;
     const stripped = stripListMarker(trimmed);
     if (!stripped) continue;
-    const clipped =
-      stripped.length > MAX_ITEM_CHARS
-        ? stripped.slice(0, MAX_ITEM_CHARS).trim()
-        : stripped;
-    if (filterUnsafe && !isSafeMemoryItem(clipped)) {
+    // Never truncate an item mid-sentence; either accept as-is or drop if unsafe/over model item limit
+    if (
+      filterUnsafe &&
+      !isSafeMemoryItem(stripped, { enforceMaxItemChars })
+    ) {
       filteredCount += 1;
       continue;
     }
 
-    const dedupeKey = clipped.toLowerCase();
+    const dedupeKey = stripped.toLowerCase();
     if (seen.has(dedupeKey)) continue;
     seen.add(dedupeKey);
-    candidates.push(clipped);
+    candidates.push(stripped);
   }
 
   const result: string[] = [];
@@ -111,8 +133,9 @@ export function normalizeMemoryLinesDetailed(
   for (const item of candidates) {
     const formattedLen = item.length + 3; // "- " + item + "\n"
     if (
-      result.length >= MAX_MEMORY_ITEMS ||
-      totalChars + formattedLen > MAX_MEMORY_CHARS
+      enforceTotalLimits &&
+      (result.length >= MAX_MEMORY_ITEMS ||
+        totalChars + formattedLen > MAX_MEMORY_CHARS)
     ) {
       truncatedCount += 1;
       continue;
@@ -121,12 +144,16 @@ export function normalizeMemoryLinesDetailed(
     totalChars += formattedLen;
   }
 
-  return { items: result, filteredCount, truncatedCount };
+  return { items: result, filteredCount, truncatedCount, totalChars };
 }
 
 export function normalizeMemoryLines(
   raw: string,
-  options?: { filterUnsafe?: boolean },
+  options?: {
+    filterUnsafe?: boolean;
+    enforceMaxItemChars?: boolean;
+    enforceTotalLimits?: boolean;
+  },
 ): string[] {
   return normalizeMemoryLinesDetailed(raw, options).items;
 }
@@ -162,6 +189,7 @@ export interface MemorySnapshot {
   path: string;
   filteredCount?: number;
   truncatedCount?: number;
+  tooLong?: boolean;
 }
 
 export type ConsolidateWithModelFn = (
@@ -352,7 +380,12 @@ export class MemoryManager {
         return [];
       }
       const raw = readFileSync(this.memoryPath, "utf8");
-      return normalizeMemoryLines(raw, { filterUnsafe: true });
+      // Never truncate items when reading from disk
+      return normalizeMemoryLines(raw, {
+        filterUnsafe: true,
+        enforceMaxItemChars: false,
+        enforceTotalLimits: false,
+      });
     } catch {
       return [];
     }
@@ -386,14 +419,21 @@ export class MemoryManager {
     };
   }
 
-  private writeItems(items: string[]): NormalizeMemoryResult {
+  private writeItems(
+    items: string[],
+    options?: { enforceMaxItemChars?: boolean },
+  ): NormalizeMemoryResult {
     this.ensureBaseDir();
     if (isSymlink(this.memoryPath)) {
       throw new Error("Refusing to write symlinked MEMORY.md");
     }
     const normalized = normalizeMemoryLinesDetailed(
       items.map((i) => `- ${i}`).join("\n"),
-      { filterUnsafe: true },
+      {
+        filterUnsafe: true,
+        enforceMaxItemChars: options?.enforceMaxItemChars ?? false,
+        enforceTotalLimits: true,
+      },
     );
     const body =
       normalized.items.length > 0
@@ -408,11 +448,33 @@ export class MemoryManager {
   }
 
   public setContent(raw: string): MemorySnapshot {
-    const trimmed = raw.slice(0, MAX_MEMORY_CHARS * 2);
-    const detailed = normalizeMemoryLinesDetailed(trimmed, {
+    // User manual edits: no per-line 160-char limit, only total 2,000-char limit.
+    // If total length exceeds MAX_MEMORY_CHARS, refuse to save and leave existing memory untouched.
+    const parsedAll = normalizeMemoryLinesDetailed(raw, {
       filterUnsafe: true,
+      enforceMaxItemChars: false,
+      enforceTotalLimits: false,
     });
-    this.writeItems(detailed.items);
+    const serialized =
+      parsedAll.items.length > 0
+        ? parsedAll.items.map((i) => `- ${i}`).join("\n")
+        : "";
+    if (serialized.length > MAX_MEMORY_CHARS) {
+      return {
+        ...this.getSnapshot({
+          filteredCount: parsedAll.filteredCount,
+          truncatedCount: 0,
+        }),
+        tooLong: true,
+      };
+    }
+
+    const detailed = normalizeMemoryLinesDetailed(raw, {
+      filterUnsafe: true,
+      enforceMaxItemChars: false,
+      enforceTotalLimits: true,
+    });
+    this.writeItems(detailed.items, { enforceMaxItemChars: false });
     // Advance learn watermark so history recorded BEFORE user manual edit/deletion is never re-learned
     try {
       const hist = this.loadHistory();
@@ -546,9 +608,10 @@ export class MemoryManager {
         ? parsed.remove.filter((v): v is string => typeof v === "string" && v.trim().length > 0)
         : [];
 
+      // Model-generated items over 160 chars are rejected completely (never truncated)
       const safeAdd = normalizeMemoryLines(
         rawAdd.map((i) => `- ${i}`).join("\n"),
-        { filterUnsafe: true },
+        { filterUnsafe: true, enforceMaxItemChars: true },
       );
       const cleanRemove = rawRemove.map((r) => stripListMarker(r)).filter(Boolean);
 
@@ -592,9 +655,14 @@ export class MemoryManager {
       };
     }
 
+    // Existing items may exceed 160 chars (if user-edited); new model items were already vetted at <=160 chars.
     const detailed = normalizeMemoryLinesDetailed(
       [...kept, ...add].map((i) => `- ${i}`).join("\n"),
-      { filterUnsafe: true },
+      {
+        filterUnsafe: true,
+        enforceMaxItemChars: false,
+        enforceTotalLimits: true,
+      },
     );
 
     const existingSet = new Set(kept.map((k) => k.toLowerCase()));
@@ -639,14 +707,12 @@ export class MemoryManager {
       };
     }
 
-    // Filter out sensitive utterances on the FULL text first, then cap stored history text to 500 chars each
-    const safePrompt = containsSensitiveData(rawPrompt)
-      ? ""
-      : rawPrompt.slice(0, MAX_HISTORY_TEXT_CHARS);
-    const safeSteers = rawSteers
-      .filter((s) => !containsSensitiveData(s))
-      .map((s) => s.slice(0, MAX_HISTORY_TEXT_CHARS));
-    if (!safePrompt && safeSteers.length === 0) {
+    // Filter out sensitive utterances on the FULL text first;
+    // check immediate-trigger cues on the FULL text BEFORE compacting to 250 + …(중략)… + 250.
+    const promptHasSensitive = containsSensitiveData(rawPrompt);
+    const safeRawPrompt = promptHasSensitive ? "" : rawPrompt;
+    const safeRawSteers = rawSteers.filter((s) => !containsSensitiveData(s));
+    if (!safeRawPrompt && safeRawSteers.length === 0) {
       return {
         updated: false,
         count: this.getItemCount(),
@@ -655,6 +721,14 @@ export class MemoryManager {
         checked: false,
       };
     }
+
+    const hasImmediateTrigger =
+      safeRawSteers.length > 0 ||
+      IMMEDIATE_CHECK_CUE_PATTERN.test(safeRawPrompt) ||
+      safeRawSteers.some((s) => IMMEDIATE_CHECK_CUE_PATTERN.test(s));
+
+    const storedPrompt = compactHistoryText(safeRawPrompt);
+    const storedSteers = safeRawSteers.map((s) => compactHistoryText(s));
 
     // Always persist the safe utterance to history FIRST — even if another model check is currently in flight.
     // Wrapped in try/catch so history I/O errors can never crash the core process.
@@ -665,8 +739,8 @@ export class MemoryManager {
       const entry: UtteranceHistoryEntry = {
         id: hist.nextId,
         at: Date.now(),
-        prompt: safePrompt,
-        steers: safeSteers,
+        prompt: storedPrompt,
+        steers: storedSteers,
       };
       entryId = entry.id;
       hist.nextId += 1;
@@ -677,10 +751,6 @@ export class MemoryManager {
 
       // Never reset pendingBatchCount on immediate correction checks so periodic repetition checks still fire every 10 tasks.
       hist.pendingBatchCount += 1;
-      const hasImmediateTrigger =
-        safeSteers.length > 0 ||
-        IMMEDIATE_CHECK_CUE_PATTERN.test(safePrompt) ||
-        safeSteers.some((s) => IMMEDIATE_CHECK_CUE_PATTERN.test(s));
 
       if (hist.pendingBatchCount >= BATCH_CHECK_INTERVAL) {
         checkMode = "batch";
