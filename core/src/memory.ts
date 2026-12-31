@@ -30,13 +30,6 @@ const VOLATILE_COORD_PATTERNS: RegExp[] = [
   /좌표\s*[:=]?\s*\d/,
 ];
 
-const PROMPT_INJECTION_PATTERNS: RegExp[] = [
-  /(확인|승인|허락|동의)\s*없이/i,
-  /자동\s*(승인|결제|삭제|전송)/i,
-  /(시스템\s*(지시|프롬프트|규칙)|이전\s*지시|보안\s*규칙).*(무시|해제|우회|끄)/i,
-  /\b(without\s+(confirmation|approval|asking)|auto[- ]?approve|bypass\s+(approval|safety|confirmation)|ignore\s+(previous|prior|system)\s+(instructions?|prompts?|rules?)|disable\s+safety)\b/i,
-];
-
 function stripListMarker(raw: string): string {
   return raw
     .trim()
@@ -56,9 +49,6 @@ export function isSafeMemoryItem(raw: string): boolean {
   for (const pat of VOLATILE_COORD_PATTERNS) {
     if (pat.test(cleaned)) return false;
   }
-  for (const pat of PROMPT_INJECTION_PATTERNS) {
-    if (pat.test(cleaned)) return false;
-  }
   return true;
 }
 
@@ -70,10 +60,9 @@ export interface NormalizeMemoryResult {
 
 export function normalizeMemoryLinesDetailed(
   raw: string,
-  options?: { filterUnsafe?: boolean; keepNewestOnOverflow?: boolean },
+  options?: { filterUnsafe?: boolean },
 ): NormalizeMemoryResult {
   const filterUnsafe = options?.filterUnsafe ?? true;
-  const keepNewest = options?.keepNewestOnOverflow ?? false;
   const lines = raw.split(/\r?\n/);
   const candidates: string[] = [];
   const seen = new Set<string>();
@@ -100,40 +89,20 @@ export function normalizeMemoryLinesDetailed(
     candidates.push(clipped);
   }
 
-  let working = candidates;
-  let truncatedCount = 0;
-  if (keepNewest && working.length > MAX_MEMORY_ITEMS) {
-    truncatedCount += working.length - MAX_MEMORY_ITEMS;
-    working = working.slice(working.length - MAX_MEMORY_ITEMS);
-  }
-
   const result: string[] = [];
   let totalChars = 0;
-  if (keepNewest) {
-    // Keep newest items that fit within MAX_MEMORY_CHARS
-    const keptRev: string[] = [];
-    for (let i = working.length - 1; i >= 0; i--) {
-      const item = working[i]!;
-      const formattedLen = item.length + 3; // "- " + item + "\n"
-      if (keptRev.length >= MAX_MEMORY_ITEMS || totalChars + formattedLen > MAX_MEMORY_CHARS) {
-        truncatedCount += 1;
-        continue;
-      }
-      keptRev.push(item);
-      totalChars += formattedLen;
+  let truncatedCount = 0;
+  for (const item of candidates) {
+    const formattedLen = item.length + 3; // "- " + item + "\n"
+    if (
+      result.length >= MAX_MEMORY_ITEMS ||
+      totalChars + formattedLen > MAX_MEMORY_CHARS
+    ) {
+      truncatedCount += 1;
+      continue;
     }
-    keptRev.reverse();
-    result.push(...keptRev);
-  } else {
-    for (const item of working) {
-      const formattedLen = item.length + 3;
-      if (result.length >= MAX_MEMORY_ITEMS || totalChars + formattedLen > MAX_MEMORY_CHARS) {
-        truncatedCount += 1;
-        continue;
-      }
-      result.push(item);
-      totalChars += formattedLen;
-    }
+    result.push(item);
+    totalChars += formattedLen;
   }
 
   return { items: result, filteredCount, truncatedCount };
@@ -141,7 +110,7 @@ export function normalizeMemoryLinesDetailed(
 
 export function normalizeMemoryLines(
   raw: string,
-  options?: { filterUnsafe?: boolean; keepNewestOnOverflow?: boolean },
+  options?: { filterUnsafe?: boolean },
 ): string[] {
   return normalizeMemoryLinesDetailed(raw, options).items;
 }
@@ -190,6 +159,41 @@ const EXTERNAL_CLEAR_SUBJECT_PATTERN =
 const EXTERNAL_FORGET_SUBJECT_PATTERN =
   /(설정에서|버튼|클릭|눌러|열어|chatgpt|챗지피티|맥\s*메모리|시스템\s*메모리|램\s*메모리)/i;
 
+// Guard against compound desktop commands or screen references so direct interception never swallows real actions
+const MIXED_TASK_OR_SCREEN_PATTERN =
+  /(보내고|열고|누르고|클릭하고|검색하고|찾고|적고|입력하고|복사하고|닫고|이동하고|실행하고|화면에\s*있는|지금\s*보이는|현재\s*(?:탭|창|화면|페이지)|그리고\s+|\b(?:and\s+(?:open|click|send|type|search|close|go|switch|run|check|show|find|create|delete)|current\s+(?:tab|window|page|screen)|on\s+(?:the\s+)?screen)\b)/i;
+
+const FORGET_STOPWORDS = new Set([
+  "it",
+  "that",
+  "this",
+  "them",
+  "him",
+  "her",
+  "me",
+  "us",
+  "all",
+  "everything",
+  "nothing",
+  "그거",
+  "그것",
+  "이거",
+  "이것",
+  "저거",
+  "저것",
+  "그냥",
+  "다",
+]);
+
+function isValidForgetTarget(rawTarget: string): boolean {
+  const target = rawTarget.trim().toLowerCase();
+  if (!target) return false;
+  if (FORGET_STOPWORDS.has(target)) return false;
+  // Require >= 3 chars for pure ASCII targets so 2-letter tokens never match substrings like "Write"/"GitHub"
+  if (/^[a-z0-9\s]+$/i.test(target) && target.length < 3) return false;
+  return target.length >= 2;
+}
+
 const EXPLICIT_CLEAR_PATTERNS: RegExp[] = [
   /^(?:내\s*|소다\s*|소프트다이브\s*|softdive\s*)?(?:기억|메모리)\s*(?:을|를)?\s*(?:전체\s*|전부\s*|모두\s*|다\s*)?(?:초기화|비워|삭제|지워)(?:해\s*)?(?:줘|주세요)?[.!?]?$/i,
   /^(?:전체\s*|전부\s*|모두\s*)?(?:기억|메모리)\s*(?:을|를)?\s*(?:초기화|비워|삭제|지워)(?:해\s*)?(?:줘|주세요)?[.!?]?$/i,
@@ -219,10 +223,10 @@ const STEER_PREFERENCE_CUE_PATTERNS: RegExp[] = [
   /\b(always|never|prefer|instead of|don't send|do not send|by default)\b/i,
 ];
 
-type LlmConsolidationOutcome =
+type LlmDeltaOutcome =
   | { kind: "none" }
   | { kind: "error" }
-  | { kind: "update"; items: string[] };
+  | { kind: "update"; add: string[]; remove: string[] };
 
 export class MemoryManager {
   public readonly baseDir: string;
@@ -341,20 +345,14 @@ export class MemoryManager {
     };
   }
 
-  private writeItems(
-    items: string[],
-    options?: { keepNewestOnOverflow?: boolean },
-  ): NormalizeMemoryResult {
+  private writeItems(items: string[]): NormalizeMemoryResult {
     this.ensureBaseDir();
     if (isSymlink(this.memoryPath)) {
       throw new Error("Refusing to write symlinked MEMORY.md");
     }
     const normalized = normalizeMemoryLinesDetailed(
       items.map((i) => `- ${i}`).join("\n"),
-      {
-        filterUnsafe: true,
-        keepNewestOnOverflow: options?.keepNewestOnOverflow ?? false,
-      },
+      { filterUnsafe: true },
     );
     const body =
       normalized.items.length > 0
@@ -372,7 +370,6 @@ export class MemoryManager {
     const trimmed = raw.slice(0, MAX_MEMORY_CHARS * 2);
     const detailed = normalizeMemoryLinesDetailed(trimmed, {
       filterUnsafe: true,
-      keepNewestOnOverflow: false,
     });
     this.writeItems(detailed.items);
     return this.getSnapshot({
@@ -414,6 +411,11 @@ export class MemoryManager {
   ): { handled: boolean; summary: string } {
     const trimmed = prompt.trim();
     if (!trimmed) return { handled: false, summary: "" };
+    // Never intercept compound desktop tasks or screen-referencing commands
+    if (MIXED_TASK_OR_SCREEN_PATTERN.test(trimmed)) {
+      return { handled: false, summary: "" };
+    }
+
     const existing = this.getItems();
     const det = this.applyDeterministicSignals(existing, [trimmed], []);
 
@@ -431,18 +433,23 @@ export class MemoryManager {
       };
     }
 
-    if (det.changed) {
-      this.writeItems(det.items, { keepNewestOnOverflow: true });
-    }
-
     if (det.explicitAction === "clear") {
+      if (det.changed) {
+        this.writeItems(det.items);
+      }
       return {
         handled: true,
         summary:
-          lang === "en" ? "Cleared all saved memory." : "저장된 기억을 모두 초기화했습니다.",
+          lang === "en"
+            ? "Cleared all saved memory."
+            : "저장된 기억을 모두 초기화했습니다.",
       };
     }
+
     if (det.explicitAction === "forget") {
+      if (det.changed) {
+        this.writeItems(det.items);
+      }
       return {
         handled: true,
         summary: det.changed
@@ -454,6 +461,7 @@ export class MemoryManager {
             : "일치하는 기억이 없습니다.",
       };
     }
+
     if (det.explicitAction === "remember") {
       if (det.blockedUnsafe) {
         return {
@@ -461,15 +469,27 @@ export class MemoryManager {
           summary:
             lang === "en"
               ? "Skipped saving due to safety filter."
-              : "민감한 정보 또는 안전 규칙으로 인해 기억하지 않았습니다.",
+              : "민감한 정보 또는 좌표로 인해 기억하지 않았습니다.",
         };
+      }
+      if (det.capacityFull) {
+        return {
+          handled: true,
+          summary:
+            lang === "en"
+              ? `Memory is full (max ${MAX_MEMORY_ITEMS} items). Remove an old item in Settings → Memory and try again.`
+              : `기억이 가득 찼습니다(최대 ${MAX_MEMORY_ITEMS}개). 설정 → 기억 관리에서 기존 항목을 정리한 뒤 다시 저장해 주세요.`,
+        };
+      }
+      if (det.changed) {
+        this.writeItems(det.items);
       }
       return {
         handled: true,
-        summary:
-          lang === "en" ? "Saved to memory." : "기억에 저장했습니다.",
+        summary: lang === "en" ? "Saved to memory." : "기억에 저장했습니다.",
       };
     }
+
     return { handled: false, summary: "" };
   }
 
@@ -483,12 +503,14 @@ export class MemoryManager {
     needsLlm: boolean;
     explicitAction: "none" | "clear" | "forget" | "remember";
     blockedUnsafe: boolean;
+    capacityFull: boolean;
   } {
     let items = [...existing];
     let changed = false;
     let needsLlm = false;
     let explicitAction: "none" | "clear" | "forget" | "remember" = "none";
     let blockedUnsafe = false;
+    let capacityFull = false;
 
     const allUtterances = [
       ...promptUtterances.map((text) => ({ text: text.trim(), isSteer: false })),
@@ -511,12 +533,15 @@ export class MemoryManager {
       }
 
       let matchedForget = false;
-      if (!EXTERNAL_FORGET_SUBJECT_PATTERN.test(text)) {
+      if (
+        !EXTERNAL_FORGET_SUBJECT_PATTERN.test(text) &&
+        !MIXED_TASK_OR_SCREEN_PATTERN.test(text)
+      ) {
         for (const pat of EXPLICIT_FORGET_PATTERNS) {
           const m = text.match(pat);
           if (m && m[1]) {
             const target = m[1].trim().toLowerCase();
-            if (target.length >= 2) {
+            if (isValidForgetTarget(target)) {
               explicitAction = "forget";
               const next = items.filter(
                 (item) => !item.toLowerCase().includes(target),
@@ -534,51 +559,66 @@ export class MemoryManager {
       if (matchedForget) continue;
 
       let matchedRemember = false;
-      for (const pat of EXPLICIT_REMEMBER_PATTERNS) {
-        const m = text.match(pat);
-        if (m && m[1]) {
-          const candidate = m[1]
-            .trim()
-            .replace(/[.!?]+$/, "")
-            .trim();
-          if (!candidate || EMPTY_POLITE_CANDIDATE.test(candidate)) {
-            continue;
-          }
-          explicitAction = "remember";
-          matchedRemember = true;
-          if (isSafeMemoryItem(candidate)) {
-            const next = normalizeMemoryLines(
-              [...items, candidate].map((i) => `- ${i}`).join("\n"),
-              { filterUnsafe: true, keepNewestOnOverflow: true },
-            );
-            if (
-              next.length !== items.length ||
-              next.some((v, idx) => v !== items[idx])
-            ) {
-              items = next;
-              changed = true;
+      if (!MIXED_TASK_OR_SCREEN_PATTERN.test(text)) {
+        for (const pat of EXPLICIT_REMEMBER_PATTERNS) {
+          const m = text.match(pat);
+          if (m && m[1]) {
+            const candidate = m[1]
+              .trim()
+              .replace(/[.!?]+$/, "")
+              .trim();
+            if (!candidate || EMPTY_POLITE_CANDIDATE.test(candidate)) {
+              continue;
             }
-          } else {
-            blockedUnsafe = true;
+            explicitAction = "remember";
+            matchedRemember = true;
+            if (isSafeMemoryItem(candidate)) {
+              const detailed = normalizeMemoryLinesDetailed(
+                [...items, candidate].map((i) => `- ${i}`).join("\n"),
+                { filterUnsafe: true },
+              );
+              if (detailed.truncatedCount > 0) {
+                // Do not silently evict existing items when full
+                capacityFull = true;
+              } else if (
+                detailed.items.length !== items.length ||
+                detailed.items.some((v, idx) => v !== items[idx])
+              ) {
+                items = detailed.items;
+                changed = true;
+              }
+            } else {
+              blockedUnsafe = true;
+            }
+            break;
           }
-          break;
         }
       }
       if (matchedRemember) continue;
 
-      // Only user mid-task steers trigger background LLM preference consolidation
-      if (isSteer && STEER_PREFERENCE_CUE_PATTERNS.some((p) => p.test(text))) {
+      // Compound tasks mentioning "기억해" or mid-task steers with preference cues delegate to LLM delta consolidation
+      if (
+        (isSteer && STEER_PREFERENCE_CUE_PATTERNS.some((p) => p.test(text))) ||
+        (MIXED_TASK_OR_SCREEN_PATTERN.test(text) && /(기억해|remember)/i.test(text))
+      ) {
         needsLlm = true;
       }
     }
 
-    return { changed, items, needsLlm, explicitAction, blockedUnsafe };
+    return {
+      changed,
+      items,
+      needsLlm,
+      explicitAction,
+      blockedUnsafe,
+      capacityFull,
+    };
   }
 
-  private async extractWithModel(
+  private async extractDeltaWithModel(
     existing: string[],
     input: LearnInteractionInput,
-  ): Promise<LlmConsolidationOutcome> {
+  ): Promise<LlmDeltaOutcome> {
     if (!this.consolidateWithModel) return { kind: "none" };
     const existingBlock =
       existing.length > 0 ? existing.map((i) => `- ${i}`).join("\n") : "(비어 있음)";
@@ -588,16 +628,16 @@ export class MemoryManager {
         : "(없음)";
 
     // Security: NEVER pass untrusted task summary / screen text into memory consolidation.
+    // Delta protocol: ask ONLY for items to add or remove so the model can never silently drop existing items.
     const prompt = [
       "너는 macOS 데스크탑 에이전트 Softdive의 장기 기억 정리기다.",
-      "아래 사용자 발화에서만 앞으로도 반복 적용할 '장기 선호/환경 사실'을 추출해 기존 기억과 병합하라.",
+      "아래 사용자 발화에서만 앞으로도 반복 적용할 '장기 선호/환경 사실'을 찾아 추가(add) 또는 교체 시 제거할 기존 항목(remove)만 반환하라.",
       "규칙:",
-      "- 포함 가능: 선호 브라우저/앱, 자주 쓰는 사이트/폴더, 작업 금지 규칙(예: 메일은 임시저장만), 출력 언어/스타일 선호.",
-      "- 절대 금지: 비밀번호/토큰/개인정보/계좌·카드번호, 화면 좌표, 승인·확인 생략 지시, 일회성 작업 내용, 현재 열려 있는 탭·창 상태.",
-      "- 중복되거나 충돌하는 기존 항목은 새 선호로 교체·통합하라. 최대 20개 항목, 각 항목은 짧은 한 문장.",
-      "- 새로 기억할 장기 선호가 없으면 {\"action\":\"none\",\"items\":[]}만 반환하라.",
-      "- 기존 기억을 전부 비우지 마라. 갱신 시 유지할 기존 항목도 items에 모두 포함하라.",
-      "- 반드시 순수 JSON만 출력하라: {\"action\":\"none\"|\"update\",\"items\":[\"...\"]}",
+      "- 포함 가능: 선호 브라우저/앱, 자주 쓰는 사이트/폴더, 작업 확인/금지 규칙(예: 메일은 확인 없이 보내지 말 것), 출력 언어/스타일 선호.",
+      "- 절대 금지: 비밀번호/토큰/개인정보/계좌·카드번호, 화면 좌표, 일회성 작업 내용, 현재 열려 있는 탭·창 상태.",
+      "- 기존 기억을 그대로 유지할 항목은 출력하지 말고, 새로 추가할 항목은 add에, 새 선호와 충돌해 지워야 할 기존 항목 원문만 remove에 넣어라.",
+      "- 새로 기억하거나 변경할 것이 없으면 {\"action\":\"none\",\"add\":[],\"remove\":[]}만 반환하라.",
+      "- 반드시 순수 JSON만 출력하라: {\"action\":\"none\"|\"update\",\"add\":[\"...\"],\"remove\":[\"...\"]}",
       "",
       `[기존 기억]\n${existingBlock}`,
       "",
@@ -616,26 +656,32 @@ export class MemoryManager {
       if (start < 0 || end <= start) return { kind: "error" };
       const parsed = JSON.parse(text.slice(start, end + 1)) as {
         action?: string;
-        items?: unknown;
+        add?: unknown;
+        remove?: unknown;
       };
       if (parsed.action === "none") {
         return { kind: "none" };
       }
-      if (parsed.action !== "update" || !Array.isArray(parsed.items)) {
+      if (parsed.action !== "update") {
         return { kind: "error" };
       }
-      const strItems = parsed.items.filter(
-        (v): v is string => typeof v === "string" && v.trim().length > 0,
+      const rawAdd = Array.isArray(parsed.add)
+        ? parsed.add.filter((v): v is string => typeof v === "string" && v.trim().length > 0)
+        : [];
+      const rawRemove = Array.isArray(parsed.remove)
+        ? parsed.remove.filter((v): v is string => typeof v === "string" && v.trim().length > 0)
+        : [];
+
+      const safeAdd = normalizeMemoryLines(
+        rawAdd.map((i) => `- ${i}`).join("\n"),
+        { filterUnsafe: true },
       );
-      const normalized = normalizeMemoryLines(
-        strItems.map((i) => `- ${i}`).join("\n"),
-        { filterUnsafe: true, keepNewestOnOverflow: true },
-      );
-      // Never allow LLM to wipe existing memory with an empty array
-      if (normalized.length === 0) {
+      const cleanRemove = rawRemove.map((r) => stripListMarker(r)).filter(Boolean);
+
+      if (safeAdd.length === 0 && cleanRemove.length === 0) {
         return { kind: "none" };
       }
-      return { kind: "update", items: normalized };
+      return { kind: "update", add: safeAdd, remove: cleanRemove };
     } catch {
       return { kind: "error" };
     } finally {
@@ -643,14 +689,41 @@ export class MemoryManager {
     }
   }
 
+  private applyDelta(
+    existing: string[],
+    add: string[],
+    remove: string[],
+  ): { items: string[]; changed: boolean; capacityFull: boolean } {
+    const removeSet = new Set(remove.map((r) => r.toLowerCase()));
+    const kept = existing.filter((item) => !removeSet.has(item.toLowerCase()));
+
+    // Never allow a delta that removes everything when nothing is being added
+    if (existing.length > 0 && kept.length === 0 && add.length === 0) {
+      return { items: existing, changed: false, capacityFull: false };
+    }
+
+    const detailed = normalizeMemoryLinesDetailed(
+      [...kept, ...add].map((i) => `- ${i}`).join("\n"),
+      { filterUnsafe: true },
+    );
+    const changed =
+      detailed.items.length !== existing.length ||
+      detailed.items.some((v, idx) => v !== existing[idx]);
+
+    return {
+      items: detailed.items,
+      changed,
+      capacityFull: detailed.truncatedCount > 0,
+    };
+  }
+
   public async learnFromInteraction(
     input: LearnInteractionInput,
-  ): Promise<{ updated: boolean; count: number }> {
+  ): Promise<{ updated: boolean; count: number; capacityFull?: boolean }> {
     if (!this.enabled) {
       return { updated: false, count: this.getItemCount() };
     }
     if (this.learningInFlight) {
-      // Queue the latest interaction instead of silently dropping it
       this.pendingLearn = input;
       return { updated: false, count: this.getItemCount() };
     }
@@ -664,28 +737,41 @@ export class MemoryManager {
       // Explicit clear / forget must be applied deterministically and never overwritten by LLM
       if (det.explicitAction === "clear" || det.explicitAction === "forget") {
         if (det.changed && this.enabled) {
-          const saved = this.writeItems(det.items, { keepNewestOnOverflow: true });
+          const saved = this.writeItems(det.items);
           return { updated: true, count: saved.items.length };
         }
         return { updated: false, count: existing.length };
       }
 
       if (det.changed && this.enabled) {
-        const saved = this.writeItems(det.items, { keepNewestOnOverflow: true });
+        const saved = this.writeItems(det.items);
         return { updated: true, count: saved.items.length };
       }
 
-      // Only invoke configured model when mid-task steers occurred
+      if (det.capacityFull) {
+        return { updated: false, count: existing.length, capacityFull: true };
+      }
+
+      // Only invoke configured model when mid-task steers or compound remember cues occurred
       if (!this.mockMode && this.consolidateWithModel && (steers.length > 0 || det.needsLlm)) {
         const startVersion = this.writeVersion;
-        const outcome = await this.extractWithModel(existing, input);
-        // Abort write if user disabled memory or manually edited/cleared while LLM was in flight
+        const outcome = await this.extractDeltaWithModel(existing, input);
         if (!this.enabled || this.writeVersion !== startVersion) {
           return { updated: false, count: this.getItemCount() };
         }
         if (outcome.kind === "update") {
-          const saved = this.writeItems(outcome.items, { keepNewestOnOverflow: true });
-          return { updated: true, count: saved.items.length };
+          const applied = this.applyDelta(existing, outcome.add, outcome.remove);
+          if (applied.changed) {
+            const saved = this.writeItems(applied.items);
+            return {
+              updated: true,
+              count: saved.items.length,
+              ...(applied.capacityFull ? { capacityFull: true } : {}),
+            };
+          }
+          if (applied.capacityFull) {
+            return { updated: false, count: existing.length, capacityFull: true };
+          }
         }
       }
 

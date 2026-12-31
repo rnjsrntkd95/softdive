@@ -68,8 +68,7 @@ export class AgyAcpClient {
   private pending = new Map<number, PendingRpc>();
   private standby: StandbySession | null = null;
   private prewarmPromise: Promise<void> | null = null;
-  private activeSessionId: string | null = null;
-  private activeChunks: string[] = [];
+  private sessionChunks = new Map<string, string[]>();
   private disposed = false;
 
   constructor(options: AcpClientOptions) {
@@ -214,8 +213,8 @@ export class AgyAcpClient {
         }
         promptParts.push({ type: "text", text: input.text });
 
-        client.activeSessionId = sessionId;
-        client.activeChunks = [];
+        const chunks: string[] = [];
+        client.sessionChunks.set(sessionId, chunks);
 
         let cancelWatchdog: ReturnType<typeof setTimeout> | null = null;
         let abortedByCaller = false;
@@ -247,7 +246,7 @@ export class AgyAcpClient {
           if (abortedByCaller || signal.aborted) {
             throw new Error("작업이 중단되었습니다.");
           }
-          return client.activeChunks.join("").trim() || "완료되었습니다.";
+          return chunks.join("").trim() || "완료되었습니다.";
         } catch (err) {
           if (abortedByCaller || signal.aborted) {
             throw new Error("작업이 중단되었습니다.");
@@ -256,19 +255,13 @@ export class AgyAcpClient {
         } finally {
           signal.removeEventListener("abort", onAbort);
           if (cancelWatchdog) clearTimeout(cancelWatchdog);
-          if (client.activeSessionId === sessionId) {
-            client.activeSessionId = null;
-            client.activeChunks = [];
-          }
+          client.sessionChunks.delete(sessionId);
         }
       },
       close(): void {
         if (closed) return;
         closed = true;
-        if (client.activeSessionId === sessionId) {
-          client.activeSessionId = null;
-          client.activeChunks = [];
-        }
+        client.sessionChunks.delete(sessionId);
       },
     };
   }
@@ -320,6 +313,7 @@ export class AgyAcpClient {
     this.proc = proc;
     this.standby = null;
     this.supportsImagePrompt = false;
+    this.sessionChunks.clear();
 
     void proc.exited.then(() => {
       if (this.proc === proc) {
@@ -460,14 +454,21 @@ export class AgyAcpClient {
             };
           }
         | undefined;
+      const targetSessionId =
+        params?.sessionId ??
+        (this.sessionChunks.size === 1
+          ? this.sessionChunks.keys().next().value
+          : undefined);
+      const targetChunks = targetSessionId
+        ? this.sessionChunks.get(targetSessionId)
+        : undefined;
       if (
-        this.activeSessionId &&
-        (!params?.sessionId || params.sessionId === this.activeSessionId) &&
+        targetChunks &&
         params?.update?.sessionUpdate === "agent_message_chunk" &&
         params.update.content?.type === "text" &&
         typeof params.update.content.text === "string"
       ) {
-        this.activeChunks.push(params.update.content.text);
+        targetChunks.push(params.update.content.text);
       }
       return;
     }
@@ -530,6 +531,7 @@ export class AgyAcpClient {
     this.initPromise = null;
     this.standby = null;
     this.supportsImagePrompt = false;
+    this.sessionChunks.clear();
     for (const [id, entry] of this.pending) {
       clearTimeout(entry.timer);
       entry.reject(reason);
