@@ -1571,6 +1571,34 @@ describe("CliTaskRunner warm standby pool", () => {
       runner.dispose();
     }
   });
+
+  test("runTextPrompt sends the prompt over stdin without screen-control instructions", async () => {
+    const dir = makeTmpDir();
+    const fakeClaude = join(dir, "fake-claude.sh");
+    writeFileSync(
+      fakeClaude,
+      '#!/bin/sh\n[ -e CLAUDE.md ] && echo "CLAUDE.md loaded"\necho "args: $*"\necho "stdin: $(cat)"\n',
+      { mode: 0o755 },
+    );
+    const mgr = new ProviderManager({ baseDir: dir, agyBinary: null, claudeBinary: fakeClaude, mockMode: true });
+    mgr.select({ actionProvider: "claude", actionModel: "sonnet", actionEffort: "medium" });
+    const runner = new CliTaskRunner(mgr);
+    try {
+      const reply = await runner.runTextPrompt(
+        mgr.getSelection(),
+        "사용자 발화 이력",
+        new AbortController().signal,
+      );
+      expect(reply).toContain("stdin: 사용자 발화 이력");
+      expect(reply).not.toContain("CLAUDE.md loaded");
+      const args = reply!.split("\n").find((line) => line.startsWith("args: "))!;
+      expect(args).not.toContain("사용자 발화 이력");
+      expect(args).toContain("--strict-mcp-config --system-prompt");
+      expect(args).toContain("--effort low");
+    } finally {
+      runner.dispose();
+    }
+  });
 });
 
 function writeAgedFile(filePath: string, sizeBytes: number, mtimeSec: number): void {
