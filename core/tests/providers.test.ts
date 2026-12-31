@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BudgetTracker } from "../src/budget.ts";
@@ -830,7 +830,8 @@ describe("enabledProviders persistence & fallback", () => {
     expect(existsSync(join(dir, ".gemini/config/mcp_config.json"))).toBe(true);
     expect(existsSync(join(dir, ".claude/mcp_config.json"))).toBe(true);
     expect(existsSync(join(dir, "workspace/AGENTS.md"))).toBe(true);
-    expect(existsSync(join(dir, "workspace/CLAUDE.md"))).toBe(true);
+    expect(existsSync(join(dir, "workspace/CLAUDE.md"))).toBe(false);
+    expect(readdirSync(join(dir, "claude-workspace"))).toEqual([]);
   });
 
   test("getClaudeEnv preserves real macOS HOME while isolating CLAUDE_CONFIG_DIR", () => {

@@ -375,7 +375,8 @@ export class ProviderManager {
     this.claudeHome = this.claudeConfigDir;
     this.workspaceDir = join(this.baseDir, "workspace");
     this.agyWorkspace = this.workspaceDir;
-    this.claudeWorkspace = this.workspaceDir;
+    // Claude Code loads CLAUDE.md or AGENTS.md from its folder on top of --system-prompt, so it must not share agy's.
+    this.claudeWorkspace = join(this.baseDir, "claude-workspace");
     this.claudeMcpConfigPath = join(this.claudeConfigDir, "mcp_config.json");
     this.settingsFilePath = join(this.baseDir, "provider-settings.json");
     this.mockMode = Boolean(options?.mockMode);
@@ -661,6 +662,7 @@ export class ProviderManager {
     mkdirSync(agyConfigDir, { recursive: true, mode: 0o700 });
     mkdirSync(this.claudeConfigDir, { recursive: true, mode: 0o700 });
     mkdirSync(this.workspaceDir, { recursive: true });
+    mkdirSync(this.claudeWorkspace, { recursive: true });
     for (const dir of [this.baseDir, this.agyHome, this.claudeConfigDir]) {
       try {
         chmodSync(dir, 0o700);
@@ -719,7 +721,6 @@ export class ProviderManager {
     }
 
     writeFileSync(join(this.workspaceDir, "AGENTS.md"), SOFTDIVE_ACP_DIRECT_SYSTEM_PROMPT + "\n", "utf8");
-    writeFileSync(join(this.workspaceDir, "CLAUDE.md"), SOFTDIVE_CLI_SYSTEM_PROMPT + "\n", "utf8");
   }
 
   public invalidateAuthCache(provider?: "antigravity" | "claude"): void {
@@ -1042,10 +1043,10 @@ export class ProviderManager {
       return { started: false, message: "Claude CLI(claude)가 설치되어 있지 않습니다." };
     }
     mkdirSync(this.claudeConfigDir, { recursive: true });
-    mkdirSync(this.workspaceDir, { recursive: true });
+    mkdirSync(this.claudeWorkspace, { recursive: true });
     const proc = Bun.spawn([claude, "auth", "login", "--claudeai"], {
       env: this.getClaudeEnv(),
-      cwd: this.workspaceDir,
+      cwd: this.claudeWorkspace,
       stdout: "ignore",
       stderr: "ignore",
     });
@@ -1585,7 +1586,7 @@ export class CliTaskRunner {
       ],
       {
         env: this.manager.getClaudeEnv(),
-        cwd: this.manager.workspaceDir,
+        cwd: this.manager.claudeWorkspace,
         stdin: "pipe",
         stdout: "pipe",
         stderr: "pipe",
@@ -1885,7 +1886,7 @@ export class CliTaskRunner {
       const claude = this.manager.getClaudeBinary();
       if (!claude) return null;
       mkdirSync(this.manager.claudeConfigDir, { recursive: true });
-      mkdirSync(this.manager.workspaceDir, { recursive: true });
+      mkdirSync(this.manager.claudeWorkspace, { recursive: true });
       const invocation = resolveCliModelInvocation("claude", selection.actionModel, "low");
       const proc = Bun.spawn(
         [
@@ -1904,7 +1905,7 @@ export class CliTaskRunner {
         ],
         {
           env: this.manager.getClaudeEnv(),
-          cwd: this.manager.workspaceDir,
+          cwd: this.manager.claudeWorkspace,
           stdin: "ignore",
           stdout: "pipe",
           stderr: "ignore",
