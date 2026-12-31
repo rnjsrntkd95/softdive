@@ -754,18 +754,67 @@
       flex-direction: column;
     }
 
+    .caption-pill:not(.is-result).is-multiline {
+      max-width: 428px;
+      padding: 11px 15px;
+      border-radius: 16px;
+      text-align: left;
+    }
+
+    .caption-pill:not(.is-result).is-multiline .caption-main {
+      align-items: flex-start;
+    }
+
+    .caption-pill:not(.is-result).is-multiline .caption-dot {
+      margin-top: 6px;
+    }
+
     .caption-pill:not(.is-result) .caption-text {
-      display: -webkit-box;
-      -webkit-line-clamp: 2;
-      -webkit-box-orient: vertical;
-      overflow: hidden;
-      max-height: 36px;
+      display: block;
+      -webkit-line-clamp: unset;
+      max-height: 132px;
+      overflow-y: auto;
+      overscroll-behavior: contain;
     }
 
     .caption-text {
-      line-height: 1.42;
+      line-height: 1.46;
+      white-space: pre-line;
       word-break: keep-all;
       overflow-wrap: break-word;
+    }
+
+    .caption-text::-webkit-scrollbar,
+    .approval-reason::-webkit-scrollbar {
+      width: 4px;
+    }
+
+    .caption-text::-webkit-scrollbar-track,
+    .approval-reason::-webkit-scrollbar-track {
+      background: transparent;
+    }
+
+    .caption-text::-webkit-scrollbar-thumb,
+    .approval-reason::-webkit-scrollbar-thumb {
+      background: rgba(15, 23, 42, 0.16);
+      border-radius: 9999px;
+    }
+
+    .caption-text::-webkit-scrollbar-thumb:hover,
+    .approval-reason::-webkit-scrollbar-thumb:hover {
+      background: rgba(15, 23, 42, 0.28);
+    }
+
+    @media (prefers-color-scheme: dark) {
+      .caption-text::-webkit-scrollbar-thumb,
+      .approval-reason::-webkit-scrollbar-thumb {
+        background: rgba(241, 245, 249, 0.22);
+      }
+
+      .caption-text::-webkit-scrollbar-thumb:hover,
+      .approval-reason::-webkit-scrollbar-thumb:hover {
+        background: rgba(241, 245, 249, 0.36);
+      }
     }
 
     html[lang="ko"] .caption-text {
@@ -798,8 +847,8 @@
       -webkit-user-select: text;
     }
 
-    .caption-pill.is-result .caption-text.is-scrollable {
-      padding-right: 6px;
+    .caption-text.is-scrollable {
+      padding-right: 10px;
     }
 
     .caption-text.has-scroll-bottom,
@@ -1363,14 +1412,20 @@
           }
           captionPill.classList.toggle("is-multiline", lastResultWasMultiline);
         } else {
-          captionPill.classList.remove("is-multiline", "is-done", "is-error", "is-stopped");
+          captionPill.classList.remove("is-done", "is-error", "is-stopped");
           captionPill.removeAttribute("role");
           captionPill.removeAttribute("aria-label");
           captionPill.setAttribute("inert", "");
-          captionText.classList.remove("is-scrollable", "has-scroll-bottom");
+          captionPill.classList.remove("is-multiline");
+          var nonResLineHeight = parseFloat(getComputedStyle(captionText).lineHeight) || 18;
+          var nonResIsMulti = clean.indexOf("\n") !== -1 || captionText.scrollHeight > nonResLineHeight * 1.45;
+          captionPill.classList.toggle("is-multiline", nonResIsMulti);
           captionText.scrollTop = 0;
           lastMeasuredResultText = null;
           lastResultWasMultiline = false;
+          requestAnimationFrame(function () {
+            syncScrollAffordance(captionText);
+          });
         }
 
         captionPill.classList.add("visible");

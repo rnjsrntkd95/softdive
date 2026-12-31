@@ -92,7 +92,7 @@ function describeMcpActionCaption(
 ): string {
   const cleanIntent = (intent ?? "").trim();
   if (cleanIntent && !RAW_ACTION_NAMES.has(cleanIntent)) {
-    return truncateInline(cleanIntent, 44);
+    return cleanIntent;
   }
   const en = lang === "en";
   switch (action) {
@@ -2575,7 +2575,7 @@ export class TaskSession {
       "running",
       primaryLabel,
       0,
-      prompt.trim() ? truncateInline(prompt, 44) : this.t("Starting task", "작업 시작"),
+      prompt.trim() || this.t("Starting task", "작업 시작"),
     );
     this.onTaskEvent?.({ type: "started", taskId, summary: prompt });
 
@@ -3591,7 +3591,7 @@ export class TaskSession {
       }
       if (this.pendingSteering.length > 0) break;
       this.emitRunningStatus(
-        act.intent?.trim() ? truncateInline(act.intent.trim(), 44) : this.t("Acting on UI element", "요소 조작 중"),
+        act.intent?.trim() || this.t("Acting on UI element", "요소 조작 중"),
       );
       if (i > 0 && SCREEN_CHANGING_OPS.has(actions[i - 1]!.op)) {
         await this.waitSettle(Math.min(80, this.postActionSettleMs));
