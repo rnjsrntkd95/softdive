@@ -2636,9 +2636,39 @@ export class TaskSession {
     };
     this.cliMcpState = mcpState;
 
+    const primaryLabel = `${selection.actionProvider}:${selection.actionModel}:${selection.actionEffort}`;
+    const directMemory = this.memoryManager?.tryHandleDirectMemoryCommand(
+      prompt,
+      this.getUiLanguage(),
+    );
+    if (directMemory?.handled) {
+      this.send({ type: "overlay_clear" });
+      this.send({
+        type: "task_finished",
+        taskId,
+        status: "completed",
+        summary: directMemory.summary,
+        steps: 1,
+        estimatedUsd: 0,
+      });
+      this.emitStatus("idle", primaryLabel, 1, this.t("Ready", "준비 완료"));
+      this.onTaskEvent?.({
+        type: "finished",
+        taskId,
+        summary: directMemory.summary,
+      });
+      if (this.activeTaskId === taskId) {
+        this.activeTaskId = null;
+        this.activePrompt = null;
+        this.pendingSteering = [];
+        this.cliMcpState = null;
+        this.externalAbortController = null;
+      }
+      return;
+    }
+
     const recentContext = this.formatRecentTasksForCli();
     this.keepAwake?.acquire(`task:${taskId}`);
-    const primaryLabel = `${selection.actionProvider}:${selection.actionModel}:${selection.actionEffort}`;
     this.emitStatus(
       "running",
       primaryLabel,
@@ -2982,7 +3012,6 @@ export class TaskSession {
       void this.memoryManager?.learnFromInteraction({
         prompt,
         steers: appliedSteers,
-        summary: completed.summary,
       });
       if (!mcpState.hasAnnotations) {
         this.send({ type: "overlay_clear" });

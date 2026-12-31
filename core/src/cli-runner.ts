@@ -1870,6 +1870,82 @@ export class CliTaskRunner {
     }
   }
 
+  public async runTextPrompt(
+    selection: ProviderSelection,
+    prompt: string,
+    signal: AbortSignal,
+  ): Promise<string | null> {
+    if (this.disposed || signal.aborted) {
+      return null;
+    }
+
+    if (selection.actionProvider === "claude") {
+      const claude = this.manager.getClaudeBinary();
+      if (!claude) return null;
+      mkdirSync(this.manager.claudeConfigDir, { recursive: true });
+      mkdirSync(this.manager.workspaceDir, { recursive: true });
+      const invocation = resolveCliModelInvocation("claude", selection.actionModel, "low");
+      const proc = Bun.spawn(
+        [
+          claude,
+          "-p",
+          "--output-format",
+          "text",
+          "--tools",
+          "",
+          "--no-session-persistence",
+          "--effort",
+          invocation.effortArg ?? "low",
+          "--model",
+          invocation.modelArg,
+          prompt,
+        ],
+        {
+          env: this.manager.getClaudeEnv(),
+          cwd: this.manager.workspaceDir,
+          stdin: "ignore",
+          stdout: "pipe",
+          stderr: "ignore",
+        },
+      );
+      const onAbort = () => {
+        try {
+          proc.kill("SIGTERM");
+        } catch {}
+      };
+      signal.addEventListener("abort", onAbort, { once: true });
+      try {
+        const text = await new Response(proc.stdout).text();
+        const code = await proc.exited;
+        if (signal.aborted || code !== 0) return null;
+        return text.trim() || null;
+      } catch {
+        return null;
+      } finally {
+        signal.removeEventListener("abort", onAbort);
+      }
+    }
+
+    // Antigravity (agy) via existing ACP client with low effort
+    if (!this.manager.getAgyBinary()) return null;
+    mkdirSync(this.manager.agyWorkspace, { recursive: true });
+    const invocation = resolveCliModelInvocation("antigravity", selection.actionModel, "low");
+    try {
+      const session = await this.acpClient.startSession({
+        modelId: invocation.modelArg,
+        signal,
+      });
+      try {
+        const text = await session.sendTurn({ text: prompt }, signal);
+        return text.trim() || null;
+      } finally {
+        session.close();
+      }
+    } catch {
+      return null;
+    }
+  }
+
   public dispose(): void {
     this.disposed = true;
     this.acpClient.dispose();

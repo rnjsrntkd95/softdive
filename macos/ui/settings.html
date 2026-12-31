@@ -1963,6 +1963,9 @@
           tMemoryOn: "기억 관리 켜짐",
           tMemoryOff: "기억 관리 꺼짐",
           tMemorySaved: "기억이 저장됨",
+          tMemorySavedFiltered: "보안 필터로 일부 제외 후 저장됨",
+          tMemoryBlockedAll: "민감한 정보·안전 규칙으로 저장되지 않음",
+          tMemorySavedTruncated: "최대 한도 초과 항목 제외 후 저장됨",
           tMemoryCleared: "기억이 초기화됨",
           launchLoginLabel: "로그인 시 자동 실행",
           launchLoginSub: "Mac 로그인 시 메뉴바에서 조용히 시작",
@@ -2151,6 +2154,9 @@
           tMemoryOn: "Memory enabled",
           tMemoryOff: "Memory disabled",
           tMemorySaved: "Memory saved",
+          tMemorySavedFiltered: "Saved (some sensitive items excluded)",
+          tMemoryBlockedAll: "Not saved due to safety filter",
+          tMemorySavedTruncated: "Saved (items over limit trimmed)",
           tMemoryCleared: "Memory cleared",
           launchLoginLabel: "Launch at login",
           launchLoginSub: "Start quietly in menu bar when you log in",
@@ -2468,7 +2474,7 @@
         var expandedBtns = document.querySelectorAll('[aria-expanded="true"]');
         for (var j = 0; j < expandedBtns.length; j++) {
           var ctrlId = expandedBtns[j].getAttribute("aria-controls");
-          if (ctrlId && ctrlId !== "keyDrawer" && ctrlId !== "permRows") {
+          if (ctrlId && ctrlId !== "keyDrawer" && ctrlId !== "permRows" && ctrlId !== "memoryDrawer") {
             expandedBtns[j].setAttribute("aria-expanded", "false");
           }
         }
@@ -3804,7 +3810,17 @@
             if (!data || !data.ok) throw new Error("save");
             area.value = data.content || "";
             updateMemoryCharCount();
-            showToast(tr("tMemorySaved"));
+            var filtered = Number(data.filteredCount) || 0;
+            var truncated = Number(data.truncatedCount) || 0;
+            if (filtered > 0 && (Number(data.count) || 0) === 0) {
+              showToast(tr("tMemoryBlockedAll"));
+            } else if (filtered > 0) {
+              showToast(tr("tMemorySavedFiltered"));
+            } else if (truncated > 0) {
+              showToast(tr("tMemorySavedTruncated"));
+            } else {
+              showToast(tr("tMemorySaved"));
+            }
           })
           .catch(function () {
             showToast(tr("tSaveFail"));

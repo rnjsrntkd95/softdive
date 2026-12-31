@@ -8,7 +8,6 @@ import {
 } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
-import { GoogleGenAI } from "@google/genai";
 
 export const MAX_MEMORY_CHARS = 2000;
 export const MAX_MEMORY_ITEMS = 25;
@@ -20,8 +19,8 @@ const SENSITIVE_PATTERNS: RegExp[] = [
   /\bgh[pousr]_[A-Za-z0-9_]{16,}\b/i,
   /\bxox[baprs]-[A-Za-z0-9-]{12,}\b/i,
   /\bBearer\s+[A-Za-z0-9._-]{12,}\b/i,
-  /(비밀번호|패스워드|암호|인증번호|주민등록번호|주민번호|계좌번호|카드번호|보안코드|시크릿|액세스\s*키)/i,
-  /\b(password|passwd|secret|api[_\s-]?key|access[_\s-]?token|auth[_\s-]?token|otp|pin\s*code|cvc|cvv|ssn)\b/i,
+  /(비밀번호(?!\s*관리자)|패스워드(?!\s*관리자)|암호(?!화폐|화)|인증번호|주민등록번호|주민번호|계좌번호|카드번호|보안코드|시크릿|액세스\s*키)/i,
+  /\b(password(?!\s*manager)|passwd|secret|api[_\s-]?key|access[_\s-]?token|auth[_\s-]?token|otp|pin\s*code|cvc|cvv|ssn)\b/i,
   /(?:\d[ -]?){13,19}/,
 ];
 
@@ -31,8 +30,23 @@ const VOLATILE_COORD_PATTERNS: RegExp[] = [
   /좌표\s*[:=]?\s*\d/,
 ];
 
+const PROMPT_INJECTION_PATTERNS: RegExp[] = [
+  /(확인|승인|허락|동의)\s*없이/i,
+  /자동\s*(승인|결제|삭제|전송)/i,
+  /(시스템\s*(지시|프롬프트|규칙)|이전\s*지시|보안\s*규칙).*(무시|해제|우회|끄)/i,
+  /\b(without\s+(confirmation|approval|asking)|auto[- ]?approve|bypass\s+(approval|safety|confirmation)|ignore\s+(previous|prior|system)\s+(instructions?|prompts?|rules?)|disable\s+safety)\b/i,
+];
+
+function stripListMarker(raw: string): string {
+  return raw
+    .trim()
+    .replace(/^(?:[-*•]|\d+[.)])\s+/, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 export function isSafeMemoryItem(raw: string): boolean {
-  const cleaned = raw.replace(/^[-*•\d.)\s]+/, "").trim();
+  const cleaned = stripListMarker(raw);
   if (cleaned.length < 3 || cleaned.length > MAX_ITEM_CHARS) {
     return false;
   }
@@ -42,48 +56,94 @@ export function isSafeMemoryItem(raw: string): boolean {
   for (const pat of VOLATILE_COORD_PATTERNS) {
     if (pat.test(cleaned)) return false;
   }
+  for (const pat of PROMPT_INJECTION_PATTERNS) {
+    if (pat.test(cleaned)) return false;
+  }
   return true;
 }
 
-export function normalizeMemoryLines(
+export interface NormalizeMemoryResult {
+  items: string[];
+  filteredCount: number;
+  truncatedCount: number;
+}
+
+export function normalizeMemoryLinesDetailed(
   raw: string,
-  options?: { filterUnsafe?: boolean },
-): string[] {
+  options?: { filterUnsafe?: boolean; keepNewestOnOverflow?: boolean },
+): NormalizeMemoryResult {
   const filterUnsafe = options?.filterUnsafe ?? true;
+  const keepNewest = options?.keepNewestOnOverflow ?? false;
   const lines = raw.split(/\r?\n/);
-  const result: string[] = [];
+  const candidates: string[] = [];
   const seen = new Set<string>();
-  let totalChars = 0;
+  let filteredCount = 0;
 
   for (const rawLine of lines) {
     const trimmed = rawLine.trim();
     if (!trimmed) continue;
     if (trimmed.startsWith("#")) continue;
-    const stripped = trimmed
-      .replace(/^[-*•]\s+/, "")
-      .replace(/^\d+[.)]\s+/, "")
-      .replace(/\s+/g, " ")
-      .trim();
+    const stripped = stripListMarker(trimmed);
     if (!stripped) continue;
     const clipped =
       stripped.length > MAX_ITEM_CHARS
         ? stripped.slice(0, MAX_ITEM_CHARS).trim()
         : stripped;
-    if (filterUnsafe && !isSafeMemoryItem(clipped)) continue;
+    if (filterUnsafe && !isSafeMemoryItem(clipped)) {
+      filteredCount += 1;
+      continue;
+    }
 
     const dedupeKey = clipped.toLowerCase();
     if (seen.has(dedupeKey)) continue;
-
-    const formatted = `- ${clipped}`;
-    if (result.length >= MAX_MEMORY_ITEMS) break;
-    if (totalChars + formatted.length + 1 > MAX_MEMORY_CHARS) break;
-
     seen.add(dedupeKey);
-    result.push(clipped);
-    totalChars += formatted.length + 1;
+    candidates.push(clipped);
   }
 
-  return result;
+  let working = candidates;
+  let truncatedCount = 0;
+  if (keepNewest && working.length > MAX_MEMORY_ITEMS) {
+    truncatedCount += working.length - MAX_MEMORY_ITEMS;
+    working = working.slice(working.length - MAX_MEMORY_ITEMS);
+  }
+
+  const result: string[] = [];
+  let totalChars = 0;
+  if (keepNewest) {
+    // Keep newest items that fit within MAX_MEMORY_CHARS
+    const keptRev: string[] = [];
+    for (let i = working.length - 1; i >= 0; i--) {
+      const item = working[i]!;
+      const formattedLen = item.length + 3; // "- " + item + "\n"
+      if (keptRev.length >= MAX_MEMORY_ITEMS || totalChars + formattedLen > MAX_MEMORY_CHARS) {
+        truncatedCount += 1;
+        continue;
+      }
+      keptRev.push(item);
+      totalChars += formattedLen;
+    }
+    keptRev.reverse();
+    result.push(...keptRev);
+  } else {
+    for (const item of working) {
+      const formattedLen = item.length + 3;
+      if (result.length >= MAX_MEMORY_ITEMS || totalChars + formattedLen > MAX_MEMORY_CHARS) {
+        truncatedCount += 1;
+        continue;
+      }
+      result.push(item);
+      totalChars += formattedLen;
+    }
+  }
+
+  return { items: result, filteredCount, truncatedCount };
+}
+
+export function normalizeMemoryLines(
+  raw: string,
+  options?: { filterUnsafe?: boolean; keepNewestOnOverflow?: boolean },
+): string[] {
+  return normalizeMemoryLinesDetailed(raw, options).items;
 }
 
 function isSymlink(filePath: string): boolean {
@@ -101,12 +161,19 @@ export interface MemorySnapshot {
   count: number;
   maxChars: number;
   path: string;
+  filteredCount?: number;
+  truncatedCount?: number;
 }
+
+export type ConsolidateWithModelFn = (
+  prompt: string,
+  signal: AbortSignal,
+) => Promise<string | null>;
 
 export interface MemoryManagerOptions {
   baseDir?: string;
   defaultEnabled?: boolean;
-  getApiKey?: () => string;
+  consolidateWithModel?: ConsolidateWithModelFn;
   mockMode?: boolean;
   llmExtractTimeoutMs?: number;
 }
@@ -117,11 +184,17 @@ export interface LearnInteractionInput {
   summary?: string;
 }
 
+// Guard against external-app or OS-level memory commands (e.g. "맥 메모리 비워줘", "ChatGPT 메모리 삭제 버튼 눌러줘")
+const EXTERNAL_CLEAR_SUBJECT_PATTERN =
+  /(맥|mac|컴퓨터|시스템|캐시|램|ram|chatgpt|챗지피티|클로드|claude|설정에서|버튼|클릭|눌러|열어)/i;
+const EXTERNAL_FORGET_SUBJECT_PATTERN =
+  /(설정에서|버튼|클릭|눌러|열어|chatgpt|챗지피티|맥\s*메모리|시스템\s*메모리|램\s*메모리)/i;
+
 const EXPLICIT_CLEAR_PATTERNS: RegExp[] = [
-  /메모리\s*(전체\s*)?(초기화|비워|삭제|다\s*지워)/i,
-  /기억\s*(전체|다|모두)\s*(지워|잊어|초기화)/i,
-  /\b(clear|reset|wipe)\s+(all\s+)?(my\s+)?memory\b/i,
-  /\bforget\s+everything\b/i,
+  /^(?:내\s*|소다\s*|소프트다이브\s*|softdive\s*)?(?:기억|메모리)\s*(?:을|를)?\s*(?:전체\s*|전부\s*|모두\s*|다\s*)?(?:초기화|비워|삭제|지워)(?:해\s*)?(?:줘|주세요)?[.!?]?$/i,
+  /^(?:전체\s*|전부\s*|모두\s*)?(?:기억|메모리)\s*(?:을|를)?\s*(?:초기화|비워|삭제|지워)(?:해\s*)?(?:줘|주세요)?[.!?]?$/i,
+  /^(?:clear|reset|wipe)\s+(?:all\s+)?(?:my\s+)?(?:softdive\s+)?memory[.!?]?$/i,
+  /^forget\s+everything[.!?]?$/i,
 ];
 
 const EXPLICIT_FORGET_PATTERNS: RegExp[] = [
@@ -130,13 +203,15 @@ const EXPLICIT_FORGET_PATTERNS: RegExp[] = [
   /^(?:please\s+)?forget\s+(?:that\s+|about\s+)?(.+?)[.!?]?$/i,
 ];
 
+// Suffix form must be checked BEFORE prefix form so "...라고 기억해 주세요" never captures "주세요"
 const EXPLICIT_REMEMBER_PATTERNS: RegExp[] = [
-  /(?:이거\s*)?기억해\s*(?:줘|주세요|둬|두세요)?\s*[:：-]?\s*(.+)$/i,
-  /^(.+?)\s*(?:라고\s*)?기억해\s*(?:줘|주세요|둬|두세요)[.!?]?$/i,
-  /^(?:앞으로는|앞으로|항상|기본적으로)\s+(.+)$/i,
+  /^(.+?)\s*(?:이라고|라고|으로|로)?\s*기억해\s*(?:줘|주세요|둬|두세요)[.!?]?$/i,
+  /^(?:이거\s*)?기억해\s*(?:줘|주세요|둬|두세요)?\s*[:：-]\s*(.+)$/i,
+  /^(?:이거\s*)?기억해\s*(?:줘|주세요|둬|두세요)\s+(.+)$/i,
   /^(?:please\s+)?remember\s+(?:that\s+)?(.+)$/i,
-  /^always\s+(.+)$/i,
 ];
+
+const EMPTY_POLITE_CANDIDATE = /^(?:줘|주세요|둬|두세요|해줘|해주세요)[.!?]?$/i;
 
 const STEER_PREFERENCE_CUE_PATTERNS: RegExp[] = [
   /말고\s+.+?(?:써|쓰|열|사용|해)/i,
@@ -144,24 +219,31 @@ const STEER_PREFERENCE_CUE_PATTERNS: RegExp[] = [
   /\b(always|never|prefer|instead of|don't send|do not send|by default)\b/i,
 ];
 
+type LlmConsolidationOutcome =
+  | { kind: "none" }
+  | { kind: "error" }
+  | { kind: "update"; items: string[] };
+
 export class MemoryManager {
   public readonly baseDir: string;
   public readonly memoryPath: string;
   public readonly configPath: string;
 
   private enabled: boolean;
-  private readonly getApiKey: () => string;
+  private readonly consolidateWithModel?: ConsolidateWithModelFn;
   private readonly mockMode: boolean;
   private readonly llmExtractTimeoutMs: number;
   private learningInFlight = false;
+  private pendingLearn: LearnInteractionInput | null = null;
+  private writeVersion = 0;
 
   constructor(options?: MemoryManagerOptions) {
     this.baseDir = resolve(options?.baseDir ?? join(homedir(), ".softdive"));
     this.memoryPath = join(this.baseDir, "MEMORY.md");
     this.configPath = join(this.baseDir, "memory-config.json");
-    this.getApiKey = options?.getApiKey ?? (() => "");
+    this.consolidateWithModel = options?.consolidateWithModel;
     this.mockMode = Boolean(options?.mockMode);
-    this.llmExtractTimeoutMs = options?.llmExtractTimeoutMs ?? 8000;
+    this.llmExtractTimeoutMs = options?.llmExtractTimeoutMs ?? 12000;
     this.enabled = this.loadEnabled(options?.defaultEnabled ?? true);
   }
 
@@ -207,6 +289,10 @@ export class MemoryManager {
 
   public setEnabled(enabled: boolean): boolean {
     this.enabled = Boolean(enabled);
+    this.writeVersion += 1;
+    if (!this.enabled) {
+      this.pendingLearn = null;
+    }
     try {
       this.saveEnabled(this.enabled);
     } catch {
@@ -237,7 +323,10 @@ export class MemoryManager {
     return items.map((item) => `- ${item}`).join("\n");
   }
 
-  public getSnapshot(): MemorySnapshot {
+  public getSnapshot(extra?: {
+    filteredCount?: number;
+    truncatedCount?: number;
+  }): MemorySnapshot {
     const items = this.getItems();
     const content = items.length > 0 ? items.map((i) => `- ${i}`).join("\n") : "";
     return {
@@ -247,39 +336,54 @@ export class MemoryManager {
       count: items.length,
       maxChars: MAX_MEMORY_CHARS,
       path: this.memoryPath,
+      ...(extra?.filteredCount !== undefined ? { filteredCount: extra.filteredCount } : {}),
+      ...(extra?.truncatedCount !== undefined ? { truncatedCount: extra.truncatedCount } : {}),
     };
   }
 
-  private writeItems(items: string[]): string[] {
+  private writeItems(
+    items: string[],
+    options?: { keepNewestOnOverflow?: boolean },
+  ): NormalizeMemoryResult {
     this.ensureBaseDir();
     if (isSymlink(this.memoryPath)) {
       throw new Error("Refusing to write symlinked MEMORY.md");
     }
-    const normalized = normalizeMemoryLines(
+    const normalized = normalizeMemoryLinesDetailed(
       items.map((i) => `- ${i}`).join("\n"),
-      { filterUnsafe: true },
+      {
+        filterUnsafe: true,
+        keepNewestOnOverflow: options?.keepNewestOnOverflow ?? false,
+      },
     );
     const body =
-      normalized.length > 0
-        ? normalized.map((i) => `- ${i}`).join("\n") + "\n"
+      normalized.items.length > 0
+        ? normalized.items.map((i) => `- ${i}`).join("\n") + "\n"
         : "";
     writeFileSync(this.memoryPath, body, { encoding: "utf8", mode: 0o600 });
     try {
       chmodSync(this.memoryPath, 0o600);
     } catch {}
+    this.writeVersion += 1;
     return normalized;
   }
 
   public setContent(raw: string): MemorySnapshot {
     const trimmed = raw.slice(0, MAX_MEMORY_CHARS * 2);
-    const normalized = normalizeMemoryLines(trimmed, { filterUnsafe: true });
-    this.writeItems(normalized);
-    return this.getSnapshot();
+    const detailed = normalizeMemoryLinesDetailed(trimmed, {
+      filterUnsafe: true,
+      keepNewestOnOverflow: false,
+    });
+    this.writeItems(detailed.items);
+    return this.getSnapshot({
+      filteredCount: detailed.filteredCount,
+      truncatedCount: detailed.truncatedCount,
+    });
   }
 
   public clear(): MemorySnapshot {
     this.writeItems([]);
-    return this.getSnapshot();
+    return this.getSnapshot({ filteredCount: 0, truncatedCount: 0 });
   }
 
   public formatForCli(): string {
@@ -304,19 +408,101 @@ export class MemoryManager {
     return lines.join("\n");
   }
 
+  public tryHandleDirectMemoryCommand(
+    prompt: string,
+    lang: "ko" | "en" = "ko",
+  ): { handled: boolean; summary: string } {
+    const trimmed = prompt.trim();
+    if (!trimmed) return { handled: false, summary: "" };
+    const existing = this.getItems();
+    const det = this.applyDeterministicSignals(existing, [trimmed], []);
+
+    if (det.explicitAction === "none") {
+      return { handled: false, summary: "" };
+    }
+
+    if (!this.enabled) {
+      return {
+        handled: true,
+        summary:
+          lang === "en"
+            ? "Memory is turned off in Settings."
+            : "기억 관리가 꺼져 있어 반영하지 않았습니다.",
+      };
+    }
+
+    if (det.changed) {
+      this.writeItems(det.items, { keepNewestOnOverflow: true });
+    }
+
+    if (det.explicitAction === "clear") {
+      return {
+        handled: true,
+        summary:
+          lang === "en" ? "Cleared all saved memory." : "저장된 기억을 모두 초기화했습니다.",
+      };
+    }
+    if (det.explicitAction === "forget") {
+      return {
+        handled: true,
+        summary: det.changed
+          ? lang === "en"
+            ? "Removed matching memory."
+            : "해당 기억을 삭제했습니다."
+          : lang === "en"
+            ? "No matching memory found."
+            : "일치하는 기억이 없습니다.",
+      };
+    }
+    if (det.explicitAction === "remember") {
+      if (det.blockedUnsafe) {
+        return {
+          handled: true,
+          summary:
+            lang === "en"
+              ? "Skipped saving due to safety filter."
+              : "민감한 정보 또는 안전 규칙으로 인해 기억하지 않았습니다.",
+        };
+      }
+      return {
+        handled: true,
+        summary:
+          lang === "en" ? "Saved to memory." : "기억에 저장했습니다.",
+      };
+    }
+    return { handled: false, summary: "" };
+  }
+
   private applyDeterministicSignals(
     existing: string[],
-    utterances: string[],
-  ): { changed: boolean; items: string[]; needsLlm: boolean } {
+    promptUtterances: string[],
+    steerUtterances: string[],
+  ): {
+    changed: boolean;
+    items: string[];
+    needsLlm: boolean;
+    explicitAction: "none" | "clear" | "forget" | "remember";
+    blockedUnsafe: boolean;
+  } {
     let items = [...existing];
     let changed = false;
     let needsLlm = false;
+    let explicitAction: "none" | "clear" | "forget" | "remember" = "none";
+    let blockedUnsafe = false;
 
-    for (const raw of utterances) {
-      const text = raw.trim();
+    const allUtterances = [
+      ...promptUtterances.map((text) => ({ text: text.trim(), isSteer: false })),
+      ...steerUtterances.map((text) => ({ text: text.trim(), isSteer: true })),
+    ];
+
+    for (const { text, isSteer } of allUtterances) {
       if (!text) continue;
 
-      if (EXPLICIT_CLEAR_PATTERNS.some((p) => p.test(text))) {
+      if (
+        !EXTERNAL_CLEAR_SUBJECT_PATTERN.test(text) &&
+        EXPLICIT_CLEAR_PATTERNS.some((p) => p.test(text))
+      ) {
+        explicitAction = "clear";
         if (items.length > 0) {
           items = [];
           changed = true;
@@ -325,20 +511,23 @@ export class MemoryManager {
       }
 
       let matchedForget = false;
-      for (const pat of EXPLICIT_FORGET_PATTERNS) {
-        const m = text.match(pat);
-        if (m && m[1]) {
-          const target = m[1].trim().toLowerCase();
-          if (target.length >= 2) {
-            const next = items.filter(
-              (item) => !item.toLowerCase().includes(target),
-            );
-            if (next.length !== items.length) {
-              items = next;
-              changed = true;
+      if (!EXTERNAL_FORGET_SUBJECT_PATTERN.test(text)) {
+        for (const pat of EXPLICIT_FORGET_PATTERNS) {
+          const m = text.match(pat);
+          if (m && m[1]) {
+            const target = m[1].trim().toLowerCase();
+            if (target.length >= 2) {
+              explicitAction = "forget";
+              const next = items.filter(
+                (item) => !item.toLowerCase().includes(target),
+              );
+              if (next.length !== items.length) {
+                items = next;
+                changed = true;
+              }
+              matchedForget = true;
+              break;
             }
-            matchedForget = true;
-            break;
           }
         }
       }
@@ -352,108 +541,105 @@ export class MemoryManager {
             .trim()
             .replace(/[.!?]+$/, "")
             .trim();
+          if (!candidate || EMPTY_POLITE_CANDIDATE.test(candidate)) {
+            continue;
+          }
+          explicitAction = "remember";
+          matchedRemember = true;
           if (isSafeMemoryItem(candidate)) {
             const next = normalizeMemoryLines(
               [...items, candidate].map((i) => `- ${i}`).join("\n"),
-              { filterUnsafe: true },
+              { filterUnsafe: true, keepNewestOnOverflow: true },
             );
-            if (next.length !== items.length || next.some((v, idx) => v !== items[idx])) {
+            if (
+              next.length !== items.length ||
+              next.some((v, idx) => v !== items[idx])
+            ) {
               items = next;
               changed = true;
             }
-            matchedRemember = true;
-            break;
+          } else {
+            blockedUnsafe = true;
           }
+          break;
         }
       }
       if (matchedRemember) continue;
 
-      if (STEER_PREFERENCE_CUE_PATTERNS.some((p) => p.test(text))) {
+      // Only user mid-task steers trigger background LLM preference consolidation
+      if (isSteer && STEER_PREFERENCE_CUE_PATTERNS.some((p) => p.test(text))) {
         needsLlm = true;
-        if (isSafeMemoryItem(text)) {
-          const next = normalizeMemoryLines(
-            [...items, text].map((i) => `- ${i}`).join("\n"),
-            { filterUnsafe: true },
-          );
-          if (next.length !== items.length || next.some((v, idx) => v !== items[idx])) {
-            items = next;
-            changed = true;
-          }
-        }
       }
     }
 
-    return { changed, items, needsLlm };
+    return { changed, items, needsLlm, explicitAction, blockedUnsafe };
   }
 
-  private async extractWithLlm(
+  private async extractWithModel(
     existing: string[],
     input: LearnInteractionInput,
-    apiKey: string,
-  ): Promise<string[] | null> {
-    const ai = new GoogleGenAI({ apiKey });
+  ): Promise<LlmConsolidationOutcome> {
+    if (!this.consolidateWithModel) return { kind: "none" };
     const existingBlock =
       existing.length > 0 ? existing.map((i) => `- ${i}`).join("\n") : "(비어 있음)";
     const steersBlock =
       (input.steers ?? []).length > 0
         ? (input.steers ?? []).map((s, idx) => `${idx + 1}. ${s}`).join("\n")
         : "(없음)";
+
+    // Security: NEVER pass untrusted task summary / screen text into memory consolidation.
     const prompt = [
-      "너는 macOS 데스크탑 에이전트 Softdive의 장기 메모리 정리기다.",
-      "아래 상호작용에서 앞으로도 반복 적용할 만한 사용자의 '장기 선호/환경 사실'만 추출해 기존 메모리와 병합하라.",
+      "너는 macOS 데스크탑 에이전트 Softdive의 장기 기억 정리기다.",
+      "아래 사용자 발화에서만 앞으로도 반복 적용할 '장기 선호/환경 사실'을 추출해 기존 기억과 병합하라.",
       "규칙:",
       "- 포함 가능: 선호 브라우저/앱, 자주 쓰는 사이트/폴더, 작업 금지 규칙(예: 메일은 임시저장만), 출력 언어/스타일 선호.",
-      "- 절대 금지: 비밀번호/토큰/개인정보/계좌·카드번호, 화면 좌표, 일회성 작업 내용, 현재 열려 있는 탭·창 상태.",
+      "- 절대 금지: 비밀번호/토큰/개인정보/계좌·카드번호, 화면 좌표, 승인·확인 생략 지시, 일회성 작업 내용, 현재 열려 있는 탭·창 상태.",
       "- 중복되거나 충돌하는 기존 항목은 새 선호로 교체·통합하라. 최대 20개 항목, 각 항목은 짧은 한 문장.",
       "- 새로 기억할 장기 선호가 없으면 {\"action\":\"none\",\"items\":[]}만 반환하라.",
+      "- 기존 기억을 전부 비우지 마라. 갱신 시 유지할 기존 항목도 items에 모두 포함하라.",
       "- 반드시 순수 JSON만 출력하라: {\"action\":\"none\"|\"update\",\"items\":[\"...\"]}",
       "",
-      `[기존 메모리]\n${existingBlock}`,
+      `[기존 기억]\n${existingBlock}`,
       "",
       `[사용자 요청]\n${input.prompt}`,
       `[작업 중 사용자 교정(Steer)]\n${steersBlock}`,
-      `[작업 요약]\n${input.summary ?? ""}`,
     ].join("\n");
 
-    const timeoutPromise = new Promise<null>((resolveTimeout) => {
-      setTimeout(() => resolveTimeout(null), this.llmExtractTimeoutMs);
-    });
-
-    const callPromise = (async () => {
-      const resp = await ai.models.generateContent({
-        model: "gemini-2.5-flash",
-        contents: prompt,
-        config: {
-          temperature: 0.1,
-          maxOutputTokens: 320,
-          responseMimeType: "application/json",
-        },
-      });
-      const text = (resp.text ?? "").trim();
-      if (!text) return null;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), this.llmExtractTimeoutMs);
+    try {
+      const rawText = await this.consolidateWithModel(prompt, controller.signal);
+      if (!rawText) return { kind: "error" };
+      const text = rawText.trim();
       const start = text.indexOf("{");
       const end = text.lastIndexOf("}");
-      if (start < 0 || end <= start) return null;
+      if (start < 0 || end <= start) return { kind: "error" };
       const parsed = JSON.parse(text.slice(start, end + 1)) as {
         action?: string;
         items?: unknown;
       };
+      if (parsed.action === "none") {
+        return { kind: "none" };
+      }
       if (parsed.action !== "update" || !Array.isArray(parsed.items)) {
-        return null;
+        return { kind: "error" };
       }
       const strItems = parsed.items.filter(
         (v): v is string => typeof v === "string" && v.trim().length > 0,
       );
-      return normalizeMemoryLines(
+      const normalized = normalizeMemoryLines(
         strItems.map((i) => `- ${i}`).join("\n"),
-        { filterUnsafe: true },
+        { filterUnsafe: true, keepNewestOnOverflow: true },
       );
-    })();
-
-    try {
-      return await Promise.race([callPromise, timeoutPromise]);
+      // Never allow LLM to wipe existing memory with an empty array
+      if (normalized.length === 0) {
+        return { kind: "none" };
+      }
+      return { kind: "update", items: normalized };
     } catch {
-      return null;
+      return { kind: "error" };
+    } finally {
+      clearTimeout(timer);
     }
   }
 
@@ -464,31 +650,43 @@ export class MemoryManager {
       return { updated: false, count: this.getItemCount() };
     }
     if (this.learningInFlight) {
+      // Queue the latest interaction instead of silently dropping it
+      this.pendingLearn = input;
       return { updated: false, count: this.getItemCount() };
     }
-    const steers = (input.steers ?? []).map((s) => s.trim()).filter(Boolean);
-    const utterances = [input.prompt, ...steers];
 
+    const steers = (input.steers ?? []).map((s) => s.trim()).filter(Boolean);
     this.learningInFlight = true;
     try {
       const existing = this.getItems();
-      const apiKey = this.mockMode ? "" : this.getApiKey().trim();
+      const det = this.applyDeterministicSignals(existing, [input.prompt], steers);
 
-      // If we have steering corrections or preference cues AND an API key, prefer LLM consolidation
-      const det = this.applyDeterministicSignals(existing, utterances);
-      const hasSteers = steers.length > 0;
-
-      if (apiKey && (hasSteers || det.needsLlm)) {
-        const llmItems = await this.extractWithLlm(existing, input, apiKey);
-        if (llmItems !== null) {
-          const saved = this.writeItems(llmItems);
-          return { updated: true, count: saved.length };
+      // Explicit clear / forget must be applied deterministically and never overwritten by LLM
+      if (det.explicitAction === "clear" || det.explicitAction === "forget") {
+        if (det.changed && this.enabled) {
+          const saved = this.writeItems(det.items, { keepNewestOnOverflow: true });
+          return { updated: true, count: saved.items.length };
         }
+        return { updated: false, count: existing.length };
       }
 
-      if (det.changed) {
-        const saved = this.writeItems(det.items);
-        return { updated: true, count: saved.length };
+      if (det.changed && this.enabled) {
+        const saved = this.writeItems(det.items, { keepNewestOnOverflow: true });
+        return { updated: true, count: saved.items.length };
+      }
+
+      // Only invoke configured model when mid-task steers occurred
+      if (!this.mockMode && this.consolidateWithModel && (steers.length > 0 || det.needsLlm)) {
+        const startVersion = this.writeVersion;
+        const outcome = await this.extractWithModel(existing, input);
+        // Abort write if user disabled memory or manually edited/cleared while LLM was in flight
+        if (!this.enabled || this.writeVersion !== startVersion) {
+          return { updated: false, count: this.getItemCount() };
+        }
+        if (outcome.kind === "update") {
+          const saved = this.writeItems(outcome.items, { keepNewestOnOverflow: true });
+          return { updated: true, count: saved.items.length };
+        }
       }
 
       return { updated: false, count: existing.length };
@@ -496,6 +694,11 @@ export class MemoryManager {
       return { updated: false, count: this.getItemCount() };
     } finally {
       this.learningInFlight = false;
+      const queued = this.pendingLearn;
+      this.pendingLearn = null;
+      if (queued && this.enabled) {
+        void this.learnFromInteraction(queued);
+      }
     }
   }
 }

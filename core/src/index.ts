@@ -159,7 +159,8 @@ export function startSoftdiveServer(
   const memoryManager = new MemoryManager({
     baseDir: providerManager.baseDir,
     defaultEnabled: config.memoryEnabled,
-    getApiKey: () => config.liveApiKey || config.apiKey,
+    consolidateWithModel: (prompt, signal) =>
+      cliRunner.runTextPrompt(providerManager.getSelection(), prompt, signal),
     mockMode: config.mockMode,
   });
 
@@ -418,12 +419,13 @@ export function startSoftdiveServer(
           if (typeof body.enabled === "boolean") {
             memoryManager.setEnabled(body.enabled);
           }
+          let snap = memoryManager.getSnapshot();
           if (body.clear === true) {
-            memoryManager.clear();
+            snap = memoryManager.clear();
           } else if (typeof body.content === "string") {
-            memoryManager.setContent(body.content);
+            snap = memoryManager.setContent(body.content);
           }
-          return jsonResp({ ok: true, ...memoryManager.getSnapshot() });
+          return jsonResp({ ok: true, ...snap });
         } catch {
           return jsonResp({ ok: false, error: "memory_write_failed" }, { status: 500 });
         }

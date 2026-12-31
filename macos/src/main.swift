@@ -215,7 +215,7 @@ private enum LaunchAtLogin {
 
     private static func isTransientBundlePath(_ path: String) -> Bool {
         if !path.hasSuffix(".app") { return true }
-        let prefixes = ["/Volumes/", "/tmp/", "/private/tmp/", "/private/var/folders/"]
+        let prefixes = ["/Volumes/", "/tmp/", "/private/tmp/", "/var/folders/", "/private/var/folders/"]
         for p in prefixes {
             if path.hasPrefix(p) { return true }
         }
