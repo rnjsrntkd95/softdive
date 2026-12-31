@@ -390,6 +390,13 @@ describe("MCP bridge JSON-RPC protocol", () => {
     expect(domContent[0].text).toContain("DOM executed 1/1");
     expect(domContent[0].text).toContain("hello");
     expect(calls.length).toBe(3);
+
+    await handleMcpRequest(
+      { jsonrpc: "2.0", id: 13, method: "tools/call", params: { name: "browser_dom_act", arguments: { actions: [{ op: "click", ref: "@1", intent: "클릭" }] } } },
+      "http://127.0.0.1:4789",
+      fakeFetch,
+    );
+    expect(calls.at(-1)?.body.mode).not.toBe("snapshot");
   });
 
   test("marks a partly failed browser_dom_act in the text when its screenshot rules out isError", async () => {
@@ -2105,6 +2112,12 @@ describe("MCP draw_path and multi-monitor display support", () => {
       actions: undefined,
       risk: undefined,
       riskReason: undefined,
+    });
+
+    expect(parseAcpDirectTurn('{"dom":{"actions":[{"op":"click","ref":"@a1","intent":"클릭"}]}}')).toMatchObject({
+      kind: "dom",
+      mode: undefined,
+      actions: [{ op: "click", ref: "@a1", intent: "클릭" }],
     });
 
     expect(parseAcpDirectTurn('{"done":true,"summary":"완료"}')).toEqual({

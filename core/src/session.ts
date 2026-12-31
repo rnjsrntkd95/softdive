@@ -148,7 +148,7 @@ export type AcpDirectTurn =
     }
   | {
       kind: "dom";
-      mode: "snapshot" | "act";
+      mode?: "snapshot" | "act";
       actions?: DomAction[];
       risk?: string;
       riskReason?: string;
@@ -257,13 +257,9 @@ export function parseAcpDirectTurn(rawText: string): AcpDirectTurn {
 
   if (obj.dom && typeof obj.dom === "object") {
     const dom = obj.dom as Record<string, unknown>;
-    const mode =
-      dom.mode === "act" && Array.isArray(dom.actions) && dom.actions.length > 0
-        ? "act"
-        : "snapshot";
     return {
       kind: "dom",
-      mode,
+      mode: dom.mode === "act" || dom.mode === "snapshot" ? dom.mode : undefined,
       actions: Array.isArray(dom.actions) ? (dom.actions as DomAction[]) : undefined,
       risk: typeof dom.risk === "string" ? dom.risk : undefined,
       riskReason: typeof dom.risk_reason === "string" ? dom.risk_reason : undefined,
@@ -3816,9 +3812,8 @@ export class TaskSession {
     }
     return this.trackMcpOp(async () => {
       try {
-        const mode = opts.mode === "act" && Array.isArray(opts.actions) && opts.actions.length > 0
-          ? "act"
-          : "snapshot";
+        const hasActions = Array.isArray(opts.actions) && opts.actions.length > 0;
+        const mode = hasActions && opts.mode !== "snapshot" ? "act" : "snapshot";
 
         const guard = (opts.actions ?? [])
           .map((a) =>
