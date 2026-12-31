@@ -19,6 +19,7 @@ import {
   BATCH_CHECK_INTERVAL,
   isSafeMemoryItem,
   MAX_HISTORY_ENTRIES,
+  MAX_HISTORY_TEXT_CHARS,
   MAX_MEMORY_CHARS,
   MAX_MEMORY_ITEMS,
   MemoryManager,
@@ -100,10 +101,23 @@ describe("MemoryManager utterance history, triggers, and model-only judgment", (
     const baseDir = createTempDir();
     const manager = new MemoryManager({ baseDir, mockMode: true });
 
-    // Sensitive utterances must be filtered BEFORE writing to history
+    // Sensitive utterances must be filtered BEFORE writing to history (even past 500 chars)
     await manager.learnFromInteraction({ prompt: "비밀번호는 987654로 로그인해줘" });
     await manager.learnFromInteraction({ prompt: "4111-1111-1111-1111 결제해줘" });
+    await manager.learnFromInteraction({
+      prompt: `${"가".repeat(600)} sk-proj1234567890abcdef`,
+    });
     expect(manager.getHistory()).toEqual([]);
+
+    // Long prompt & steer are capped at 500 chars each when saved to history
+    await manager.learnFromInteraction({
+      prompt: "가".repeat(700),
+      steers: ["나".repeat(650)],
+    });
+    const cappedEntry = manager.getHistory()[0];
+    expect(cappedEntry?.prompt.length).toBe(MAX_HISTORY_TEXT_CHARS);
+    expect(cappedEntry?.steers[0]?.length).toBe(MAX_HISTORY_TEXT_CHARS);
+    manager.clear();
 
     // Persist >50 utterances and verify cap at 50 + 0600 file permissions + survives reload
     for (let i = 1; i <= 55; i++) {
@@ -481,7 +495,7 @@ describe("MemoryManager utterance history, triggers, and model-only judgment", (
     ]);
   });
 
-  test("retries 10-task batch check on the next task after a failure/timeout and allows deleting the sole remaining memory item", async () => {
+  test("retries failed 10-task batch check after 3 tasks (resetting to 0 on success) and allows deleting the sole remaining memory item", async () => {
     const baseDir = createTempDir();
     let batchAttempts = 0;
 
@@ -514,14 +528,76 @@ describe("MemoryManager utterance history, triggers, and model-only judgment", (
     expect(batchAttempts).toBe(1);
     expect(manager.getItems()).toEqual([]);
 
-    // Next task retries the failed batch check and succeeds
+    // Backoff: next 2 tasks must NOT retry immediately
     await manager.learnFromInteraction({ prompt: "반복 작업 11" });
+    await manager.learnFromInteraction({ prompt: "반복 작업 12" });
+    expect(batchAttempts).toBe(1);
+
+    // 3rd task after failure retries the batch check and succeeds
+    await manager.learnFromInteraction({ prompt: "반복 작업 13" });
     expect(batchAttempts).toBe(2);
     expect(manager.getItems()).toEqual(["링크는 사파리로 열기"]);
 
     // Deleting the sole remaining item works when user asks to forget it
     await manager.learnFromInteraction({ prompt: "사파리 기억 잊어줘" });
     expect(manager.getItems()).toEqual([]);
+  });
+
+  test("does not throw when history file is unwritable (symlinked)", async () => {
+    const baseDir = createTempDir();
+    const outside = join(baseDir, "outside.json");
+    writeFileSync(outside, "{}", "utf8");
+    symlinkSync(outside, join(baseDir, "memory-history.json"));
+
+    const manager = new MemoryManager({ baseDir, mockMode: true });
+    const res = await manager.learnFromInteraction({
+      prompt: "앞으로 사파리로 열어줘",
+    });
+    expect(res.updated).toBe(false);
+    expect(res.checked).toBe(false);
+  });
+
+  test("delayed immediate check analyzes the queued correction task and its preceding request, not later unrelated tasks", async () => {
+    const baseDir = createTempDir();
+    let releaseFirst!: (v: string | null) => void;
+    const receivedPrompts: string[] = [];
+
+    const manager = new MemoryManager({
+      baseDir,
+      mockMode: false,
+      consolidateWithModel: (prompt) => {
+        receivedPrompts.push(prompt);
+        if (receivedPrompts.length === 1) {
+          return new Promise<string | null>((res) => {
+            releaseFirst = res;
+          });
+        }
+        return Promise.resolve(
+          JSON.stringify({ action: "none", add: [], remove: [] }),
+        );
+      },
+    });
+
+    // 1. First immediate check stays in flight
+    const first = manager.learnFromInteraction({ prompt: "항상 크롬 써" });
+    // 2. While in flight, a normal task followed by a correction task and then an unrelated task finish
+    await manager.learnFromInteraction({ prompt: "이 링크 열어줘" });
+    await manager.learnFromInteraction({
+      prompt: "아니, 링크는 사파리로 열어",
+      steers: ["사파리 말고 크롬이 아니라 사파리로"],
+    });
+    await manager.learnFromInteraction({ prompt: "관계없는 이후 작업" });
+
+    releaseFirst(JSON.stringify({ action: "none", add: [], remove: [] }));
+    await first;
+    // Let the chained delayed check settle
+    await new Promise((r) => setTimeout(r, 20));
+
+    expect(receivedPrompts.length).toBe(2);
+    const delayedHistory = receivedPrompts[1]!.split("[사용자 발화 이력]")[1] ?? "";
+    expect(delayedHistory).toContain("이 링크 열어줘");
+    expect(delayedHistory).toContain("아니, 링크는 사파리로 열어");
+    expect(delayedHistory).not.toContain("관계없는 이후 작업");
   });
 });
 

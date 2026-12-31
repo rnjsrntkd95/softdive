@@ -2979,10 +2979,12 @@ export class TaskSession {
         result: completed.summary,
         status: "completed",
       });
-      void this.memoryManager?.learnFromInteraction({
-        prompt,
-        steers: appliedSteers,
-      });
+      void this.memoryManager
+        ?.learnFromInteraction({
+          prompt,
+          steers: appliedSteers,
+        })
+        .catch(() => {});
       if (!mcpState.hasAnnotations) {
         this.send({ type: "overlay_clear" });
       }

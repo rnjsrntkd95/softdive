@@ -13,7 +13,9 @@ export const MAX_MEMORY_CHARS = 2000;
 export const MAX_MEMORY_ITEMS = 25;
 export const MAX_ITEM_CHARS = 160;
 export const MAX_HISTORY_ENTRIES = 50;
+export const MAX_HISTORY_TEXT_CHARS = 500;
 export const BATCH_CHECK_INTERVAL = 10;
+export const BATCH_RETRY_DELAY = 3;
 
 const SENSITIVE_PATTERNS: RegExp[] = [
   /\bsk-[A-Za-z0-9_-]{12,}\b/i,
@@ -205,7 +207,10 @@ export class MemoryManager {
   private readonly mockMode: boolean;
   private readonly llmExtractTimeoutMs: number;
   private learningInFlight = false;
-  private pendingCheckMode: "immediate" | "batch" | null = null;
+  private pendingCheck:
+    | { mode: "batch" }
+    | { mode: "immediate"; targetEntryId: number }
+    | null = null;
   private writeVersion = 0;
 
   constructor(options?: MemoryManagerOptions) {
@@ -331,7 +336,7 @@ export class MemoryManager {
     this.enabled = Boolean(enabled);
     this.writeVersion += 1;
     if (!this.enabled) {
-      this.pendingCheckMode = null;
+      this.pendingCheck = null;
     }
     try {
       this.saveEnabled(this.enabled);
@@ -634,9 +639,13 @@ export class MemoryManager {
       };
     }
 
-    // Filter out sensitive utterances (passwords, API keys, card numbers) BEFORE storing in history
-    const safePrompt = containsSensitiveData(rawPrompt) ? "" : rawPrompt;
-    const safeSteers = rawSteers.filter((s) => !containsSensitiveData(s));
+    // Filter out sensitive utterances on the FULL text first, then cap stored history text to 500 chars each
+    const safePrompt = containsSensitiveData(rawPrompt)
+      ? ""
+      : rawPrompt.slice(0, MAX_HISTORY_TEXT_CHARS);
+    const safeSteers = rawSteers
+      .filter((s) => !containsSensitiveData(s))
+      .map((s) => s.slice(0, MAX_HISTORY_TEXT_CHARS));
     if (!safePrompt && safeSteers.length === 0) {
       return {
         updated: false,
@@ -648,34 +657,47 @@ export class MemoryManager {
     }
 
     // Always persist the safe utterance to history FIRST — even if another model check is currently in flight.
-    const hist = this.loadHistory();
-    const entry: UtteranceHistoryEntry = {
-      id: hist.nextId,
-      at: Date.now(),
-      prompt: safePrompt,
-      steers: safeSteers,
-    };
-    hist.nextId += 1;
-    hist.entries.push(entry);
-    if (hist.entries.length > MAX_HISTORY_ENTRIES) {
-      hist.entries = hist.entries.slice(-MAX_HISTORY_ENTRIES);
-    }
-
-    // Never reset pendingBatchCount on immediate correction checks so periodic repetition checks still fire every 10 tasks.
-    hist.pendingBatchCount += 1;
-    const hasImmediateTrigger =
-      safeSteers.length > 0 ||
-      IMMEDIATE_CHECK_CUE_PATTERN.test(safePrompt) ||
-      safeSteers.some((s) => IMMEDIATE_CHECK_CUE_PATTERN.test(s));
-
+    // Wrapped in try/catch so history I/O errors can never crash the core process.
+    let entryId: number;
     let checkMode: "immediate" | "batch" | null = null;
-    if (hist.pendingBatchCount >= BATCH_CHECK_INTERVAL) {
-      checkMode = "batch";
-    } else if (hasImmediateTrigger) {
-      checkMode = "immediate";
-    }
+    try {
+      const hist = this.loadHistory();
+      const entry: UtteranceHistoryEntry = {
+        id: hist.nextId,
+        at: Date.now(),
+        prompt: safePrompt,
+        steers: safeSteers,
+      };
+      entryId = entry.id;
+      hist.nextId += 1;
+      hist.entries.push(entry);
+      if (hist.entries.length > MAX_HISTORY_ENTRIES) {
+        hist.entries = hist.entries.slice(-MAX_HISTORY_ENTRIES);
+      }
 
-    this.saveHistory(hist);
+      // Never reset pendingBatchCount on immediate correction checks so periodic repetition checks still fire every 10 tasks.
+      hist.pendingBatchCount += 1;
+      const hasImmediateTrigger =
+        safeSteers.length > 0 ||
+        IMMEDIATE_CHECK_CUE_PATTERN.test(safePrompt) ||
+        safeSteers.some((s) => IMMEDIATE_CHECK_CUE_PATTERN.test(s));
+
+      if (hist.pendingBatchCount >= BATCH_CHECK_INTERVAL) {
+        checkMode = "batch";
+      } else if (hasImmediateTrigger) {
+        checkMode = "immediate";
+      }
+
+      this.saveHistory(hist);
+    } catch {
+      return {
+        updated: false,
+        count: this.getItemCount(),
+        added: [],
+        removed: [],
+        checked: false,
+      };
+    }
 
     if (!checkMode || this.mockMode || !this.consolidateWithModel) {
       return {
@@ -688,9 +710,11 @@ export class MemoryManager {
     }
 
     if (this.learningInFlight) {
-      // Preserve highest-priority check mode ("batch" > "immediate") to run right after the active check finishes
-      if (this.pendingCheckMode !== "batch") {
-        this.pendingCheckMode = checkMode;
+      // Preserve highest-priority check mode ("batch" > "immediate") and exact entry ID for delayed immediate checks
+      if (checkMode === "batch") {
+        this.pendingCheck = { mode: "batch" };
+      } else if (this.pendingCheck?.mode !== "batch") {
+        this.pendingCheck = { mode: "immediate", targetEntryId: entryId };
       }
       return {
         updated: false,
@@ -701,18 +725,28 @@ export class MemoryManager {
       };
     }
 
-    return this.runModelCheck(checkMode);
+    return this.runModelCheck(checkMode, entryId);
   }
 
   private async runModelCheck(
     checkMode: "immediate" | "batch",
+    targetEntryId?: number,
   ): Promise<LearnInteractionResult> {
     this.learningInFlight = true;
     try {
       const hist = this.loadHistory();
       const eligible = hist.entries.filter((e) => e.id > hist.learnAfterId);
-      const entriesToAnalyze =
-        checkMode === "immediate" ? eligible.slice(-2) : eligible;
+      let entriesToAnalyze: UtteranceHistoryEntry[];
+      if (checkMode === "batch") {
+        entriesToAnalyze = eligible;
+      } else if (targetEntryId !== undefined) {
+        const idx = eligible.findIndex((e) => e.id === targetEntryId);
+        entriesToAnalyze =
+          idx >= 0 ? eligible.slice(Math.max(0, idx - 1), idx + 1) : eligible.slice(-2);
+      } else {
+        entriesToAnalyze = eligible.slice(-2);
+      }
+
       if (entriesToAnalyze.length === 0) {
         return {
           updated: false,
@@ -731,14 +765,14 @@ export class MemoryManager {
         checkMode,
       );
 
-      // Reset batch counter ONLY when a batch check actually succeeded (not on error/timeout, so next task retries)
-      if (checkMode === "batch" && outcome.kind !== "error") {
+      // Update batch counter: reset to 0 on success; back off by BATCH_RETRY_DELAY (3 tasks) on failure/timeout
+      if (checkMode === "batch") {
         try {
           const latestHist = this.loadHistory();
-          latestHist.pendingBatchCount = Math.max(
-            0,
-            latestHist.pendingBatchCount - BATCH_CHECK_INTERVAL,
-          );
+          latestHist.pendingBatchCount =
+            outcome.kind === "error"
+              ? Math.max(0, BATCH_CHECK_INTERVAL - BATCH_RETRY_DELAY)
+              : 0;
           this.saveHistory(latestHist);
         } catch {
           // Best-effort counter update
@@ -798,10 +832,13 @@ export class MemoryManager {
       };
     } finally {
       this.learningInFlight = false;
-      const nextMode = this.pendingCheckMode;
-      this.pendingCheckMode = null;
-      if (nextMode && this.enabled) {
-        void this.runModelCheck(nextMode);
+      const next = this.pendingCheck;
+      this.pendingCheck = null;
+      if (next && this.enabled) {
+        void this.runModelCheck(
+          next.mode,
+          next.mode === "immediate" ? next.targetEntryId : undefined,
+        );
       }
     }
   }
